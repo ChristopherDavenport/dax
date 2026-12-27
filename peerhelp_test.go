@@ -9,8 +9,8 @@ import (
 )
 
 // askPeer are the two calls by which a scripted main agent has a created
-// peer, worker, do input: peer_create, with more's members beside the
-// name, and peer_send. It is what one call of task was until v0.0.80.
+// peer, worker, do input: agent_create, with more's members beside the
+// name, and agent_send. It is what one call of task was until v0.0.80.
 func askPeer(input string, more ...map[string]any) [][2]string {
 	create := map[string]any{"name": "worker", "description": "does the work"}
 	for _, m := range more {
@@ -19,8 +19,8 @@ func askPeer(input string, more ...map[string]any) [][2]string {
 		}
 	}
 	c, _ := json.Marshal(create)
-	s, _ := json.Marshal(map[string]any{"peer": "worker", "input": input})
-	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.SendTool, string(s)}}
+	s, _ := json.Marshal(map[string]any{"agent": "worker", "input": input})
+	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.AgentSendTool, string(s)}}
 }
 
 // peerTools is dax-a2a creating peers on the echo model, beside the

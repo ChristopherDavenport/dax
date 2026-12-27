@@ -1,20 +1,25 @@
 package a2a
 
-// The cap on a configured peer's reports (capReports) and the consent a
-// created peer's agent decides its calls' events by (peerConsent).
+// What a call of agent_send is told of its task (peerSet.tell) and the consent
+// a created peer's agent decides its calls' events by (peerConsent).
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
+
+	"github.com/ChristopherDavenport/dax/ext/agents"
 )
 
-func TestAPeersConsentIsForThePeerToolsAlone(t *testing.T) {
+func TestAPeersConsentIsForAgentSendAlone(t *testing.T) {
+	t.Parallel()
 	if peerConsent(nil) != nil {
 		t.Error("a session with no consent gives its peers one")
 	}
@@ -26,126 +31,95 @@ func TestAPeersConsentIsForThePeerToolsAlone(t *testing.T) {
 	if got := consent(t.Context(), agentturn.ConsentCall{CallID: "1", Tool: "bash"}); got != "" {
 		t.Errorf("bash has the consent %q, want none", got)
 	}
-	if got := consent(t.Context(), agentturn.ConsentCall{CallID: "2", Tool: SendTool}); got != "yes" {
-		t.Errorf("%s has the consent %q, want yes", SendTool, got)
+	if got := consent(t.Context(), agentturn.ConsentCall{CallID: "2", Tool: AgentSendTool}); got != "yes" {
+		t.Errorf("%s has the consent %q, want yes", AgentSendTool, got)
 	}
 	// The inner func forgets what it kept of a call only when asked.
-	if want := []string{"bash", SendTool}; !slices.Equal(asked, want) {
+	if want := []string{"bash", AgentSendTool}; !slices.Equal(asked, want) {
 		t.Errorf("asked about %q, want %q", asked, want)
 	}
 }
 
-// keptSink keeps the names of the events and the cursors of the gaps it
-// takes.
-type keptSink struct{ events, gaps []string }
+// toldSink keeps the events it takes, those of at most bound bytes of data.
+type toldSink struct {
+	events []agenttool.EventOccurrence
+	bound  int
+}
 
-func (s *keptSink) Emit(_ context.Context, ev agenttool.EventOccurrence) error {
-	s.events = append(s.events, ev.Name)
+func (s *toldSink) Emit(_ context.Context, ev agenttool.EventOccurrence) error {
+	if len(ev.Data) > s.bound {
+		return &agentturn.EventTooLargeError{Size: len(ev.Data), Bound: s.bound}
+	}
+	s.events = append(s.events, ev)
 	return nil
 }
 
-func (s *keptSink) Gap(_ context.Context, cursor string) error {
-	s.gaps = append(s.gaps, cursor)
-	return nil
-}
+func (s *toldSink) Gap(context.Context, string) error { return nil }
 
-// positionedSink is a keptSink that takes positions.
-type positionedSink struct {
-	keptSink
-	positions []string
-}
+// goingTask is a task that goes on.
+type goingTask struct{ agenttool.Task }
 
-func (s *positionedSink) Position(_ context.Context, cursor string) error {
-	s.positions = append(s.positions, cursor)
-	return nil
-}
+func (goingTask) ID() string            { return "painter/t1/x" }
+func (goingTask) Done() <-chan struct{} { return nil }
 
-func TestACallTakesSoManyReports(t *testing.T) {
-	ctx := t.Context()
-	if _, ok := agenttool.EventsFrom(capReports(ctx)); ok {
-		t.Error("a call with no inbox is given one")
+func TestWhatACallIsToldOfItsTask(t *testing.T) {
+	t.Parallel()
+	h := newHub(loopEnv{}, agents.Options{})
+	c := h.main()
+	l := &agentLink{}
+	// tell hears one event more, and says whether it was given to a call.
+	tell := func(id, task, text string) bool {
+		l.unheard = []unheard{{agenttool.EventOccurrence{ID: id, Name: a2amcp.MessageEvent}, agentEvent{Agent: "painter", Task: task, Artifact: "p1", Text: text}, time.Now().Add(time.Minute)}}
+		l.hear(c)
+		return len(l.unheard) == 0
 	}
-	sink := &keptSink{}
-	got, ok := agenttool.EventsFrom(capReports(agenttool.ContextWithEvents(ctx, sink)))
-	if !ok {
-		t.Fatal("no inbox")
+	if tell("early", "t1", "x") {
+		t.Error("an event of a task the loop does not have was told")
 	}
-	// Reports and messages are counted together.
-	report := agenttool.EventOccurrence{ID: "r", Name: a2atool.ArtifactEvent}
-	message := agenttool.EventOccurrence{ID: "m", Name: a2atool.MessageEvent}
-	for i := range maxReports {
-		if err := got.Emit(ctx, []agenttool.EventOccurrence{report, message}[i%2]); err != nil {
-			t.Fatalf("event %d: %v", i+1, err)
-		}
+	sink := &toldSink{bound: 256 << 10}
+	m := &mirror{agent: "painter", task: goingTask{}, rec: t.Context(), link: l, inbox: sink}
+	h.track(m, false)
+	if tell("other", "t2", "x") || len(sink.events) != 0 {
+		t.Error("another task's event was told")
 	}
-	for _, ev := range []agenttool.EventOccurrence{report, message} {
-		if err := got.Emit(ctx, ev); err == nil {
-			t.Errorf("a %s past %d was taken", ev.Name, maxReports)
-		}
-	}
-	if err := got.Emit(ctx, agenttool.EventOccurrence{ID: "o", Name: "other"}); err != nil {
-		t.Errorf("another event: %v", err)
-	}
-	if err := got.Gap(ctx, "c1"); err != nil {
-		t.Errorf("a gap: %v", err)
-	}
-	if n := len(sink.events); n != maxReports+1 || sink.events[n-1] != "other" {
-		t.Errorf("the inbox took %d events, want %d reports and the other one", n, maxReports)
-	}
-	if !slices.Equal(sink.gaps, []string{"c1"}) {
-		t.Errorf("the inbox took the gaps %q", sink.gaps)
-	}
-	if _, ok := got.(agenttool.EventPositioner); ok {
-		t.Error("the capped inbox takes positions, which the inbox does not")
-	}
-
-	positioned := &positionedSink{}
-	p, ok := capSink(positioned).(agenttool.EventPositioner)
-	if !ok {
-		t.Fatal("the capped inbox takes no positions, which the inbox does")
-	}
-	if err := p.Position(ctx, "c2"); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(positioned.positions, []string{"c2"}) {
-		t.Errorf("the inbox took the positions %q", positioned.positions)
-	}
-}
-
-// The cap is a configured peer's tool's, counted anew for each call.
-func TestOnlyAConfiguredPeersCallsHaveTheirReportsCapped(t *testing.T) {
-	const reports = maxReports + 8
-	emitting := agenttool.NewFunc(SendTool, "emits reports", json.RawMessage(`{"type":"object"}`),
-		func(ctx context.Context, _ agenttool.Call) (agenttool.Result, error) {
-			sink, ok := agenttool.EventsFrom(ctx)
-			if !ok {
-				return agenttool.Result{}, nil
+	for round := range 2 {
+		for i := range maxReports + 3 {
+			if !tell(fmt.Sprintf("%d-%d", round, i), "t1", "x") {
+				t.Fatal("an event of the task is not taken")
 			}
-			for range reports {
-				_ = sink.Emit(ctx, agenttool.EventOccurrence{ID: "r", Name: a2atool.ArtifactEvent})
+		}
+		if len(sink.events) != maxReports*(round+1) {
+			t.Fatalf("round %d: told %d events, want %d a round", round, len(sink.events), maxReports)
+		}
+		for i, ev := range sink.events[maxReports*round:] {
+			f, ok := frameReport(AgentSendTool, ev)
+			if last := strings.Contains(f.About, lastReport); !ok || last != (i == maxReports-1) {
+				t.Errorf("round %d, event %d: %q", round, i, f.About)
 			}
-			return agenttool.Result{}, nil
-		})
-	for _, c := range []struct {
-		name   string
-		capped bool
-		want   int
-	}{
-		{"configured", true, 2 * maxReports},
-		{"created", false, 2 * reports},
+		}
+		// The loop sends to the task: the count begins again.
+		l.again(m)
+	}
+	// One too large for the inbox names what has its text.
+	sink.events = nil
+	tell("large", "t1", strings.Repeat("é", 200<<10))
+	if len(sink.events) != 1 {
+		t.Fatal("a large event was lost")
+	}
+	for name, want := range map[string]string{
+		a2amcp.ArtifactEvent: `the artifact "p1", 409600 bytes, is too large for here: agent_read shows it`,
+		a2amcp.MessageEvent:  "what it said, 409600 bytes, is too large for here: the task's result has it",
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			sink := &keptSink{}
-			ctx := agenttool.ContextWithEvents(t.Context(), sink)
-			tool := exchanged{Tool: emitting, capsReports: c.capped}
-			for range 2 {
-				if _, err := tool.Execute(ctx, agenttool.Call{ID: "1", Args: json.RawMessage(`{}`)}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if n := len(sink.events); n != c.want {
-				t.Errorf("two calls emitted %d reports, want %d", n, c.want)
-			}
-		})
+		ev := sink.events[0]
+		ev.Name = name
+		if f, ok := frameReport(AgentSendTool, ev); !ok || !strings.Contains(f.About, want) || f.Text != "" {
+			t.Errorf("a large event: %q (%v), %d bytes", f.About, ok, len(f.Text))
+		}
+	}
+	l.again(m)
+	// A call with no inbox is told nothing, and the event is not kept for it.
+	m.inbox = nil
+	if !tell("none", "t1", "x") {
+		t.Error("an event for a call with no inbox waits for another")
 	}
 }

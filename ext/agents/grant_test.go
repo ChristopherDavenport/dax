@@ -107,20 +107,20 @@ func TestAPeerIsGivenTheToolsItsCreationNames(t *testing.T) {
 		subs:   map[string]scripted{"probe it": {calls: [][2]string{{"probe", `{}`}}}},
 	}
 	s := runGrant(t, model, &ran)
-	if got := model.toolsOf("look"); got != "read,glob,tasks,task_output,task_cancel,peer_send" {
+	if got := model.toolsOf("look"); got != "read,glob,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer given read and glob was sent %s", got)
 	}
-	if got := model.toolsOf("probe it"); got != "read,probe,tasks,task_output,task_cancel,peer_send" {
+	if got := model.toolsOf("probe it"); got != "read,probe,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer given read and probe was sent %s", got)
 	}
 	if ran != 1 {
 		t.Errorf("the peer's probe ran %d times, want once", ran)
 	}
 	def := model.toolsOf("as ever")
-	if def != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,peer_send" {
+	if def != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer given no tools was sent %s, want the default alone", def)
 	}
-	if out := outputs(s); len(out) != 6 || out[1] != "done" || out[3] != "done" {
+	if out := outputs(s); len(out) != 6 || !strings.HasSuffix(out[1], "\n  | done") || !strings.HasSuffix(out[3], "\n  | done") {
 		t.Errorf("outputs = %q", out)
 	}
 }
@@ -135,10 +135,10 @@ func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
 	calls = append(calls, peerCalls("three", "by null", map[string]any{"tools": nil})...)
 	model := &byBrief{parent: scripted{calls: calls}}
 	runGrant(t, model, &ran)
-	if got := model.toolsOf("look"); got != "read,tasks,task_output,task_cancel,peer_send" {
+	if got := model.toolsOf("look"); got != "read,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer given the string [\"read\"] was sent %s", got)
 	}
-	const def = "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,peer_send"
+	const def = "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,agent_send"
 	for _, brief := range []string{"as ever", "by null"} {
 		if got := model.toolsOf(brief); got != def {
 			t.Errorf("%s: a peer given no tools was sent %s, want the default", brief, got)
@@ -152,7 +152,7 @@ func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
 func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 	t.Parallel()
 	for tools, want := range map[string]string{
-		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to a peer",
+		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to an agent you make",
 		`["fork"]`:               "tools: fork is not one of your tools",
 		`["read","nonesuch"]`:    "tools: nonesuch is not one of your tools",
 		`["read","explore"]`:     "tools: explore is not one of your tools",
@@ -163,10 +163,10 @@ func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 		var ran int
 		model := &byBrief{parent: scripted{calls: [][2]string{
 			{daxa2a.CreateTool, `{"name":"x","description":"d","tools":` + tools + `}`},
-			{daxa2a.SendTool, `{"peer":"x","input":"x"}`},
+			{daxa2a.AgentSendTool, `{"agent":"x","input":"x"}`},
 		}}}
 		s := runGrant(t, model, &ran)
-		if out := outputs(s); len(out) != 2 || !strings.Contains(out[0], want) || !strings.Contains(out[1], `no peer named "x"`) {
+		if out := outputs(s); len(out) != 2 || !strings.Contains(out[0], want) || !strings.Contains(out[1], `there is no agent "x"`) {
 			t.Errorf("%s: outputs %q, want %q and no peer to send to", tools, out, want)
 		}
 		if got := model.toolsOf("x"); got != "(never started)" {
@@ -185,20 +185,20 @@ func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 	outer = append(outer, peerCalls("same", "same", nil)...)
 	outer = append(outer, peerCalls("less", "less", map[string]any{"tools": []string{"glob"}})...)
 	model := &byBrief{
-		parent: scripted{calls: peerCalls("outer", "outer", map[string]any{"tools": []string{"read", "glob", daxa2a.CreateTool, daxa2a.SendTool}})},
+		parent: scripted{calls: peerCalls("outer", "outer", map[string]any{"tools": []string{"read", "glob", daxa2a.CreateTool, daxa2a.AgentSendTool}})},
 		subs:   map[string]scripted{"outer": {calls: outer}},
 	}
 	runGrant(t, model, &ran)
-	if got := model.toolsOf("outer"); got != "read,glob,peer_create,peer_send,tasks,task_output,task_cancel" {
+	if got := model.toolsOf("outer"); got != "read,glob,agent_create,agent_send,tasks,task_output,task_cancel" {
 		t.Fatalf("the outer peer was sent %s", got)
 	}
 	if got := model.toolsOf("more"); got != "(never started)" {
 		t.Errorf("a peer gave write, which it does not have: its peer was sent %s", got)
 	}
-	if got := model.toolsOf("same"); got != "read,glob,tasks,task_output,task_cancel,peer_send" {
+	if got := model.toolsOf("same"); got != "read,glob,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer's peer with no tools named was sent %s, want the default it holds, read and glob", got)
 	}
-	if got := model.toolsOf("less"); got != "glob,tasks,task_output,task_cancel,peer_send" {
+	if got := model.toolsOf("less"); got != "glob,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer's peer given glob was sent %s", got)
 	}
 	model.mu.Lock()
@@ -208,7 +208,7 @@ func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 	}
 }
 
-// An extension gives a created peer only tools it owns.
+// An extension gives a created agent only tools it owns.
 func TestPeerToolsAreTheExtensionsOwn(t *testing.T) {
 	t.Parallel()
 	o := withPeers(t, &byBrief{}, &agents.Options{})
@@ -218,7 +218,7 @@ func TestPeerToolsAreTheExtensionsOwn(t *testing.T) {
 		s.Close()
 		t.Fatal("a peer was given a tool its extension does not own")
 	}
-	if !strings.Contains(err.Error(), `gives a created peer "read"`) {
+	if !strings.Contains(err.Error(), `gives a created agent "read"`) {
 		t.Errorf("the error does not say which: %v", err)
 	}
 }

@@ -95,7 +95,7 @@ func pageAsker(from askedby.Source) string {
 		who = "the tool " + view.CleanLine(from.Tool)
 	}
 	if from.Peer != "" {
-		who = "in the peer " + view.CleanLine(from.Peer) + ", " + who
+		who = "in the agent " + view.CleanLine(from.Peer) + ", " + who
 	}
 	return who
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// grant is the tools a peer_create gives its peer, and whether they
+// grant is the tools an agent_create gives its peer, and whether they
 // differ from def, the tools the peer has when the call names none.
 //
 // names is the call's tools argument: any of the caller's tools, by
@@ -48,7 +48,7 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 		// A peer with no tools could do nothing it is sent; a creator
 		// holding none of the default tools names what it gives.
 		if len(out) == 0 {
-			return nil, false, fmt.Errorf("tools: you hold none of the default tools, so name the tools the peer is given (you can give: %s)%s", strings.Join(held, ", "), orWorkspace(env, held))
+			return nil, false, fmt.Errorf("tools: you hold none of the default tools, so name the tools the agent is given (you can give: %s)%s", strings.Join(held, ", "), orWorkspace(env, held))
 		}
 		return out, true, nil
 	}
@@ -63,14 +63,14 @@ func (o Options) grant(ctx context.Context, env extension.Env, def []agenttool.T
 		}
 		seen[n] = true
 		if slices.Contains(refused, n) {
-			return nil, false, fmt.Errorf("tools: %s is the main conversation's own and cannot be given to a peer", n)
+			return nil, false, fmt.Errorf("tools: %s is the main conversation's own and cannot be given to an agent you make", n)
 		}
 		if nested && !slices.Contains(held, n) {
-			return nil, false, fmt.Errorf("tools: %s is not one of your tools; you can give a peer only what you were given (%s)", n, strings.Join(held, ", "))
+			return nil, false, fmt.Errorf("tools: %s is not one of your tools; you can give an agent only what you were given (%s)", n, strings.Join(held, ", "))
 		}
 		t := named(def, n)
 		if t == nil && caller {
-			return nil, false, fmt.Errorf("tools: %s is not yours to give; a peer you create has its default tools, or fewer of them", n)
+			return nil, false, fmt.Errorf("tools: %s is not yours to give; an agent you make has its default tools, or fewer of them", n)
 		}
 		if t == nil {
 			// A server started at its first use is started for it.

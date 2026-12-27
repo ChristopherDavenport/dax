@@ -56,8 +56,8 @@ func TestWhatACreatedPeerMayBeGiven(t *testing.T) {
 	}
 	slices.Sort(given)
 	want := []string{
-		"conversation_search", "memory_forget", "memory_insert", "memory_patch", "memory_read", "memory_save", "memory_search",
-		"peer_close", "peer_create", "peer_send", "peers", "read_output", "skill", "task_model",
+		"agent_cancel", "agent_close", "agent_create", "agent_read", "agent_send", "agents", "conversation_search", "memory_forget", "memory_insert", "memory_patch", "memory_read", "memory_save", "memory_search",
+		"read_output", "skill", "task_model",
 	}
 	if !slices.Equal(given, want) {
 		t.Errorf("a peer may be given %q, want %q", given, want)
@@ -97,7 +97,7 @@ func (m *toolLister) CreateStream(_ context.Context, req openresponses.Request, 
 	return em.Complete()
 }
 
-// peer_create is offered only when the session has a sub-agent model: a run with --model
+// agent_create is offered only when the session has a sub-agent model: a run with --model
 // alone offers peers and send but not create, so a run that means to create peers (a docker
 // test of created peers) names --subagent-model.
 func TestPeerCreateNeedsASubagentModel(t *testing.T) {
@@ -127,8 +127,8 @@ func TestPeerCreateNeedsASubagentModel(t *testing.T) {
 			model.mu.Lock()
 			names := model.names
 			model.mu.Unlock()
-			if got := slices.Contains(names, "peer_create"); got != tc.want {
-				t.Errorf("peer_create offered: %v, want %v (tools %v)", got, tc.want, names)
+			if got := slices.Contains(names, "agent_create"); got != tc.want {
+				t.Errorf("agent_create offered: %v, want %v (tools %v)", got, tc.want, names)
 			}
 		})
 	}

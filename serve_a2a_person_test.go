@@ -105,7 +105,7 @@ func TestAnA2ACallerCannotUseThePersonsMemoryOrSkills(t *testing.T) {
 			if tc.child {
 				m = &steps{parent: askPeer("look"), child: [][2]string{{tc.tool, tc.args}}}
 			}
-			rig := startRig(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, withThePersonsOwn(t), nil, false)
+			rig := startRig(t, m, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, withThePersonsOwn(t), nil, false)
 			s := serveA2A(t, rig, false, t.TempDir())
 			v := &answeringView{}
 			v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -459,13 +459,13 @@ func (m *toolsSeen) seen() [][]string {
 	return out
 }
 
-// A caller's peer_create may hold its peer to fewer tools and give it
+// A caller's agent_create may hold its peer to fewer tools and give it
 // none beyond the default: naming one of the person's, which a person's
 // own call may give, is refused, and there is no peer to send to.
 func TestAnA2ACallersPeerIsGivenNoToolBeyondTheDefault(t *testing.T) {
 	t.Parallel()
 	m := &toolsSeen{steps: &steps{parent: askPeer("look", map[string]any{"tools": []string{"read", "memory_save"}})}}
-	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
+	rig := startRig(t, m.steps, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, func(o *agent.Options) {
 		withThePersonsOwn(t)(o)
 		o.Streamer = m
 	}, nil, false)
@@ -480,11 +480,11 @@ func TestAnA2ACallersPeerIsGivenNoToolBeyondTheDefault(t *testing.T) {
 		t.Fatalf("the caller's run made %d requests, want its own three and no peer's: %v", len(theirs), theirs)
 	}
 	for _, names := range theirs {
-		if !slices.Contains(names, "peer_create") {
-			t.Errorf("a peer started for a caller's peer_create naming the person's tool: %v", names)
+		if !slices.Contains(names, "agent_create") {
+			t.Errorf("a peer started for a caller's agent_create naming the person's tool: %v", names)
 		}
 	}
-	if got := outputs(t, s, "c1"); !strings.Contains(got, "tools: memory_save is not yours to give") || !strings.Contains(got, `no peer named "worker"`) {
+	if got := outputs(t, s, "c1"); !strings.Contains(got, "tools: memory_save is not yours to give") || !strings.Contains(got, `there is no agent "worker"`) {
 		t.Errorf("the caller was told %q, want the tool refused and no peer", got)
 	}
 }

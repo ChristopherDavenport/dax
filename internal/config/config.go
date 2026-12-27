@@ -148,7 +148,7 @@ type Config struct {
 	// holds them for the whole conversation; each_call renders them
 	// before every call. Your file only: holding is not a tightening.
 	InstructionRefresh string `json:"instruction_refresh,omitempty"`
-	// Agents offers peer_create, for agents the main agent creates;
+	// Agents offers agent_create, for agents the main agent creates;
 	// default true.
 	Agents *bool `json:"agents,omitempty"`
 	// InstructionsFile is a file of your own instructions, added to
@@ -386,9 +386,8 @@ type Peer struct {
 	// URL is the agent's base URL, where its card is: https, or http
 	// to a loopback host.
 	URL string `json:"url"`
-	// Relation is subsession (the default: the call's task is
-	// cancelled when the call is given up) or peer (its work outlives
-	// the call).
+	// Relation does nothing any more, whatever it says: a config that has
+	// it loads, and the session says so once (Settings.PeerRelations).
 	Relation string `json:"relation,omitempty"`
 	// TokenEnv names the environment variable holding the bearer
 	// token sent to the agent; the token itself never goes in a config
@@ -1475,7 +1474,7 @@ func (l *Layer) validate() error {
 
 // remote is p as dax-a2a takes it.
 func (p Peer) remote(name string) a2a.Remote {
-	return a2a.Remote{Name: name, URL: p.URL, Relation: p.Relation, TokenEnv: p.TokenEnv}
+	return a2a.Remote{Name: name, URL: p.URL, TokenEnv: p.TokenEnv}
 }
 
 // check refuses a workspace setting that is not one.
@@ -2586,7 +2585,10 @@ type Settings struct {
 	ServersWorkspace *WorkspaceSettings
 	MCP              []MCP
 	Peers            []a2a.Remote // the user's, sorted by name
-	PassEnv          []string
+	// PeerRelations are the peers whose entry sets relation, sorted: the
+	// session says once that it does nothing.
+	PeerRelations []string
+	PassEnv       []string
 	// LanguageServers are the ecosystems whose language servers may start,
 	// as the language package resolves them (sorted, "all" expanded); none
 	// offers no language tools. The user's config and --language-servers
@@ -2680,7 +2682,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		Sources:          map[string]string{"provider": "default", "model": "default", "subagent_model": "default", "base_url": "default", "api_key_env": "default", "api_key_command": "default", "api_key_login": "default", "session_header": "default", "client_header": "default", "cache_ttl": "default", "subagent_cache_ttl": "default"},
 	}
 	servers := map[string]MCP{}
-	peers := map[string]a2a.Remote{}
+	peers, relations := map[string]a2a.Remote{}, map[string]bool{}
 	// model, subagent_model, base_url, api_key_env, api_key_command,
 	// api_key_login, session_header, client_header, cache_ttl and
 	// subagent_cache_ttl belong to the provider in force where they were
@@ -2936,6 +2938,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 			// built some other way adds none either.
 			for n, p := range l.Peers {
 				peers[n] = p.remote(n)
+				relations[n] = p.Relation != ""
 			}
 		}
 		if p := l.Policy; p != nil {
@@ -3199,6 +3202,9 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	}
 	for _, n := range sortedKeys(peers) {
 		s.Peers = append(s.Peers, peers[n])
+		if relations[n] {
+			s.PeerRelations = append(s.PeerRelations, n)
+		}
 	}
 	if err := s.resolveModels(models, modelSrc, subagentDefault, f); err != nil {
 		return s, err

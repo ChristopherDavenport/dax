@@ -347,7 +347,7 @@ func backgroundText(tasks []openTask) string {
 			fmt.Fprintf(&b, " since %s", t.started.Local().Format("15:04:05"))
 		}
 		if t.agent != "" {
-			fmt.Fprintf(&b, " (started by the peer %s)", foreign.ID(t.agent))
+			fmt.Fprintf(&b, " (started by the agent %s)", foreign.ID(t.agent))
 		}
 	}
 	return b.String()

@@ -18,12 +18,12 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 )
 
-// sentTo begins the output of a peer_send that handed its message to a task.
-const sentTo = "The message to the peer "
+// sentTo is in the output of an agent_send that handed its message to a task.
+const sentTo = "The answer follows when the task ends or waits."
 
-// lateSend is a peer_send's late result as its frame words it: the call, and
+// lateSend is an agent_send's late result as its frame words it: the call, and
 // what it holds.
-var lateSend = regexp.MustCompile(`(?s)^\[The late result of your call "([^"]+)" \("peer_send"\).*?<<<delivered-data\n(.*)\ndelivered-data>>>`)
+var lateSend = regexp.MustCompile(`(?s)^\[The late result of your call "([^"]+)" \("agent_send"\).*?<<<delivered-data\n(.*)\ndelivered-data>>>`)
 
 // sentInput is the input a model is sent, with each message's late result in
 // the place of what its call returned.
@@ -75,7 +75,7 @@ func answered(t *testing.T, ctx context.Context, s *agent.Session, r agent.Rules
 			}
 			if _, late := openresponses.ItemLate(o); late {
 				delete(out, o.CallID)
-			} else if strings.HasPrefix(o.Output.Text, sentTo) {
+			} else if strings.Contains(o.Output.Text, sentTo) {
 				out[o.CallID] = true
 			}
 		}

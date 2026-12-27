@@ -257,8 +257,8 @@ func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
 			sent = append(sent, f.Name)
 		}
 	}
-	// Its own task tools and peer_send come with being a peer.
-	if !slices.Equal(sent, []string{"read", "mcp__held__where", "tasks", "task_output", "task_cancel", "peer_send"}) {
+	// Its own task tools and agent_send come with being a peer.
+	if !slices.Equal(sent, []string{"read", "mcp__held__where", "tasks", "task_output", "task_cancel", "agent_send"}) {
 		t.Errorf("the peer was sent %v, want read, the held tool and its own tools", sent)
 	}
 	if !slices.Equal(asked, []string{"mcp__held__where"}) {

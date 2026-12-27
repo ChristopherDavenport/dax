@@ -59,17 +59,17 @@ func onModel(model string, tools []string, background bool) [][2]string {
 	}
 	calls := peerCalls("worker", "x", create)
 	if background {
-		calls[1][1] = `{"peer":"worker","input":"x","background":true}`
+		calls[1][1] = `{"agent":"worker","input":"x"}`
 	}
 	return calls
 }
 
-// A peer_create names its model: a role, or an id as the provider spells
+// An agent_create names its model: a role, or an id as the provider spells
 // it. An id that is not one of the session's two is asked about before
 // the peer is created, whatever the fallback, since it can raise what
 // the session spends; a user's rule allows a model by name, and their
 // deny refuses one. This is the policy test of dax-a2a's peer_model:
-// allow peer_create, ask peer_model.
+// allow agent_create, ask peer_model.
 func TestAPeerOnAnotherModelAsks(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -97,8 +97,8 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 			user: policy.Rules{Allow: []string{"peer_model(opus-*)"}}, ran: "opus-9"},
 		{name: "a rule for one model does not allow another", calls: onModel("opus-10", nil, false),
 			user: policy.Rules{Allow: []string{"peer_model(opus-9)"}}, asks: 1},
-		{name: "a user's allow of peer_create does not allow a model", calls: onModel("opus-9", nil, false),
-			user: policy.Rules{Allow: []string{"peer_create"}}, asks: 1},
+		{name: "a user's allow of agent_create does not allow a model", calls: onModel("opus-9", nil, false),
+			user: policy.Rules{Allow: []string{"agent_create"}}, asks: 1},
 		{name: "a user's bare allow, which names no model, lifts nothing", calls: onModel("opus-9", nil, false),
 			user: policy.Rules{Allow: []string{"peer_model"}}, asks: 1},
 		{name: "a user's deny refuses a model without asking", calls: onModel("opus-9", nil, false),
@@ -124,7 +124,7 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if tc.calls[1][1] == `{"peer":"worker","input":"x","background":true}` {
+			if tc.calls[1][1] == `{"agent":"worker","input":"x"}` {
 				waitFor(t, "the background message to end", func() bool { return idle(s) })
 			}
 			if len(asked) != tc.asks {
@@ -146,7 +146,7 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 	}
 }
 
-// Under a cost limit a peer_create naming a model with no price is
+// Under a cost limit an agent_create naming a model with no price is
 // refused before it starts: one call to an unpriced model would stop
 // every later call of the session.
 func TestAPeerOnAnUnpricedModelIsRefused(t *testing.T) {
@@ -179,7 +179,7 @@ func TestAPeerOnAnUnpricedModelIsRefused(t *testing.T) {
 	}
 }
 
-// peer_create describes its model argument: with no catalogue, the
+// agent_create describes its model argument: with no catalogue, the
 // session's sub-agent model as the default, then any other id.
 func TestPeerCreateSaysHowModelsAreSpelled(t *testing.T) {
 	t.Parallel()
@@ -194,8 +194,8 @@ func TestPeerCreateSaysHowModelsAreSpelled(t *testing.T) {
 	if _, err := prompt(context.Background(), s, "go", nil); err != nil {
 		t.Fatal(err)
 	}
-	const want = "The model the peer runs: flash (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"
+	const want = "The model the agent runs: flash (default), the sub-agent model. Or a model id as the provider spells it, which asks the user first"
 	if got := modelArgDesc(t, model.lastTools(), daxa2a.CreateTool); got != want {
-		t.Errorf("peer_create's model argument says %q, want %q", got, want)
+		t.Errorf("agent_create's model argument says %q, want %q", got, want)
 	}
 }

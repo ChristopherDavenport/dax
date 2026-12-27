@@ -799,7 +799,7 @@ func (a *acpSession) items(ctx context.Context, blocks []acp.ContentBlock) (item
 // toolKind is the kind of call an editor shows for a tool.
 func toolKind(name string) string {
 	switch name {
-	case "read", "ls", "read_output", "skill":
+	case "read", "ls", "read_output", "skill", "agent_read":
 		return "read"
 	case "glob", "grep", "memory_search", "conversation_search":
 		return "search"
@@ -807,8 +807,8 @@ func toolKind(name string) string {
 		return "edit"
 	case "bash", "background":
 		return "execute"
-	// task and explore are older records'; a peer does what they did.
-	case "explore", "task", "peer_create", "peer_send":
+	// task, explore, peer_create and peer_send are older records'.
+	case "explore", "task", "peer_create", "peer_send", "agent_create", "agent_send":
 		return "think"
 	case "exit_plan_mode":
 		return "switch_mode"

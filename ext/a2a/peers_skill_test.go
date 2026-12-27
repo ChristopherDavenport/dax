@@ -5,14 +5,13 @@ package a2a_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -20,49 +19,38 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/skills"
 )
-
-// readingScript is a nestScript that keeps, as the request holds them,
-// the call outputs role A's model was given.
-type readingScript struct {
-	*nestScript
-
-	seen sync.Map
-}
-
-func (s *readingScript) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil && m[1] == "A" {
-		for _, it := range sentInput(req) {
-			if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-				b, err := json.Marshal(o)
-				if err != nil {
-					return err
-				}
-				s.seen.Store(string(b), true)
-			}
-		}
-	}
-	return s.nestScript.CreateStream(ctx, req, sink)
-}
 
 // A created peer given skill reads a skill, and the skill's
 // allowed-tools run its calls unasked. The grant is the peer's
 // conversation's: the same command in another peer, and in the main
 // agent, is still asked about.
 func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
-	model := &readingScript{nestScript: &nestScript{calls: map[string][][2]string{
+	t.Parallel()
+	model := script(map[string][][2]string{
 		"main": {
-			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["skill","bash"]}`},
-			{daxa2a.SendTool, sendTo("ay", "go")},
-			{daxa2a.CreateTool, `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash"]}`},
-			{daxa2a.SendTool, sendTo("bee", "go")},
+			makesWith("ay", "A", "skill", "bash"), sendAgent("ay", "go"),
+			makesWith("bee", "B", "bash"), sendAgent("bee", "go"),
 			{"bash", `{"command":"touch m"}`},
 		},
 		"A": {{"skill", `{"name":"maker"}`}, {"bash", `{"command":"touch a"}`}},
 		"B": {{"bash", `{"command":"touch b"}`}},
-	}}}
+	})
+
+	// A skill's text comes as a part of the output, so it is looked for in the
+	// request as it is sent.
+	var read atomic.Bool
+	reading := modelFunc(func(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+		if strings.Contains(req.Instructions, "ROLE-A") {
+			b, err := json.Marshal(req.Input)
+			if err != nil {
+				return err
+			}
+			read.CompareAndSwap(false, strings.Contains(string(b), "Touch it."))
+		}
+		return model.CreateStream(ctx, req, sink)
+	})
 
 	dir, userDir := t.TempDir(), t.TempDir()
 	skill := filepath.Join(userDir, "skills", "maker", "SKILL.md")
@@ -74,7 +62,7 @@ func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var notes, permitted, questions []string
-	o := peerOptions(model, agentsession.NewMemoryStore(), dir, userDir)
+	o := peerOptions(reading, agentsession.NewMemoryStore(), dir, userDir)
 	o.Extensions = append(o.Extensions, skills.New(skills.Options{Trust: true}))
 	o.Log = func(format string, args ...any) {
 		mu.Lock()
@@ -91,7 +79,7 @@ func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
 	}
 	t.Cleanup(func() { sess.Close() })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := driven(t, ctx, sess, agent.Rules{
 		Permit: func(c *openresponses.FunctionCall, _ string) agent.PermitAnswer {
@@ -112,19 +100,14 @@ func TestASkillAPeerReadsGrantsItsConversationAlone(t *testing.T) {
 	}
 	// The main agent's asked call ends a run, so end holds only what
 	// followed it: the outputs are the transcript's.
-	out := transcriptOutputs(sess)
+	out := cameOf(sess)
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("outputs: %q; permitted %q; questions %q; notes %q", out, permitted, questions, notes)
 	if len(out) != 5 {
 		t.Fatalf("outputs %q", out)
 	}
-	read := false
-	model.seen.Range(func(k, _ any) bool {
-		read = read || strings.Contains(k.(string), "Touch it.")
-		return !read
-	})
-	if !read {
+	if !read.Load() {
 		t.Errorf("the peer's model was not given the skill it read")
 	}
 	if !slices.ContainsFunc(notes, func(n string) bool { return strings.HasPrefix(n, "[skill maker: granted [") }) {

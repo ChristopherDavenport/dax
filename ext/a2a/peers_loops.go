@@ -1,16 +1,16 @@
 package a2a
 
-// One set of peers a loop. A loop is a conversation that calls the peer
-// tools: the session's main conversation, and each conversation of a
-// created peer, which may hold the peer tools too (peer_create's tools
+// One set of agents a loop. A loop is a conversation that calls the
+// extension's tools: the session's main conversation, and each conversation of a
+// created peer, which may hold them too (agent_create's tools
 // argument names them like any other). A peer a loop creates, its
-// conversations, flights, mirrored tasks and definitions are that loop's
+// conversations, tasks and definition are that loop's
 // alone: two loops may each have a peer of one name, a peer's peer is
 // recorded under the peer and found again when the peer is resumed, and
 // what ends a loop for good ends what it created.
 //
 // The hub is what the session shares: its env, the sub-agent options,
-// the configured peers (each loop has its own conversations with them),
+// the configured agents (each loop has its own way to them, agents.go),
 // and the ending of everything (peers_end.go). A loop is named by the
 // owner its runs carry (extension.OwnerFrom): "" for the main
 // conversation, and for a peer's conversation the owner chain down the
@@ -19,7 +19,6 @@ package a2a
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -55,16 +54,16 @@ type loopNote struct {
 	sid    string
 	// events are the event types the peer was given (peers_watch.go).
 	events []string
-	// handed are the peers the peer was given (peers_handed.go).
+	// handed are the agents the peer was given (peers_handed.go).
 	handed []Definition
 	// workspace is the made workspace the peer was made to work in.
 	workspace string
 }
 
-// errNoNote is what a peer tool gets in a created peer's conversation the
-// hub has no note of, which is none peer_send started: it is never taken
+// errNoNote is what a tool gets in a created peer's conversation the
+// hub has no note of, which is none a message started: it is never taken
 // for the main conversation, whose rights it has not.
-var errNoNote = errors.New("the peer tools are not available here: there is no note of what this conversation was given")
+var errNoNote = errors.New("the agent tools are not available here: there is no note of what this conversation was given")
 
 // nestedKey reports whether key is a created peer's conversation's: the
 // main conversation and an A2A caller's own hold what the session and the
@@ -75,11 +74,11 @@ func nestedKey(key string) bool {
 
 // errLoopEnded is what a call gets in a conversation whose task was
 // cancelled: the peers it created ended with it.
-var errLoopEnded = errors.New("this conversation was cancelled: the peers it created have ended")
+var errLoopEnded = errors.New("this conversation was cancelled: the agents it made have ended")
 
 // off says why the session creates and runs no peer of its own, "" when
 // it does: dax's agents setting is off (Options.NoCreate), or there is
-// no sub-agent default for one to run on. The configured peers are
+// no sub-agent default for one to run on. The configured agents are
 // served elsewhere and are sent to all the same.
 func (h *hub) off() string {
 	switch {
@@ -91,22 +90,13 @@ func (h *hub) off() string {
 	return ""
 }
 
-// remotePeer is a configured peer as the session started with it, which
-// each loop's set is given its own peer of: connected, or absent with the
-// reason.
-type remotePeer struct {
-	r   Remote
-	l   link
-	err error
-}
-
 // hub is what the loops' sets share.
 type hub struct {
 	env extension.Env
 	sub agents.Options
 	// noCreate is Options.NoCreate (off).
 	noCreate bool
-	// creates says peer_create is offered (Options.creates). It implies
+	// creates says agent_create is offered (Options.creates). It implies
 	// that off is "", not the other way: a session may have a sub-agent
 	// model the options the extension was made with do not name.
 	creates bool
@@ -116,7 +106,8 @@ type hub struct {
 	// watches is the count of the watching peers' runs (peers_watch.go).
 	watches watchCount
 
-	remotes []remotePeer
+	// remotes are the configured agents.
+	remotes []*entry
 
 	// origins are the contexts of the calls that last sent to each
 	// created peer's conversation, by the owner its runs carry
@@ -152,7 +143,7 @@ func newHub(env extension.Env, sub agents.Options) *hub {
 }
 
 // main is the main conversation's set, made when first asked for. The
-// configured peers are known by then (a2a.go's New).
+// configured agents are known by then (a2a.go's New).
 func (h *hub) main() *peerSet {
 	h.setsMu.Lock()
 	defer h.setsMu.Unlock()
@@ -161,7 +152,7 @@ func (h *hub) main() *peerSet {
 
 // errCallersFull is what a caller's conversation that has no set gets
 // when every set kept is at work.
-var errCallersFull = fmt.Errorf("this session keeps the peers of %d callers' conversations, and all of them are at work: try again later", maxCallerSets)
+var errCallersFull = fmt.Errorf("this session keeps the agents of %d callers' conversations, and all of them are at work: try again later", maxCallerSets)
 
 // callerRoot reports whether key is an A2A caller's conversation's own.
 func callerRoot(key string) bool {
@@ -191,6 +182,7 @@ func (h *hub) of(ctx context.Context) (c *peerSet, done func(), err error) {
 	defer func() {
 		for _, d := range dropped {
 			d.loopEnd()
+			d.closeAgents()
 		}
 	}()
 	h.setsMu.Lock()
@@ -302,7 +294,8 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 		return c
 	}
 	c := &peerSet{hub: h, key: key, noted: note,
-		peers: map[string]*peer{}, lost: map[string]string{}, reserved: map[string]bool{}}
+		peers: map[string]*peer{}, lost: map[string]string{}, handed: map[string]Definition{},
+		defs: map[string]Definition{}, closed: map[string]int{}, closingNames: map[string]bool{}}
 	parent := h.stop
 	if key != "" {
 		parentKey := ""
@@ -319,30 +312,23 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 		}
 	}
 	c.loopCtx, c.loopEnd = context.WithCancel(parent)
-	// configure and absent take c.mu while setsMu is held, the reverse of
-	// the order a call takes them in (of, then the set's mu). That cannot
-	// deadlock: c is not in h.sets yet, so nothing else can hold or wait
-	// for its mu.
-	for _, r := range h.remotes {
-		if strings.HasPrefix(key, callerPrefix) {
-			// A caller's peers are created ones: the person's configured
-			// peers are the person's.
-			break
-		}
-		if r.err != nil {
-			c.absent(r.r, r.err)
-		} else {
-			c.configure(r.r, r.l)
-		}
+	// The main conversation reaches every configured agent, a created peer's
+	// those it was handed, and an A2A caller's, with every loop under it, none:
+	// they are the person's.
+	if key == "" {
+		c.reaches = h.remotes
 	}
-	// The peers the loop was given, their names taken; one the config names
-	// by now is the configured one's.
-	c.handed = map[string]Definition{}
 	for _, d := range note.handed {
-		if !c.reserved[d.Name] {
-			d.given = true
-			c.handed[d.Name], c.reserved[d.Name] = d, true
+		d.given = true
+		if d.Configured && d.why == "" {
+			i := slices.IndexFunc(h.remotes, func(e *entry) bool { return e.name == d.Name })
+			if i >= 0 && !strings.HasPrefix(key, callerPrefix) {
+				c.reaches = append(c.reaches, h.remotes[i])
+				continue
+			}
+			d.why = notConfigured
 		}
+		c.handed[d.Name] = d
 	}
 	h.sets[key] = c
 	return c
@@ -371,7 +357,7 @@ func (c *peerSet) holding(ctx context.Context) context.Context {
 // where is the recorder and the session the loop's records go to: the
 // kit's for the main conversation, and the conversation's own for any
 // other loop. A nil recorder is a session that records nothing.
-func (c *peerSet) where(context.Context) (*session.Recorder, string) {
+func (c *peerSet) where() (*session.Recorder, string) {
 	if c.key != "" {
 		n := c.noteOf()
 		return n.rec, n.sid
@@ -383,7 +369,7 @@ func (c *peerSet) where(context.Context) (*session.Recorder, string) {
 	return kit.Recorder(), kit.SessionID()
 }
 
-// ended is the error a peer_create or peer_send gets once the session
+// ended is the error an agent_create or agent_send gets once the session
 // is closing, or the loop's conversation ended, and nil before.
 func (c *peerSet) ended() error {
 	if err := c.hub.ended(); err != nil {
@@ -432,12 +418,16 @@ func (h *hub) endLoop(ctx context.Context, key string) {
 	if len(ended) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 		if err := closeExecutors(ctx, ended); err != nil {
-			h.env.Log("created peers: agents parked for an answer had not ended %v after their loop did: %v", closeWait, err)
+			h.env.Log("agents made here: those parked for an answer had not ended %v after their loop did: %v", closeWait, err)
 		}
 		cancel()
 	}
 	// One whose message was being sent as the first were cancelled.
 	h.cancelUnder(ctx, key)
+	// Their tasks cancelled, the loops' ways to the agents close.
+	for _, c := range ended {
+		c.closeAgents()
+	}
 }
 
 // cancelUnder cancels the tasks of the loops under key, and returns once
@@ -464,86 +454,54 @@ func (h *hub) waiting(owners []string) bool {
 	return slices.ContainsFunc(owners, func(o string) bool { return h.originWaits[o] })
 }
 
-// landed runs when the conversation label of p's task, t, ended: a task
+// landed runs when the task of p's conversation contextID, t, ended: a task
 // cancelled ends the loop the conversation was, with the peers it
-// created.
-func (p *peer) landed(label string, t agenttool.Task) {
-	if p.choose == nil || p.outlives || t == nil {
+// created. The session's close ends every loop itself, and waits for t.
+func (p *peer) landed(contextID string, t agenttool.Task) {
+	if t == nil || p.c.hub.ended() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
-		p.c.endLoop(ctx, p.c.ownerOf(p.choose(label)))
+		p.c.endLoop(ctx, p.c.ownerOf(contextID))
 	}
 }
 
-// Routes: each peer tool is the loop's set's, picked by the call's
+// loopTool is a tool as the loop a call of it is made in runs it.
+type loopTool func(*peerSet, context.Context, agenttool.Call) (agenttool.Result, error)
+
+// in is do run on the set of the loop each call is made in, picked by the call's
 // context.
-
-func (h *hub) createCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, done, err := h.of(ctx)
-	if err != nil {
-		return agenttool.Result{}, err
+func (h *hub) in(do loopTool) func(context.Context, agenttool.Call) (agenttool.Result, error) {
+	return func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+		c, done, err := h.of(ctx)
+		if err != nil {
+			return agenttool.Result{}, err
+		}
+		defer done()
+		return do(c, ctx, call)
 	}
-	defer done()
-	return c.create(ctx, call)
-}
-
-func (h *hub) sendCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, done, err := h.of(ctx)
-	if err != nil {
-		return agenttool.Result{}, err
-	}
-	defer done()
-	return c.send(ctx, call)
-}
-
-func (h *hub) listCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, done, err := h.of(ctx)
-	if err != nil {
-		return agenttool.Result{}, err
-	}
-	defer done()
-	return c.list(ctx, call)
-}
-
-func (h *hub) factsCall(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
-	c, done, err := h.of(ctx)
-	if err != nil {
-		return agenttool.Facts{}, err
-	}
-	defer done()
-	return c.facts(ctx, args)
-}
-
-func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
-	c, done, err := h.of(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
-	}
-	defer done()
-	return c.resume(ctx, started)
 }
 
 // startedBy notes the context of the call that sends to the
-// conversation label, without its cancellation, for the run the message
+// conversation contextID, without its cancellation, for the run the message
 // starts (originOf) and for the questions the peer's calls put up
-// (asking). rest gives up the send's hold on it, once the message is
-// answered and no task of the conversation is left (originHolds,
-// originWaits).
-func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
-	if p.choose == nil || p.outlives {
-		return func() {}
-	}
+// (askedOn, asking). Work that goes on in the conversation is the call's that began it,
+// and stays that call's: a later one changes nothing. rest gives up the send's
+// hold on it, once the message is answered and no task of the conversation is
+// left (originHolds, originWaits).
+func (p *peer) startedBy(ctx context.Context, contextID string) (rest func()) {
 	o := context.WithoutCancel(ctx)
-	owner := p.c.ownerOf(p.choose(label))
+	owner := p.c.ownerOf(contextID)
 	p.c.originMu.Lock()
 	defer p.c.originMu.Unlock()
 	if p.c.origins == nil {
 		p.c.origins = map[string]context.Context{}
 	}
-	p.c.origins[owner] = o
+	if p.c.originHolds[owner] == 0 {
+		p.c.origins[owner] = o
+	}
 	p.c.holdLocked(owner)
 	return func() { p.c.restOrigin(owner) }
 }
@@ -650,10 +608,10 @@ func (h *hub) originCtx(owner string) context.Context {
 }
 
 // asking is the elicitor of a created peer's runs. A permission a call of
-// the peer's puts up (a peer's own peer_send, relaying what a peer of its
-// asks to run) goes to the elicitor of the call that sent the message the
-// run answers, and so up through each level to the person, the call kept
-// (agentturn.AskedCall), which names the peer that asks. A page a server
+// the peer's puts up (its own agent_send, relaying what an
+// agent it sent to asks to run) goes to the elicitor of the call that
+// sent the message the run answers, and so up through each level to the
+// person, the call kept (agentturn.AskedCall), which names who asks. A page a server
 // asks to be opened (a URL question) goes up the same way, with no call to
 // allow and saying who asks (askedby). Anything else is a question for
 // information, which only the model it is addressed to answers, as its
@@ -662,7 +620,7 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	asked, ok := agentturn.AskedCallFrom(ctx)
 	page := q.URL != ""
 	if !ok && !page {
-		h.env.Log("[the peer %s: a tool asks you a question; dax does not put a tool's question to you: %s]", view.CleanLine(extension.OwnerFrom(ctx)), clip(view.CleanLine(q.Message), maxToolQuestion))
+		h.env.Log("[the agent %s: a tool asks you a question; dax does not put a tool's question to you: %s]", view.CleanLine(extension.OwnerFrom(ctx)), clip(view.CleanLine(q.Message), maxToolQuestion))
 		cancel := func(context.Context, agenttool.Elicitation) (agenttool.Answer, error) {
 			return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
 		}
@@ -673,13 +631,13 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	}
 	origin := h.originCtx(extension.OwnerFrom(ctx))
 	if origin == nil {
-		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("no call is waiting for this peer's question")
+		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("no call is waiting for this agent's question")
 	}
 	elicit, ok := agenttool.ElicitorFrom(origin)
 	if !ok {
 		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("nobody can be asked: the call that sent the message has no one to put a question to")
 	}
-	if _, task := agentturn.TaskQuestionFrom(ctx); task || page && heldtask.Is(ctx) {
+	if _, task := agentturn.TaskQuestionFrom(ctx); task || heldtask.Is(ctx) {
 		// The caller's elicitor is not told the question is a held
 		// task's, which may wait for somebody to answer.
 		origin = heldtask.With(origin)

@@ -23,8 +23,8 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 		o.TakesImages = func(context.Context, string) bool { return true }
 	})
 	send := func(files ...string) peerStep {
-		a, _ := json.Marshal(map[string]any{"peer": "r", "input": "see", "files": files})
-		return peerStep{name: "peer_send", args: string(a)}
+		a, _ := json.Marshal(map[string]any{"agent": "r", "input": "see", "files": files})
+		return peerStep{name: "agent_send", args: string(a)}
 	}
 	p := &peerModel{steps: []peerStep{
 		send("a.txt", "p.png"),
@@ -37,8 +37,8 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 	got := &peerModel{}
 	r.model.peers = map[string]*peerModel{"MARK-P": p, "MARK-R": got}
 	r.create(t, `{"name":"w"}`)
-	out := r.run(t, [2]string{"peer_create", `{"name":"r","description":"d","instructions":"MARK-R"}`},
-		[2]string{"peer_create", `{"name":"p","description":"d","instructions":"MARK-P","workspace":"w","tools":["read"],"peers":["r"]}`})
+	out := r.run(t, [2]string{"agent_create", `{"name":"r","description":"d","instructions":"MARK-R"}`},
+		[2]string{"agent_create", `{"name":"p","description":"d","instructions":"MARK-P","workspace":"w","tools":["read"],"agents":["r"]}`})
 	dir := r.place(t, "w").dir
 	png := func(n int) []byte { return append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, n)...) }
 	for name, data := range map[string][]byte{"a.txt": []byte("from w\n"), "secret.txt": []byte("s\n"), "p.png": png(8), "big.png": png(2 << 20)} {
@@ -52,7 +52,7 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.opts.Dir, "a.txt"), []byte("from the directory\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out = append(out, r.run(t, [2]string{"peer_send", `{"peer":"p","input":"go"}`})...)
+	out = append(out, r.run(t, [2]string{"agent_send", `{"agent":"p","input":"go"}`})...)
 	if len(p.outs) != 6 {
 		t.Fatalf("p's calls answered %q; the person's %q", p.outs, out)
 	}
@@ -85,7 +85,7 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 	// the directory's is sent in its files' place.
 	sent := got.read
 	r.resume(t)
-	after := strings.Join(r.run(t, [2]string{"peer_send", `{"peer":"p","input":"again"}`}), "\n")
+	after := strings.Join(r.run(t, [2]string{"agent_send", `{"agent":"p","input":"again"}`}), "\n")
 	if !strings.Contains(after, "it no longer has its workspace w") || got.read != sent || len(p.outs) != 6 {
 		t.Errorf("resumed, the send answered %q; r read %q", after, got.read)
 	}

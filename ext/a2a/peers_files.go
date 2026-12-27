@@ -1,10 +1,11 @@
 package a2a
 
-// The files of a peer_send: paths its sender reads, in the workspace the
-// sender's read acts in, claimed as read claims them (HeldTo) and sent beside
-// the message as A2A file parts (a2atool.ContextWithFiles).
+// The files of an agent_send: paths its sender reads, in the workspace the
+// sender's read acts in, claimed as read claims them (HeldTo) and given to a2a-mcp
+// as the bytes it sends beside the message.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,6 @@ import (
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -33,10 +33,10 @@ const (
 // readTool is dax-coding's read, whose asks and denies hold a file sent.
 const readTool = "read"
 
-// filesField is peer_send's argument.
+// filesField is the argument that names them.
 const filesField = "files"
 
-// peerFilesCall is the call each file to a configured peer is decided as,
+// peerFilesCall is the call each file to a configured agent is decided as,
 // beside PeerCall. Its subject is "<peer>:<path>": a rule names one file,
 // peer_files(staging:docs/x.md), or every file, peer_files(staging:*).
 const peerFilesCall = "peer_files"
@@ -123,17 +123,21 @@ func (c *peerSet) senderFiles(ctx context.Context, named toolList) (*tool.Files,
 	return files, out, nil
 }
 
+// sentFile is a file as a2a-mcp's agent_send takes it.
+type sentFile struct {
+	Name      string `json:"name"`
+	MediaType string `json:"media_type,omitempty"`
+	Data      []byte `json:"data"`
+}
+
 // readFiles reads the files a message names, each once and no further than its
 // limit. On any refusal there are none.
-func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]a2atool.File, error) {
-	if len(named) == 0 {
-		return nil, nil
-	}
+func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]sentFile, error) {
 	files, paths, err := c.senderFiles(ctx, named)
 	if err != nil {
 		return nil, err
 	}
-	var out []a2atool.File
+	var out []sentFile
 	total := 0
 	for _, f := range paths {
 		limit := maxTextFile
@@ -157,41 +161,85 @@ func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]a2atool.File
 		} else if total > maxFilesBytes {
 			return nil, fmt.Errorf("files: with %s they are over the %d-byte limit of one message", f.name, maxFilesBytes)
 		}
-		out = append(out, a2atool.File{Name: f.name, MIME: mime, Data: data})
+		out = append(out, sentFile{f.name, mime, data})
 	}
 	return out, nil
 }
 
-// fileCalls are what a message's files claim: each path as read claims it, and
-// for a configured peer (p, with a claim) a peerFilesCall of each. says is what
-// a question about the message to that peer says, the files named.
-func (c *peerSet) fileCalls(ctx context.Context, p *peer, named toolList) (calls []agenttool.FactCall, says string, err error) {
+// fileCalls are what a message's files claim, each path as read claims it, and
+// the names they are sent under.
+func (c *peerSet) fileCalls(ctx context.Context, named toolList) (calls []agenttool.FactCall, names []string, err error) {
 	_, paths, err := c.senderFiles(ctx, named)
-	if err != nil {
-		return nil, "", err
-	}
-	if p != nil && p.claim != "" {
-		names := make([]string, len(paths))
-		for i, f := range paths {
-			names[i] = f.name
-		}
-		says = p.claim + " with the files " + quotedNames(names)
-	}
 	for _, f := range paths {
+		names = append(names, f.name)
 		for _, r := range f.reads {
 			if r.Tool == "" {
 				r.Tool = readTool
 			}
 			calls = append(calls, r)
 		}
-		if says == "" {
-			continue
-		}
-		args, err := json.Marshal(map[string]string{nameField: p.name + ":" + f.name})
-		if err != nil {
-			return nil, "", err
-		}
-		calls = append(calls, agenttool.FactCall{Tool: peerFilesCall, Args: args, Text: says})
 	}
-	return calls, says, nil
+	return calls, names, err
+}
+
+// agentFiles is agent_send's files as dax's model gives them: paths, where the
+// server's are bytes.
+type agentFiles struct {
+	Files toolList `json:"files,omitempty" desc:"Paths of files you can read, to send beside the message; the agent gets your copy as it is now. Up to 10: text up to 1 MiB each (some 300,000 tokens, more than many models take), images up to 5 MiB, or 1 MiB where your workspace is served from elsewhere, 8 MiB in all"`
+}
+
+// namedFiles are the paths a call names in files.
+func namedFiles(args json.RawMessage) (toolList, error) {
+	var a agentFiles
+	if len(bytes.TrimSpace(args)) == 0 {
+		return nil, nil
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(args, &obj) != nil {
+		return nil, nil // not an object: the server refuses it
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("%s: want a list of paths: %w", filesField, err)
+	}
+	return a.Files, nil
+}
+
+// withPaths is schema, agent_send's, with files as agentFiles has them.
+func withPaths(schema json.RawMessage) (json.RawMessage, error) {
+	ours, err := agenttool.SchemaFor[agentFiles]()
+	if err != nil {
+		return nil, err
+	}
+	var from, to map[string]any
+	if err := errors.Join(json.Unmarshal(ours, &from), json.Unmarshal(schema, &to)); err != nil {
+		return nil, err
+	}
+	props, ok := to["properties"].(map[string]any)
+	if _, has := props[filesField]; !ok || !has {
+		return nil, fmt.Errorf("a2a-mcp's %s takes no %s", AgentSendTool, filesField)
+	}
+	props[filesField] = from["properties"].(map[string]any)[filesField]
+	return json.Marshal(to)
+}
+
+// withFiles is args, a call of agent_send to the agent e, with the files it
+// names read, for the server alone: the call's record, and what is asked about
+// it, hold the paths. None is read for an agent there is none of, nil.
+func (c *peerSet) withFiles(ctx context.Context, e *entry, args json.RawMessage) (json.RawMessage, error) {
+	named, err := namedFiles(args)
+	var m map[string]json.RawMessage
+	if err != nil || json.Unmarshal(args, &m) != nil || m[filesField] == nil {
+		return args, err
+	}
+	delete(m, filesField)
+	if e != nil && len(named) > 0 {
+		files, err := c.readFiles(ctx, named)
+		if err != nil {
+			return nil, err
+		}
+		if m[filesField], err = json.Marshal(files); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(m)
 }

@@ -191,7 +191,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	// peer_close of the maker ends it, which never drops.
+	// agent_close of the maker ends it, which never drops.
 	if maker != nil {
 		maker.Made(func(ctx context.Context) (string, error) { return t.end(ctx, r, false) })
 	}
@@ -278,7 +278,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 func plainly(err error, derived bool) error {
 	switch connect.Reason(err) {
 	case wsbox.ReasonCap:
-		return errors.New("as many places are in use as may be: close a workspace or a peer first")
+		return errors.New("as many places are in use as may be: close a workspace or an agent first")
 	case wsbox.ReasonNotDerivable:
 		return errors.New("this workspace cannot be copied: one with submodules or nested repositories, in mode rw, or not running cannot")
 	}
@@ -466,7 +466,7 @@ func (t *table) tools() []agenttool.Tool {
 		})
 	}
 	return []agenttool.Tool{
-		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files included (each up to 1 MiB, 64 MiB in all), but for those whose names look like a secret's, such as .env. A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back. A peer given this tool wants workspaces and workspace_close named too.",
+		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files included (each up to 1 MiB, 64 MiB in all), but for those whose names look like a secret's, such as .env. A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back. An agent given this tool wants workspaces and workspace_close named too.",
 			func(ctx context.Context, a createArgs) (agenttool.Result, error) {
 				return run(ctx, "Making the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.create(ctx, a.Name, a.From) })
 			}),

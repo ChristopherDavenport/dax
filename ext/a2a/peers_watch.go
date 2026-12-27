@@ -1,16 +1,17 @@
 package a2a
 
-// A watching peer: peer_create's events names event types of the
+// A watching peer: agent_create's events names event types of the
 // session's (extension.Env.EventTypes) that wake it. Each new task of a
 // conversation of it watches them on the task's agent, so the task stays
 // open (front/a2a's WithHoldForWatches), and what the peer answers to an
 // event reaches the creator as a report. The watching ends with the task:
-// cancelled (as peer_close's drop_work does), at the end of a source, or
+// cancelled (as agent_close's drop_work does), at the end of a source, or
 // at the limit of maxWatchRuns.
 
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,7 +26,7 @@ import (
 const maxWatchRuns = 32
 
 // spentReason is why the watches ended at maxWatchRuns.
-var spentReason = fmt.Sprintf("the watching peers have been woken %d times since the person last wrote", maxWatchRuns)
+var spentReason = fmt.Sprintf("the watching agents have been woken %d times since the person last wrote", maxWatchRuns)
 
 // watchCount is the session's count against maxWatchRuns since the person's
 // prompt numbered prompts (extension.Env.PersonPrompts), and the agents of
@@ -49,6 +50,16 @@ func (c *peerSet) eventTypes() []string {
 	}
 	return c.env.EventTypes()
 }
+
+// wakes are the event types that wake a peer d defines: those of d the loop
+// holds.
+func (c *peerSet) wakes(d Definition) []string {
+	held := c.eventTypes()
+	return slices.DeleteFunc(slices.Clone(d.Events), func(n string) bool { return !slices.Contains(held, n) })
+}
+
+// wokenBy begins what agents says of a peer's events.
+const wokenBy = "woken while a task of it is open by "
 
 // spend counts n more runs of watching peers' tasks, and reports whether
 // they have reached maxWatchRuns since the person last wrote, ending every
@@ -123,18 +134,19 @@ func (p *peer) startWatching(ctx context.Context, contextID string, a *agentturn
 	}
 }
 
-// unwatched is what the answer to a message of the conversation label says
-// of what is not watched, "" when all is.
-func (p *peer) unwatched(label string) string {
-	if len(p.events) == 0 {
+// unwatched is what the peer cannot watch in the context's work, for the answer
+// to a message in it: "" for none and for a configured agent.
+func (e *entry) unwatched(contextID string) string {
+	if e == nil || e.mine == nil || len(e.mine.events) == 0 {
 		return ""
 	}
+	p := e.mine
 	if p.c.spend(0) {
 		return fmt.Sprintf("[%s is not watching: %s. A message sent after the person next writes has it watch again.]", p.name, spentReason)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if not := p.unopened[p.contexts[label]]; not != "" {
+	if not := p.unopened[contextID]; not != "" {
 		return fmt.Sprintf("[%s is not watching %s]", p.name, not)
 	}
 	return ""

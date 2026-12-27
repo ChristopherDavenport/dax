@@ -88,7 +88,7 @@ func (c commandSpec) usage() string {
 // plainest first; a new subcommand is a line here.
 var commandList = []commandSpec{
 	{name: "/help", help: "this list"},
-	{name: "/model", args: "<name>", help: "the model from the next request; /model subagent <name>: the sub-agent model, for peers created from now on"},
+	{name: "/model", args: "<name>", help: "the model from the next request; /model subagent <name>: the sub-agent model, for agents created from now on"},
 	{name: "/think", args: "on|off", help: "reasoning from the next request", values: []string{"on", "off"}},
 	{name: "/tools", help: "the tools offered and what was left out"},
 	{name: "/session", help: "the session's ID and where it is kept"},
@@ -333,7 +333,7 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 			if err := ctl.SetSubagentModel(f[1]); err != nil {
 				return commandResult{}, err
 			}
-			return commandResult{out: "[sub-agent model " + f[1] + " for peers created from now on]"}, nil
+			return commandResult{out: "[sub-agent model " + f[1] + " for agents created from now on]"}, nil
 		}
 		out, err := switchModel(ctl, arg)
 		if err != nil {

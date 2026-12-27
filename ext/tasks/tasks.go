@@ -292,7 +292,7 @@ func (r *registry) view(ctx context.Context) []*entry {
 			// agent it is not another's.
 			switch {
 			case s.Agent != "":
-				e.other, e.by = true, "(started by the peer "+foreign.ID(s.Agent)+")"
+				e.other, e.by = true, "(started by the agent "+foreign.ID(s.Agent)+")"
 			case unnamed:
 			case caller == "":
 				e.other, e.by = true, "(started by the main agent)"

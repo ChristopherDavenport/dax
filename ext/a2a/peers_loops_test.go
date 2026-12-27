@@ -34,14 +34,15 @@ func (loopEnv) Caller(ctx context.Context) (string, bool) {
 }
 
 // A created peer's conversation the hub has no note of is refused by the
-// peer tools: it is never taken for the main conversation.
+// tools: it is never taken for the main conversation.
 func TestAPeersConversationWithNoNoteIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	ctx := extension.WithOwner(t.Context(), "peer_nobody_main")
-	_, err := h.listCall(ctx, agenttool.Call{ID: "1", Args: []byte(`{}`)})
+	_, err := h.in((*peerSet).list)(ctx, agenttool.Call{ID: "1", Args: []byte(`{}`)})
 	if err == nil || !strings.Contains(err.Error(), "no note of what this conversation was given") {
-		t.Errorf("peers in a conversation with no note: %v, want it refused", err)
+		t.Errorf("agents in a conversation with no note: %v, want it refused", err)
 	}
 }
 
@@ -85,7 +86,8 @@ func (e mostEnv) MaxSubagents() int { return e.most }
 // person's or the A2A callers', four times that: neither class uses up the
 // other's.
 func TestACallersMessagesAreNotThePersons(t *testing.T) {
-	const full = " messages to peers are being worked on, the most there may be (max_subagents)"
+	t.Parallel()
+	const full = " messages to agents are being worked on, the most there may be (max_subagents)"
 	people := []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}
 	callers := []string{"caller:a", "caller:b", "caller:c", "caller:d"}
 	for _, tc := range []struct {
@@ -126,9 +128,9 @@ func TestACallersMessagesAreNotThePersons(t *testing.T) {
 // A message counts from before it is sent, until it comes to no task or its
 // task takes over its place.
 func TestAMessageBeingSentHasItsPlace(t *testing.T) {
+	t.Parallel()
 	h := newHub(mostEnv{most: 2}, agents.Options{})
 	c := h.main()
-	p := &peer{c: c, name: "builder"}
 	take := func() error { return c.room() }
 	if err := errors.Join(take(), take()); err != nil {
 		t.Fatal(err)
@@ -140,7 +142,8 @@ func TestAMessageBeingSentHasItsPlace(t *testing.T) {
 	if err := take(); err != nil {
 		t.Fatalf("after one gave its place up: %v", err)
 	}
-	m := c.mirror(t.Context(), p, "main", nil, true) // one has its task
+	m := &mirror{loop: c.key}
+	c.track(m, true) // one has its task
 	if take() == nil {
 		t.Fatal("the task and the message being sent leave no room")
 	}
@@ -154,6 +157,7 @@ func TestAMessageBeingSentHasItsPlace(t *testing.T) {
 // drops the one used least recently with nothing in motion, and with all
 // of them in motion it is refused.
 func TestCallersLoopsAreBounded(t *testing.T) {
+	t.Parallel()
 	const most = 64
 	name := func(i int) string { return fmt.Sprintf("c%d", i) }
 	full := func(t *testing.T) *hub {
@@ -236,12 +240,12 @@ func TestCallersLoopsAreBounded(t *testing.T) {
 // A caller's peer with no call to carry the caller from does not run: it
 // would run as the person's.
 func TestACallersPeerWithNoOriginDoesNotRun(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	c := inLoop(t, h, callerCtx(t, "alice"))
-	p := c.newPeer("scout")
-	p.choose = func(label string) string { return SpawnID("scout", label) }
-	_, release, err := p.record(t.Context(), SpawnID("scout", "main"), nil)
+	p := barePeer(c, "scout")
+	_, release, err := p.record(t.Context(), SpawnIDGen("scout", 0, "main"), nil)
 	if err == nil {
 		release()
 		t.Fatal("the run started")
@@ -254,14 +258,14 @@ func TestACallersPeerWithNoOriginDoesNotRun(t *testing.T) {
 // A nested peer of the main conversation's tree with no call that sent
 // its message does not run either.
 func TestANestedPeerWithNoOriginDoesNotRun(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	h.setsMu.Lock()
-	c := h.setLocked(SpawnID("ay", "main"), loopNote{})
+	c := h.setLocked(SpawnIDGen("ay", 0, "main"), loopNote{})
 	h.setsMu.Unlock()
-	p := c.newPeer("scout")
-	p.choose = func(label string) string { return SpawnID("scout", label) }
-	_, release, err := p.record(t.Context(), SpawnID("scout", "main"), nil)
+	p := barePeer(c, "scout")
+	_, release, err := p.record(t.Context(), SpawnIDGen("scout", 0, "main"), nil)
 	if err == nil {
 		release()
 		t.Fatal("the run started")

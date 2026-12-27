@@ -1,8 +1,13 @@
 package a2a
 
 import (
+	"context"
 	"net/http"
 	"slices"
+
+	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2a"
 )
 
 // WithTransport is o with its clients' requests carried by rt, to trust
@@ -53,4 +58,43 @@ func (w *Watch) Origins() int {
 	w.h.originMu.Lock()
 	defer w.h.originMu.Unlock()
 	return len(w.h.origins)
+}
+
+// Wall is what the main conversation's peer of that name does for a context
+// ID, asked past every tool: what its executor's hooks do (record, and a new
+// store's Load and Owner), and send, a message to the executor itself.
+type Wall struct {
+	Record func(ctx context.Context, contextID string) error
+	Load   func(ctx context.Context, contextID string) (agentturn.Transcript, error)
+	Owner  func(ctx context.Context, contextID string) (string, bool, error)
+	Send   func(ctx context.Context, contextID string) error
+}
+
+func (w *Watch) Wall(peer string) Wall {
+	c := w.h.main()
+	c.mu.Lock()
+	p := c.peers[peer]
+	c.mu.Unlock()
+	fresh := func() *recordedConversations {
+		return &recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, p: p}
+	}
+	return Wall{
+		Record: func(ctx context.Context, id string) error {
+			_, release, err := p.record(ctx, id, agentturn.New(p.cfg))
+			if err == nil {
+				release()
+			}
+			return err
+		},
+		Load: func(ctx context.Context, id string) (agentturn.Transcript, error) { return fresh().Load(ctx, id) },
+		Owner: func(ctx context.Context, id string) (string, bool, error) {
+			return fresh().Owner(ctx, "context:"+id)
+		},
+		Send: func(ctx context.Context, id string) error {
+			m := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("let me in"))
+			m.ContextID = id
+			_, err := p.entry.client.SendMessage(ctx, &a2a.SendMessageRequest{Message: m})
+			return err
+		},
+	}
 }

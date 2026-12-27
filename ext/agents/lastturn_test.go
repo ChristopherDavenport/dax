@@ -91,7 +91,7 @@ func TestASideUnitOutOfTurnsIsToldToAnswer(t *testing.T) {
 		want  string
 	}{
 		{name: "answers on its last turn", turns: 100, heed: true, want: "found: nothing yet"},
-		{name: "calls a tool anyway and stops", turns: 100, want: "stopped (max_turns) without a final answer"},
+		{name: "calls a tool anyway and stops", turns: 100, want: "It stopped (cause \"max_turns\") before it was done, without an answer."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

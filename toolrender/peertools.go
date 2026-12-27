@@ -9,10 +9,11 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/view"
 )
 
-// ---- dax-a2a's peer tools: peer_create, peer_send, peer_close, peers
+// ---- dax-a2a's agent_create and agent_close; and peer_create, peer_close,
+// peer_send and peers, for the records that hold their calls
 
-// The peer tools' names, as dax-a2a offers them (ext/a2a imports this
-// package, so they are spelled here).
+// The names of the tools of older records, as dax-a2a offered them (ext/a2a
+// imports this package, so they are spelled here).
 const (
 	peerCreateTool = "peer_create"
 	peerSendTool   = "peer_send"
@@ -24,15 +25,16 @@ const (
 // goes to, which its head leaves unsaid.
 const mainConversation = "main"
 
-// createdTools is the tool list peer_create's output names: "Created the
-// peer reviewer on flash with the tools read, grep. …".
-var createdTools = regexp.MustCompile(`^Created the peer \S+ on \S+ with the tools (.*?)\.(?:\s|$)`)
+// createdTools is the tool list agent_create's output names: "Created the
+// agent reviewer on flash with the tools read, grep. …"; the peer reviewer, in
+// peer_create's.
+var createdTools = regexp.MustCompile(`^Created the (?:agent|peer) \S+ on \S+ with the tools (.*?)\.(?:\s|$)`)
 
 // deliveredPrefix begins peer_send's output for a message delivered
 // into a conversation that is working.
 const deliveredPrefix = "[delivered to agent "
 
-// createRenderer draws a peer_create call: the peer's name, then its
+// createRenderer draws an agent_create call: the agent's name, then its
 // model and tools as the call gave them (or the count of the tools the
 // output says it got), and the first line of its description below.
 type createRenderer struct{}
@@ -63,8 +65,10 @@ func (createRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if es, ok := a.fields["events"].([]any); ok && len(es) > 0 {
 		how = append(how, "woken by "+strings.TrimPrefix(toolList(es), "tools "))
 	}
-	if ps, ok := a.fields["peers"].([]any); ok && len(ps) > 0 {
-		how = append(how, "peers "+strings.TrimPrefix(toolList(ps), "tools "))
+	for _, f := range []string{"agents", "peers"} { // peer_create's
+		if as, ok := a.fields[f].([]any); ok && len(as) > 0 {
+			how = append(how, "agents "+strings.TrimPrefix(toolList(as), "tools "))
+		}
 	}
 	if len(how) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " ("+strings.Join(how, ", ")+")"))
@@ -124,10 +128,7 @@ func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if !fits(c.Schema, "peer", "input") || peer == "" {
 		return nil, false
 	}
-	head := toolview.Line{toolview.S(toolview.Emphasis, clipTo(peer, modelRunes))}
-	if in != "" {
-		head = append(head, toolview.S(toolview.Dim, ": "), toolview.S(toolview.Plain, clipTo(lines(in)[0], headRunes)))
-	}
+	head := messageHead(peer, in)
 	if files := strs(a, "files"); len(files) > 0 {
 		head = append(head, toolview.S(toolview.Dim, " + "+clipTo(strings.Join(files, " "), headRunes)))
 	}
@@ -145,6 +146,23 @@ func (sendRenderer) Head(c view.Call) (toolview.Line, bool) {
 	return head, true
 }
 
+// messageHead is who a message is to, and its first line where it has one.
+func messageHead(to, input string) toolview.Line {
+	head := toolview.Line{toolview.S(toolview.Emphasis, clipTo(to, modelRunes))}
+	if in := strings.TrimSpace(input); in != "" {
+		head = append(head, toolview.S(toolview.Dim, ": "), toolview.S(toolview.Plain, clipTo(lines(in)[0], headRunes)))
+	}
+	return head
+}
+
+// joinedWork and runningAs are what became of a message whose answer comes
+// later.
+const joinedWork = "delivered into its working task"
+
+func runningAs(task string) []toolview.Line {
+	return []toolview.Line{{toolview.S(toolview.Dim, "↗ running as task "), toolview.S(toolview.Emphasis, clipTo(task, headRunes))}}
+}
+
 // Answer is a late answer as markdown; an ordinary call's answer is drawn
 // as lines by Body.
 func (sendRenderer) Answer(c view.Call) (string, bool) {
@@ -154,18 +172,18 @@ func (sendRenderer) Answer(c view.Call) (string, bool) {
 func (sendRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	if _, failed := failure(c); !failed && c.State == view.CallEnded {
 		if strings.HasPrefix(c.Output, deliveredPrefix) {
-			return []toolview.Line{dim("delivered into its working task")}, true
+			return []toolview.Line{dim(joinedWork)}, true
 		}
 		// The id is how the model and the person find the task again.
 		if m := backgroundID.FindStringSubmatch(c.Output); m != nil {
-			return []toolview.Line{{toolview.S(toolview.Dim, "↗ running as task "), toolview.S(toolview.Emphasis, m[1])}}, true
+			return runningAs(m[1]), true
 		}
 	}
 	return peerRenderer{}.Body(c, expanded)
 }
 
-// closeRenderer draws a peer_close call: the peer's name, and drop work when the call
-// set it, which loses the work its place holds; below, what became of the peer and its
+// closeRenderer draws an agent_close call: the agent's name, and drop work when the call
+// set it, which loses the work its place holds; below, what became of the agent and its
 // place, as the output says it, or why it was refused.
 type closeRenderer struct{}
 
@@ -201,24 +219,29 @@ func (closeRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	return out, true
 }
 
-// listRenderer draws the peers listing: each peer's line, its name in
-// emphasis, and the lines under it; collapsed, the first of them.
+// listRenderer draws the agents listing, and the peers one of older records:
+// each agent's line, its name in emphasis, and the lines under it; collapsed,
+// the first of them.
 type listRenderer struct{}
+
+// listedAgent finds the agent a line of a listing is of: a2a-mcp's line for one, or
+// dax's own, "name: what it is at". Other lines of dax's begin with no name.
+var listedAgent = regexp.MustCompile(`^(?:agent "([^"]+)"$|([A-Za-z0-9_-]+): )`)
 
 func (listRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if c.State != view.CallEnded {
 		return nil, false
 	}
-	n := 0
+	names := map[string]bool{}
 	for _, l := range lines(c.Output) {
-		if l != "" && !strings.HasPrefix(l, " ") && strings.Contains(l, ": ") {
-			n++
+		if m := listedAgent.FindStringSubmatch(l); m != nil {
+			names[m[1]+m[2]] = true
 		}
 	}
-	if n == 0 {
+	if len(names) == 0 {
 		return nil, false
 	}
-	return toolview.Line{toolview.S(toolview.Dim, plural(n, "peer", "peers"))}, true
+	return toolview.Line{toolview.S(toolview.Dim, plural(len(names), "agent", "agents"))}, true
 }
 
 func (listRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
@@ -237,6 +260,10 @@ func (listRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		}
 		if name, rest, ok := strings.Cut(l, ": "); ok && !strings.HasPrefix(l, " ") {
 			out = append(out, toolview.Line{toolview.S(toolview.Emphasis, name), toolview.S(toolview.Dim, ": "+clip(rest))})
+			continue
+		}
+		if m := listedAgent.FindStringSubmatch(l); m != nil {
+			out = append(out, toolview.Line{toolview.S(toolview.Dim, "agent "), toolview.S(toolview.Emphasis, clipTo(m[1], modelRunes))})
 			continue
 		}
 		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})

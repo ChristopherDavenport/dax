@@ -1,110 +1,70 @@
 package a2a_test
 
-// dax-a2a's words for what a peer says while its task works, a further answer
-// or a message (extension.Extension.FrameEvent): what it words and what it
-// leaves to the session's frame.
-
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"testing"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agenttool"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
-// What a report says of itself in the header is bounded whatever its task
-// and name are: the task is not among the words, which the session's
-// header takes whole (the agent package's test reads them in its frame).
-func TestAReportsHeaderWordsLeaveOutItsTask(t *testing.T) {
+// What a report says of itself in the header is bounded, and on one line,
+// whatever its task and name are.
+func TestAReportsHeaderWordsAreBounded(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("\x1b\n", 200)
 	data, err := json.Marshal(map[string]any{"agent": long, "task": "TASK" + long, "text": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := daxa2a.New(daxa2a.Options{}).FrameEvent(daxa2a.SendTool, agenttool.EventOccurrence{Name: a2atool.ArtifactEvent, Data: data})
-	if !ok || got.About != "" || len(got.From) > 256 || strings.Contains(got.From+got.About, "TASK") {
+	got, ok := daxa2a.New(daxa2a.Options{}).FrameEvent(daxa2a.AgentSendTool, agenttool.EventOccurrence{Name: a2amcp.ArtifactEvent, Data: data})
+	if !ok || len(got.From) > 256 || len(got.About) > 256 || strings.ContainsAny(got.From+got.About, "\x1b\n") {
 		t.Errorf("worded = %v: From %q, About %q", ok, got.From, got.About)
 	}
 }
 
-// A report's files and data are read by name, a line each, after its
-// text, without ids; what a report does not say is left out.
-func TestAReportsFilesAndData(t *testing.T) {
-	ext := daxa2a.New(daxa2a.Options{})
-	for _, c := range []struct{ name, text, artifacts, want string }{
-		{"text parts alone", "done", `[{"artifact_id":"id-1","parts":[{"kind":"text","bytes":4}]}]`, "done"},
-		{"a file by its URI", "done", `[{"artifact_id":"id-1","name":"out","parts":[{"kind":"text","bytes":4},{"kind":"file","media_type":"text/plain","name":"a.txt","uri":"https://files.example/a"}]}]`,
-			"done\n" + `[file "a.txt": text/plain, https://files.example/a]`},
-		{"a file by its size, under its artifact's name", "", `[{"artifact_id":"id-1","name":"picture","parts":[{"kind":"file","bytes":12}]}]`,
-			`[file "picture": 12 bytes]`},
-		{"a file with no name", "", `[{"artifact_id":"id-1","parts":[{"kind":"file","uri":"file:///a"}]}]`, `[file: file:///a]`},
-		{"data", "", `[{"artifact_id":"id-1","name":"counts","parts":[{"kind":"data","data":{"red":2}}]}]`, `[data "counts": {"red":2}]`},
-		{"data by its size", "", `[{"artifact_id":"id-1","parts":[{"kind":"data","bytes":5000}]}]`, `[data: 5000 bytes]`},
-		{"parts left out", "cut", `[{"artifact_id":"id-1","name":"big","parts_omitted":3}]`, "cut\n" + `[files and data "big": 3 parts not shown]`},
-		{"media type, URI and size", "", `[{"parts":[{"kind":"file","media_type":"image/png","name":"a.png","uri":"https://files.example/a b","bytes":12}]}]`,
-			`[file "a.png": image/png, https://files.example/a b, 12 bytes]`},
-		{"hostile", "", `[{"name":"a\"]\nb","parts":[{"kind":"file","media_type":"a\u001b[2J","uri":"x\ny\u202e"}]}]`,
-			`[file "a\"]\nb": "a\x1b[2J", "x\ny\u202e"]`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			data := `{"agent":"builder","task":"t-1","text":` + strconv.Quote(c.text) + `,"artifacts":` + c.artifacts + `}`
-			got, ok := ext.FrameEvent(daxa2a.SendTool, agenttool.EventOccurrence{Name: a2atool.ArtifactEvent, Data: json.RawMessage(data)})
-			if !ok || got.Text != c.want {
-				t.Errorf("Text = %q (%v), want %q", got.Text, ok, c.want)
-			}
-		})
-	}
-}
-
-func TestOnlyAPeerSendReportIsWorded(t *testing.T) {
+// Of the events a call is told, those of a2a-mcp's of an agent_send are worded by
+// dax-a2a; any other, an older dax's report of peer_send too, is left to the
+// session's own frame.
+func TestOnlyTheEventsOfASendAreWorded(t *testing.T) {
+	t.Parallel()
 	ext := daxa2a.New(daxa2a.Options{})
 	if !ext.EventConsent {
-		t.Error("dax-a2a's rules do not consent to its peers' events")
+		t.Error("dax-a2a's rules do not consent to its agents' events")
 	}
 	const data = `{"agent":"builder","task":"t-1","text":"one\ntwo"}`
 	for _, c := range []struct {
 		name, tool, event, data string
-		ok                      bool
+		about                   string // "" is not worded
 	}{
-		{"a report", daxa2a.SendTool, a2atool.ArtifactEvent, data, true},
-		{"a report of a session before the events had kinds", daxa2a.SendTool, "agent.report", data, true},
-		{"a message", daxa2a.SendTool, a2atool.MessageEvent, data, true},
-		{"the last report", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`, true},
-		{"another tool's", daxa2a.ListTool, a2atool.ArtifactEvent, data, false},
-		{"another event", daxa2a.SendTool, "other", data, false},
-		{"not JSON", daxa2a.SendTool, a2atool.ArtifactEvent, "one two", false},
-		{"not an object", daxa2a.SendTool, a2atool.ArtifactEvent, `"one two"`, false},
-		{"text that is no string", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","task":"t-1","text":2}`, false},
-		{"no text", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","task":"t-1"}`, false},
-		{"no text, no file or data", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","task":"t-1","artifacts":[{"parts":[{"kind":"text","bytes":1}]}]}`, false},
-		{"no task", daxa2a.SendTool, a2atool.ArtifactEvent, `{"agent":"builder","text":"x"}`, false},
-		{"no data", daxa2a.SendTool, a2atool.ArtifactEvent, "", false},
+		{"an artifact", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, data, `its task "t-1"`},
+		{"a message", daxa2a.AgentSendTool, a2amcp.MessageEvent, data, `its task "t-1"; a message it sent while it goes on working`},
+		{"the last", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, `{"agent":"builder","last":true,"task":"t-1","text":"one\ntwo"}`,
+			`its task "t-1"; the last you are told until you send to the task again: agent_read shows what it makes after this`},
+		{"an older dax's report", "peer_send", "artifact", data, ""},
+		{"a report of a session before the events had kinds", "peer_send", "agent.report", data, ""},
+		{"an agent's event of an older tool", "peer_send", a2amcp.ArtifactEvent, data, ""},
+		{"another tool's", daxa2a.AgentsTool, a2amcp.ArtifactEvent, data, ""},
+		{"another event", daxa2a.AgentSendTool, "other", data, ""},
+		{"not JSON", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, "one two", ""},
+		{"not an object", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, `"one two"`, ""},
+		{"text that is no string", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, `{"agent":"builder","task":"t-1","text":2}`, ""},
+		{"no text", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, `{"agent":"builder","task":"t-1"}`, ""},
+		{"no task", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, `{"agent":"builder","text":"x"}`, ""},
+		{"no agent", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, `{"task":"t-1","text":"x"}`, ""},
+		{"no data", daxa2a.AgentSendTool, a2amcp.ArtifactEvent, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := ext.FrameEvent(c.tool, agenttool.EventOccurrence{Name: c.event, Data: json.RawMessage(c.data)})
-			if ok != c.ok {
-				t.Fatalf("worded = %v, want %v (%+v)", ok, c.ok, got)
+			if ok != (c.about != "") {
+				t.Fatalf("worded = %v (%+v)", ok, got)
 			}
-			if !ok {
-				return
-			}
-			var about string
-			switch c.name {
-			case "the last report":
-				about = "this call's last report: later answers come only with the task's result, and cancelling the task loses them"
-			case "a message":
-				about = "a message it sent while it goes on working"
-			}
-			if got.Text != "one\ntwo" || got.About != about || got.From != `the peer "builder"` {
+			// The model is sent 16 KiB of text and a margin.
+			if ok && (got.Text != "one\ntwo" || got.About != c.about || got.From != `the agent "builder"` || got.MaxBytes != 16<<10+4<<10) {
 				t.Errorf("framed = %+v", got)
-			}
-			// The model is sent what a report always was: 16 KiB and a margin.
-			if got.MaxBytes != 16<<10+4<<10 {
-				t.Errorf("MaxBytes = %d, want 16 KiB of text and the margin", got.MaxBytes)
 			}
 		})
 	}

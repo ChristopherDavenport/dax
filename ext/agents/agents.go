@@ -1,4 +1,4 @@
-// Package agents is what a created peer, dax-a2a's peer_create, is built
+// Package agents is what a created peer, dax-a2a's agent_create, is built
 // from: the sub-agent model and the user's catalogue (model.go), the
 // tools a creator hands on (grant.go), how deep side units nest
 // (depth.go) and the peer's prompt and configuration (base.go, peer.go);
@@ -43,7 +43,7 @@ type Options struct {
 	Models []ModelEntry
 }
 
-// ModelEntry is one entry of the user's model catalogue as a peer_create
+// ModelEntry is one entry of the user's model catalogue as an agent_create
 // call is offered it: exported so that a program assembling dax-a2a
 // itself can pass its own catalogue.
 type ModelEntry struct {
@@ -97,7 +97,7 @@ func (o Options) now(env extension.Env) (model string, think bool) {
 // HasDefault reports whether o names a sub-agent default: the
 // catalogue's Default entry or, with no catalogue, Model. It is what is
 // known as an extension is made, before there is a session: dax-a2a
-// offers peer_create, and the guide to it, by it. A model the session
+// offers agent_create, and the guide to it, by it. A model the session
 // alone names (extension.Env's SubagentLive) does not count.
 func (o Options) HasDefault() bool {
 	if len(o.Models) > 0 {

@@ -1,149 +1,30 @@
 package a2a_test
 
 // The session's one list of what runs in the workspace, over an executor
-// served in this process: who sees whose task, what outlives a peer, and
+// served in this process: who sees whose task, what outlives an agent, and
 // what an A2A caller's end stops.
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"regexp"
-	"slices"
+	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
+	"github.com/a2aproject/a2a-go/a2asrv"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 )
-
-// teamScript is the model of every agent of a session. A request is of the
-// peer whose marker its instructions hold, else of the A2A caller its first
-// user message names (ALICE, BOB), else of the main agent. Each makes its
-// calls in order, one a request, and then answers "ok". "$ID" in a call's
-// arguments is the first background task its outputs name.
-type teamScript struct {
-	mu    sync.Mutex
-	calls map[string][][2]string
-	// outs are the outputs each agent's last request held, and input its
-	// last request's messages.
-	outs  map[string][]string
-	input map[string][]string
-}
-
-func (s *teamScript) add(who, name, args string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.calls == nil {
-		s.calls = map[string][][2]string{}
-	}
-	s.calls[who] = append(s.calls[who], [2]string{name, args})
-}
-
-func (s *teamScript) outputsOf(who string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.outs[who])
-}
-
-// lastInput is the messages of who's last request.
-func (s *teamScript) lastInput(who string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.input[who])
-}
-
-var backgroundLine = regexp.MustCompile(`\[([^\]\s]+)\] background \(call `)
-
-func (s *teamScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	var outs, users []string
-	made := 0
-	for _, it := range sentInput(req) {
-		switch v := it.(type) {
-		case *openresponses.Message:
-			if v.Role == openresponses.RoleUser {
-				users = append(users, v.Text())
-			}
-		case *openresponses.FunctionCall:
-			made++
-		case *openresponses.FunctionCallOutput:
-			outs = append(outs, v.Output.Text)
-		}
-	}
-	who := ""
-	for _, m := range []string{"AAA-MARKER", "BBB-MARKER"} {
-		if strings.Contains(fmt.Sprint(req.Instructions), m) {
-			who = m[:3]
-		}
-	}
-	if who == "" {
-		who = "main"
-		if len(users) > 0 {
-			for _, c := range []string{"ALICE", "BOB"} {
-				if strings.HasPrefix(users[0], c) {
-					who = c
-				}
-			}
-		}
-	}
-	s.mu.Lock()
-	if s.outs == nil {
-		s.outs, s.input = map[string][]string{}, map[string][]string{}
-	}
-	s.outs[who], s.input[who] = outs, users
-	var next *[2]string
-	if calls := s.calls[who]; made < len(calls) {
-		next = &calls[made]
-	}
-	s.mu.Unlock()
-
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	if next != nil {
-		args := next[1]
-		if strings.Contains(args, "$ID") {
-			if m := backgroundLine.FindStringSubmatch(strings.Join(outs, "\n")); m != nil {
-				args = strings.ReplaceAll(args, "$ID", m[1])
-			}
-		}
-		c, err := em.FunctionCall("", next[0])
-		if err != nil {
-			return err
-		}
-		if err := c.Arguments(args); err != nil {
-			return err
-		}
-		if err := c.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	msg, err := em.Message(openresponses.PhaseFinalAnswer)
-	if err != nil {
-		return err
-	}
-	if err := msg.Text("ok"); err != nil {
-		return err
-	}
-	if err := msg.Close(); err != nil {
-		return err
-	}
-	return em.Complete()
-}
 
 // servedExecutor is the standard tools served in this process over a
 // directory of its own, with their processes, reached over MCP in memory.
@@ -177,383 +58,288 @@ func servedExecutor(t *testing.T) *agent.Executor {
 	return ex
 }
 
-// teamSession is a session over model whose tools run in a served
-// executor, every call the tests make allowed.
-func teamSession(t *testing.T, model *teamScript, with ...func(*agent.Options)) *agent.Session {
-	t.Helper()
-	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash", "task_cancel", daxa2a.CloseTool)
-	o.Extensions = append(o.Extensions, tasks.New())
-	o.Executor = servedExecutor(t)
-	for _, fn := range with {
-		fn(&o)
+// executing has a session's tools run in a served executor, every command allowed.
+func executing(t *testing.T) func(*agent.Options) {
+	return func(o *agent.Options) {
+		o.Policy.User.Allow = append(o.Policy.User.Allow, "bash", daxa2a.CloseTool+"(peer:drop:*)")
+		o.Executor = servedExecutor(t)
 	}
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	return sess
 }
 
-func createPeer(name, marker, more string) string {
-	return `{"name":"` + name + `","description":"works","instructions":"You are the ` + marker + ` peer."` + more + `}`
-}
+// commands is how many running commands a tasks list holds, and by is its line of the
+// one the agent named began.
+func commands(list string) int { return strings.Count(list, "] background (call ") }
 
-func startCommand(command string) string {
-	args, _ := json.Marshal(map[string]string{"action": "start", "command": command})
-	return string(args)
-}
-
-// drive runs the main agent on text, waits until each message it sent has been
-// heard from, and returns what its calls came to.
-func drive(t *testing.T, sess *agent.Session, text string) []string {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	defer replying(t.Context(), sess, accepting(t).Reply)()
-	var from int
-	var end *agentturn.RunEnd
-	err := agentturn.ErrRunning
-	// What a peer said may have the agent at work by itself.
-	for errors.Is(err, agentturn.ErrRunning) {
-		settled(t, sess)
-		from = len(sess.Agent().State().Transcript)
-		end, err = agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText(text))
-	}
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the run of %q: %+v, %v", text, end, err)
-	}
-	heard(t, ctx, sess)
-	return outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, from)})
-}
-
-// mainCall has the main agent make one call, and returns its output.
-func mainCall(t *testing.T, sess *agent.Session, model *teamScript, name, args string) string {
-	t.Helper()
-	// The script's next call is the one after those the transcript holds.
-	made := 0
-	for _, it := range sess.Agent().State().Transcript {
-		if _, ok := it.(*openresponses.FunctionCall); ok {
-			made++
+func by(list, who string) string {
+	for line := range strings.SplitSeq(list, "\n") {
+		if strings.Contains(line, "(started by "+who+")") {
+			return line
 		}
 	}
-	model.mu.Lock()
-	n := len(model.calls["main"])
-	model.mu.Unlock()
-	if n != made {
-		t.Fatalf("the script has %d calls of the main agent and it made %d", n, made)
-	}
-	model.add("main", name, args)
-	out := drive(t, sess, "do it")
+	return ""
+}
+
+func idOf(line string) string {
+	id, _, _ := strings.Cut(strings.TrimPrefix(line, "["), "]")
+	return id
+}
+
+// mainCall has the main agent make one call, and is what it came to.
+func mainCall(t *testing.T, s *agent.Session, model *roles, name, args string) string {
+	t.Helper()
+	model.then(map[string][][2]string{"main": {{name, args}}})
+	out := answered(t, s, agent.Rules{})
 	if len(out) != 1 {
 		t.Fatalf("%s answered %q", name, out)
 	}
 	return out[0]
 }
 
-func stopped(command string) bool {
-	for wait := time.Now().Add(10 * time.Second); time.Now().Before(wait); time.Sleep(50 * time.Millisecond) {
-		if !running(command) {
-			return true
-		}
-	}
-	return false
-}
-
-// lineOf is the line of a tasks output that holds mark, "" for none.
-func lineOf(list, mark string) string {
-	for _, l := range strings.Split(list, "\n") {
-		if strings.Contains(l, mark) {
-			return l
-		}
-	}
-	return ""
-}
-
-// A peer's command is on the session's list: it runs on when the peer is
-// closed, the main agent's tasks lists it as the peer's, task_output reads
-// it, the note names it once, and task_cancel stops it, promising no late
-// result. A peer's own peer's the same.
+// An agent's command is on the session's list: it runs on when the agent is closed, the
+// main agent's tasks lists it as the agent's, task_output reads it, the note names it
+// once, and task_cancel stops it, promising no late result. An agent's agent's the same.
 func TestAClosedPeersCommandStaysListed(t *testing.T) {
-	for _, tc := range []struct {
-		name, by, command string
-		script            func(m *teamScript, command string)
-	}{
-		{"a peer's", "builder", "echo one; sleep 41.1931", func(m *teamScript, command string) {
-			m.add("AAA", "background", startCommand(command))
-		}},
-		{"a nested peer's", "digger", "echo one; sleep 41.2932", func(m *teamScript, command string) {
-			m.add("AAA", daxa2a.CreateTool, createPeer("digger", "BBB-MARKER", `,"tools":["background"]`))
-			m.add("AAA", daxa2a.SendTool, `{"peer":"digger","input":"go"}`)
-			m.add("BBB", "background", startCommand(command))
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			model := &teamScript{}
-			model.add("main", daxa2a.CreateTool, createPeer("builder", "AAA-MARKER", `,"tools":["background","peer_create","peer_send"]`))
-			model.add("main", daxa2a.SendTool, `{"peer":"builder","input":"go"}`)
-			tc.script(model, tc.command)
-			sess := teamSession(t, model)
-			out := drive(t, sess, "go")
-			sleep := tc.command[strings.Index(tc.command, "sleep"):]
-			if !running(sleep) {
-				t.Fatalf("the command is not running; outputs %q", out)
+	t.Parallel()
+	for who, nested := range map[string]bool{"builder": false, "digger": true} {
+		t.Run(who, func(t *testing.T) {
+			t.Parallel()
+			pidfile := filepath.Join(t.TempDir(), "pid")
+			start := startIn("echo one; " + serving(pidfile))
+			calls := map[string][][2]string{
+				"main": {makesWith("builder", "A", append(reachTools, "background")...), sendAgent("builder", "go")},
+				"A":    {start},
 			}
+			first := "A says:"
+			if nested {
+				calls["A"], calls["B"] = [][2]string{makesWith("digger", "B", "background"), sendAgent("digger", "go")}, [][2]string{start}
+				first = "B says:"
+			}
+			model := script(calls)
+			s, _, _ := rolesSession(t, model, executing(t))
+			begun(t, s)
+			pid := pidIn(t, pidfile)
+			waitUntil(t, "the agent to end its turn", func() bool { return model.told("main", `[Event from the agent "builder"`, first) })
+			if err := s.Agent().WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			has(t, "agent_close", mainCall(t, s, model, daxa2a.CloseTool, `{"name":"builder","drop_work":true}`), "Closed the agent builder.")
 
-			closed := mainCall(t, sess, model, daxa2a.CloseTool, `{"name":"builder","drop_work":true}`)
-			t.Logf("peer_close: %q", closed)
-			if !running(sleep) {
-				t.Fatalf("closing the peer stopped its command")
+			line := by(mainCall(t, s, model, "tasks", `{}`), "the agent "+who)
+			if commands(line) != 1 || !strings.Contains(line, ") working for ") || !runs(pid) {
+				t.Fatalf("tasks has %q of the agent %s; the command runs: %v", line, who, runs(pid))
 			}
-
-			list := mainCall(t, sess, model, "tasks", `{}`)
-			t.Logf("tasks: %q", list)
-			line := lineOf(list, "(started by the peer "+tc.by+")")
-			if !strings.Contains(line, "] background (call ") || !strings.Contains(line, ") working for ") {
-				t.Fatalf("tasks = %q, want the command as the peer %s's", list, tc.by)
-			}
-			var note string
-			for _, u := range model.lastInput("main") {
+			note := ""
+			for _, u := range model.of("main").users {
 				if strings.HasPrefix(u, "[Background, still running]") {
 					note = u
 				}
 			}
-			t.Logf("note: %q", note)
-			if n := strings.Count(note, "(started by the peer "+tc.by+")"); n != 1 || strings.Count(note, "- background ") != 1 {
-				t.Errorf("the note = %q, want the peer's command once", note)
+			if strings.Count(note, "(started by the agent "+who+")") != 1 || strings.Count(note, "- background ") != 1 {
+				t.Errorf("the note = %q, want the agent's command once", note)
 			}
-
-			id := backgroundLine.FindStringSubmatch(line)[1]
-			read := mainCall(t, sess, model, "task_output", `{"id":"`+id+`"}`)
-			if !strings.HasSuffix(read, "\none") {
+			if read := mainCall(t, s, model, "task_output", `{"id":"`+idOf(line)+`"}`); !strings.HasSuffix(read, "\none") {
 				t.Errorf("task_output = %q, want what the command printed", read)
 			}
-			answer := mainCall(t, sess, model, "task_cancel", `{"id":"`+id+`"}`)
-			t.Logf("task_cancel: %q", answer)
-			if !strings.HasSuffix(answer, "\n[cancelled]") || strings.Contains(answer, "late result") {
-				t.Errorf("task_cancel = %q, want only that it was cancelled", answer)
+			if out := mainCall(t, s, model, "task_cancel", `{"id":"`+idOf(line)+`"}`); !strings.HasSuffix(out, "\n[cancelled]") || strings.Contains(out, "late result") {
+				t.Errorf("task_cancel = %q, want only that it was cancelled", out)
 			}
-			if !stopped(sleep) {
-				t.Errorf("the command still runs after task_cancel")
-			}
+			waitUntil(t, "the command to be stopped", func() bool { return !runs(pid) })
 		})
 	}
 }
 
-// A peer sees another agent's task only when it holds the tool that started
-// it, and two agents that read one task each get the whole of its output.
+// An agent sees another's task only when it holds the tool that started it, and two
+// agents that read one task each get the whole of its output.
 func TestAPeerSeesWhatItHoldsTheToolOf(t *testing.T) {
-	const command = "echo one; sleep 41.3933"
-	model := &teamScript{}
-	model.add("main", "background", startCommand(command))
-	model.add("main", "tasks", `{}`)
-	model.add("main", "task_output", `{"id":"$ID"}`)
-	model.add("main", daxa2a.CreateTool, createPeer("reader", "AAA-MARKER", `,"tools":["read"]`))
-	model.add("main", daxa2a.SendTool, `{"peer":"reader","input":"look"}`)
-	model.add("main", daxa2a.CreateTool, createPeer("runner", "BBB-MARKER", `,"tools":["background"]`))
-	model.add("main", daxa2a.SendTool, `{"peer":"runner","input":"look"}`)
-	model.add("AAA", "tasks", `{}`)
-	model.add("BBB", "tasks", `{}`)
-	model.add("BBB", "task_output", `{"id":"$ID"}`)
-	model.add("BBB", "task_output", `{"id":"$ID"}`)
-	sess := teamSession(t, model)
-	out := drive(t, sess, "go")
-	if len(out) != 7 || !strings.HasSuffix(out[2], "\none") {
-		t.Fatalf("the main agent's outputs %q, want its read of the command", out)
+	t.Parallel()
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	model := script(map[string][][2]string{
+		"main": {startIn("echo one; " + serving(pidfile)), makesWith("reader", "A", "read"), makesWith("runner", "B", "background")},
+		"A":    {{"tasks", `{}`}},
+	})
+	s, _, _ := rolesSession(t, model, executing(t))
+	begun(t, s)
+	pidIn(t, pidfile)
+	list := toolOf(t, s, "tasks", `{}`)
+	if commands(list) != 1 {
+		t.Fatalf("the main agent's tasks = %q, want its command", list)
 	}
-	if got := model.outputsOf("AAA"); len(got) != 1 || got[0] != "no tasks" {
-		t.Errorf("a peer without the tool reads %q, want no tasks", got)
+	read := [2]string{"task_output", `{"id":"` + idOf(list) + `"}`}
+	model.then(map[string][][2]string{"main": {read, sendAgent("reader", "look"), sendAgent("runner", "look")}, "B": {{"tasks", `{}`}, read, read}})
+	out := begun(t, s)
+	if !strings.HasSuffix(out[0], "\none") {
+		t.Fatalf("the main agent's read of the command: %q", out[0])
 	}
-	got := model.outputsOf("BBB")
-	if len(got) != 3 || !strings.Contains(got[0], "(started by the main agent)") {
-		t.Fatalf("a peer with the tool reads %q, want the main agent's command", got)
+	waitUntil(t, "both agents to have looked", func() bool { return len(model.of("A").everRead) == 1 && len(model.of("B").everRead) == 3 })
+	if got := model.of("A").everRead[0]; got != "no tasks" {
+		t.Errorf("an agent without the tool reads %q, want no tasks", got)
+	}
+	got := model.of("B").everRead
+	if commands(by(got[0], "the main agent")) != 1 {
+		t.Errorf("an agent with the tool reads %q, want the main agent's command", got[0])
 	}
 	if !strings.HasSuffix(got[1], "\none") || !strings.HasSuffix(got[2], "\n[no new output]") {
-		t.Errorf("the peer's reads %q, want the whole output and then nothing new", got[1:])
+		t.Errorf("the agent's reads %q, want the whole output and then nothing new", got[1:])
 	}
 }
 
-// caller is an A2A caller's conversation on sess, named by the first word
-// of what it is sent.
-func callerRuns(t *testing.T, sess *agent.Session, text string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	t.Cleanup(cancel)
-	p, err := sess.OpenPeer(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := agentturn.New(sess.PeerConfig())
-	rctx, detach, err := p.Attach(ctx, a, "A2A caller "+text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The conversation's task is not over until the test is: its detach
-	// stops what it left running.
-	t.Cleanup(func() {
-		cctx, done := context.WithTimeout(context.Background(), 10*time.Second)
-		defer done()
-		_, _ = a.CloseTasks(cctx)
-		detach()
-	})
-	if _, err := a.Prompt(rctx, openresponses.UserText(text)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// Two A2A callers and the person each see their own work alone, a caller's
-// peer's command among the caller's.
+// Two A2A callers and the person each see their own work alone, a caller's agent's
+// command among the caller's; and none reads or stops another's.
 func TestCallersAndThePersonSeeTheirOwnTasks(t *testing.T) {
-	model := &teamScript{}
-	model.add("main", "background", startCommand("sleep 41.6936"))
-	model.add("ALICE", "background", startCommand("sleep 41.7937"))
-	model.add("ALICE", daxa2a.CreateTool, createPeer("helper", "AAA-MARKER", `,"tools":["background"]`))
-	model.add("ALICE", daxa2a.SendTool, `{"peer":"helper","input":"go"}`)
-	model.add("ALICE", "tasks", `{}`)
-	model.add("AAA", "background", startCommand("sleep 41.8938"))
-	model.add("AAA", "tasks", `{}`)
-	model.add("BOB", "background", startCommand("sleep 41.9939"))
-	model.add("BOB", "tasks", `{}`)
-	sess := teamSession(t, model)
-	drive(t, sess, "go")
-	callerRuns(t, sess, "ALICE go")
-	callerRuns(t, sess, "BOB go")
-
-	commands := func(list string) int { return strings.Count(list, "] background (call ") }
-	alice := model.outputsOf("ALICE")
-	list := alice[len(alice)-1]
-	if commands(list) != 2 || lineOf(list, "(started by the peer helper)") == "" {
-		t.Errorf("alice's tasks = %q, want her command and her peer's", list)
+	t.Parallel()
+	dir := t.TempDir()
+	start := func(who string) [2]string { return startIn("echo of " + who + "; " + serving(filepath.Join(dir, who))) }
+	list := [2]string{"tasks", `{}`}
+	model := script(map[string][][2]string{
+		"main":  {start("main")},
+		"ALICE": {start("alice"), makesWith("helper", "A", "background"), sendAgent("helper", "go")},
+		"A":     {start("helper"), list},
+	})
+	s, _, _ := rolesSession(t, model, executing(t))
+	begun(t, s)
+	mine := pidIn(t, filepath.Join(dir, "main"))
+	callerRuns(t, s, "ALICE go")
+	waitUntil(t, "alice's agent to have looked", func() bool { return len(model.of("A").everRead) == 2 })
+	if got := model.of("A").read; commands(got) != 2 || commands(by(got, "another agent")) != 1 {
+		t.Errorf("alice's agent's tasks = %q, want its own command and alice's", got)
 	}
-	helper := model.outputsOf("AAA")
-	if list = helper[len(helper)-1]; commands(list) != 2 || lineOf(list, "(started by another agent)") == "" {
-		t.Errorf("alice's peer's tasks = %q, want its own command and alice's", list)
+	id := idOf(by(model.of("A").read, "another agent")) // alice's
+	person := idOf(toolOf(t, s, "tasks", `{}`))
+	model.then(map[string][][2]string{"BOB": {
+		start("bob"), list, {"task_output", `{"id":"` + person + `"}`}, {"task_cancel", `{"id":"` + person + `"}`}, {"task_output", `{"id":"` + id + `"}`}, {"task_cancel", `{"id":"` + id + `"}`},
+	}})
+	callerRuns(t, s, "BOB go")
+	bob := model.of("BOB").everRead
+	if len(bob) < 4 {
+		t.Fatalf("bob read %q", bob)
 	}
-	bob := model.outputsOf("BOB")
-	if list = bob[len(bob)-1]; commands(list) != 1 || strings.Contains(list, "started by") || strings.Contains(list, daxa2a.SendTool) {
-		t.Errorf("bob's tasks = %q, want his command alone", list)
+	if commands(bob[1]) != 1 || strings.Contains(bob[1], "started by") || strings.Contains(bob[1], daxa2a.AgentSendTool) {
+		t.Errorf("bob's tasks = %q, want his command alone", bob[1])
 	}
-	list = mainCall(t, sess, model, "tasks", `{}`)
-	if commands(list) != 1 || strings.Contains(list, "started by") || strings.Contains(list, daxa2a.SendTool) {
-		t.Errorf("the person's tasks = %q, want the person's command alone", list)
+	for _, out := range bob[2:] {
+		if strings.Contains(out, "of main") || strings.Contains(out, "of alice") || strings.Contains(out, "[cancelled]") {
+			t.Errorf("bob reached another's command: %q", out)
+		}
 	}
-	for _, u := range model.lastInput("main") {
-		if strings.Contains(u, "started by the peer") {
+	if !runs(mine) || !runs(pidIn(t, filepath.Join(dir, "alice"))) {
+		t.Error("bob stopped another's command")
+	}
+	if got := mainRead(t, s, model, list); commands(got) != 1 || strings.Contains(got, "started by") || strings.Contains(got, daxa2a.AgentSendTool) {
+		t.Errorf("the person's tasks = %q, want the person's command alone", got)
+	}
+	for _, u := range model.of("main").users {
+		if strings.Contains(u, "started by the agent") {
 			t.Errorf("the person's note %q tells of a caller's task", u)
 		}
 	}
 }
 
-// What an A2A caller's peer left running is stopped when the caller's task
-// ends, and when it is cancelled.
-func TestACallersEndStopsWhatItsPeerLeftRunning(t *testing.T) {
-	for _, tc := range []struct {
-		name, command string
-		cancel        bool
-	}{
-		{"ended", "sleep 42.1941", false},
-		{"cancelled", "sleep 42.2942", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			model := &teamScript{}
-			model.add("ALICE", daxa2a.CreateTool, createPeer("helper", "AAA-MARKER", `,"tools":["background"]`))
-			model.add("ALICE", daxa2a.SendTool, `{"peer":"helper","input":"go"}`)
-			if !tc.cancel {
-				// The peer gone, the caller's agent holds no task and its task
-				// ends: nothing but the session's list holds the command.
-				model.add("ALICE", daxa2a.CloseTool, `{"name":"helper","drop_work":true}`)
-			}
-			model.add("AAA", "background", startCommand(tc.command))
-			sess := teamSession(t, model)
-			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-			defer cancel()
-			exec := fronta2a.New(sess.PeerConfig(), fronta2a.WithRecorderFor(func(ctx context.Context, _ string, a *agentturn.Agent) (context.Context, func(), error) {
-				p, err := sess.OpenPeer(ctx, "")
-				if err != nil {
-					return nil, nil, err
-				}
-				return p.Attach(ctx, a, "A2A caller")
-			}))
-			t.Cleanup(func() { _ = exec.Close(context.Background()) })
-			blocking := !tc.cancel
-			h := exec.RequestHandler()
-			res, err := h.OnSendMessage(ctx, &a2a.MessageSendParams{
-				Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.TextPart{Text: "ALICE go"}),
-				Config:  &a2a.MessageSendConfig{Blocking: &blocking},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			task, ok := res.(*a2a.Task)
-			if !ok {
-				t.Fatalf("the answer is a %T", res)
-			}
-			if tc.cancel {
-				for wait := time.Now().Add(20 * time.Second); !running(tc.command); time.Sleep(50 * time.Millisecond) {
-					if time.Now().After(wait) {
-						t.Fatal("the peer's command never ran")
-					}
-				}
-				// The command runs before its call has handed the task back.
-				for wait := time.Now().Add(20 * time.Second); len(model.outputsOf("AAA")) == 0; time.Sleep(50 * time.Millisecond) {
-					if time.Now().After(wait) {
-						t.Fatal("the peer's call never answered")
-					}
-				}
-				if _, err := h.OnCancelTask(ctx, &a2a.TaskIDParams{ID: task.ID}); err != nil {
-					t.Fatal(err)
-				}
-			} else if task.Status.State != a2a.TaskStateCompleted {
-				t.Fatalf("the task is %s, want completed; outputs %q", task.Status.State, model.outputsOf("ALICE"))
-			}
-			if len(model.outputsOf("AAA")) == 0 {
-				t.Fatal("the peer's command was never started")
-			}
-			if !stopped(tc.command) {
-				t.Errorf("the caller's peer's command still runs after the caller's task %s", tc.name)
-			}
-		})
-	}
+// mainRead is mainCall where work of the main agent's goes on.
+func mainRead(t *testing.T, s *agent.Session, model *roles, call [2]string) string {
+	t.Helper()
+	model.then(map[string][][2]string{"main": {call}})
+	return begun(t, s)[0]
 }
 
-// A caller's task whose agent waits for an answer is parked with its work;
-// when the park ends, what that agent left running is stopped.
-func TestAParkedCallersCommandStopsWhenItsParkEnds(t *testing.T) {
-	const command = "sleep 42.4944"
-	model := &teamScript{}
-	model.add("ALICE", "background", startCommand(command))
-	model.add("ALICE", "ask_me", `{}`)
-	sess := teamSession(t, model)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	exec := fronta2a.New(sess.PeerConfig(),
-		// A tool of the caller's own, which only its answer answers.
-		fronta2a.WithCallerTools(&openresponses.FunctionTool{Name: "ask_me", Parameters: json.RawMessage(`{"type":"object"}`)}),
-		fronta2a.WithRecorderFor(func(ctx context.Context, _ string, a *agentturn.Agent) (context.Context, func(), error) {
-			p, err := sess.OpenPeer(ctx, "")
-			if err != nil {
-				return nil, nil, err
-			}
-			return p.Attach(ctx, a, "A2A caller")
-		}))
+// callerFront serves s to A2A callers, as dax serve does.
+func callerFront(t *testing.T, s *agent.Session, opts ...fronta2a.Option) *fronta2a.Executor {
+	exec := fronta2a.New(s.PeerConfig(), append(opts, fronta2a.WithRecorderFor(func(ctx context.Context, _ string, a *agentturn.Agent) (context.Context, func(), error) {
+		p, err := s.OpenPeer(ctx, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		return p.Attach(ctx, a, "A2A caller")
+	}))...)
 	t.Cleanup(func() { _ = exec.Close(context.Background()) })
-	res, err := exec.RequestHandler().OnSendMessage(ctx, &a2a.MessageSendParams{
+	return exec
+}
+
+func callerSends(t *testing.T, h a2asrv.RequestHandler, blocking bool) *a2a.Task {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	res, err := h.OnSendMessage(ctx, &a2a.MessageSendParams{
 		Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.TextPart{Text: "ALICE go"}),
+		Config:  &a2a.MessageSendConfig{Blocking: &blocking},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task, ok := res.(*a2a.Task); !ok || task.Status.State != a2a.TaskStateInputRequired {
-		t.Fatalf("the answer is %+v, want a task that waits", res)
+	task, ok := res.(*a2a.Task)
+	if !ok {
+		t.Fatalf("the answer is a %T", res)
 	}
-	if !running(command) {
+	return task
+}
+
+// What an A2A caller's agent left running is stopped when the caller's task ends, and
+// when it is cancelled.
+func TestACallersEndStopsWhatItsPeerLeftRunning(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"ended", "cancelled"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			pidfile := filepath.Join(t.TempDir(), "pid")
+			model := script(map[string][][2]string{
+				"ALICE": {makesWith("helper", "A", "background"), sendAgent("helper", "go")},
+				"A":     {startIn(serving(pidfile))},
+			})
+			closed := how == "ended"
+			if closed {
+				// The agent gone, the caller's holds no task and its task ends:
+				// nothing but the session's list holds the command.
+				model.calls["ALICE"] = append(model.calls["ALICE"], dropping("helper"))
+				model.hook = func(_ context.Context, role, _ string, outs []string) error {
+					if role == "ALICE" && len(outs) == 2 {
+						waitUntil(t, "the agent's command", func() bool { return len(model.of("A").everRead) > 0 })
+					}
+					return nil
+				}
+			}
+			edits := []func(*agent.Options){executing(t)}
+			if closed {
+				edits = append(edits, goesOn) // it closes the agent at work
+			}
+			s, _, _ := rolesSession(t, model, edits...)
+			h := callerFront(t, s).RequestHandler()
+			task := callerSends(t, h, closed)
+			pid := pidIn(t, pidfile)
+			if closed && task.Status.State != a2a.TaskStateCompleted {
+				t.Fatalf("the task is %s, want completed; outputs %q", task.Status.State, model.of("ALICE").everRead)
+			}
+			if !closed {
+				// The command runs before its call has handed the task back.
+				waitUntil(t, "the agent's call to answer", func() bool { return len(model.of("A").everRead) > 0 })
+				if !runs(pid) {
+					t.Fatal("the command ended before the cancel")
+				}
+				if _, err := h.OnCancelTask(t.Context(), &a2a.TaskIDParams{ID: task.ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitUntil(t, "the caller's agent's command to be stopped", func() bool { return !runs(pid) })
+		})
+	}
+}
+
+// A caller's task whose agent waits for an answer is parked with its work; when the
+// park ends, what that agent left running is stopped.
+func TestAParkedCallersCommandStopsWhenItsParkEnds(t *testing.T) {
+	t.Parallel()
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	model := script(map[string][][2]string{"ALICE": {startIn(serving(pidfile)), {"ask_me", `{}`}}})
+	s, _, _ := rolesSession(t, model, executing(t))
+	// A tool of the caller's own, which only its answer answers.
+	exec := callerFront(t, s, fronta2a.WithCallerTools(&openresponses.FunctionTool{Name: "ask_me", Parameters: json.RawMessage(`{"type":"object"}`)}))
+	if task := callerSends(t, exec.RequestHandler(), true); task.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("the answer is %+v, want a task that waits", task)
+	}
+	pid := pidIn(t, pidfile)
+	if !runs(pid) {
 		t.Fatal("the parked caller's command is not running")
 	}
-	if err := exec.Close(ctx); err != nil {
+	if err := exec.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !stopped(command) {
-		t.Error("the command still runs after the park ended")
-	}
+	waitUntil(t, "the command to end with the park", func() bool { return !runs(pid) })
 }

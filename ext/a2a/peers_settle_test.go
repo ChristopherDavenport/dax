@@ -1,7 +1,7 @@
 package a2a_test
 
-// A task a peer left input-required can still run: a cancel of it has
-// the peer's conversation settle the calls, on a run of its own. The
+// A task an agent left waiting for an answer can still run: a cancel of it has
+// the agent's conversation settle the calls, on a run of its own. The
 // conversation keeps the context of the call that sent to it until then.
 
 import (
@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -20,74 +19,60 @@ import (
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
-// The person interrupts while a nested peer's question waits: the send
-// gives the peer's task up, and the calls it left are settled in the
-// peer's own session, a child of the creating peer's.
+// staysOpen is a hook with which the main agent's run, its message to ay sent,
+// goes on until it is interrupted (a session of goesOn's).
+func staysOpen(ctx context.Context, role, _ string, outs []string) error {
+	if n := len(outs); role == "main" && n > 0 && strings.HasPrefix(outs[n-1], `agent "ay"; `) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+// The person interrupts while a nested agent's question waits: the task is given
+// up, and the calls it left are settled in the agent's own session, a child of the
+// creating agent's.
 func TestANestedPeersCallsAreSettledInItsOwnSessionAfterAnInterrupt(t *testing.T) {
-	model := loopScripted(map[string][][2]string{
-		"main": {{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash"]}`}, {"peer_send", sendTo("ay", "go")}},
-		"A":    {{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash"]}`}, {"peer_send", sendTo("bee", "make x")}},
+	t.Parallel()
+	model := script(map[string][][2]string{
+		"main": {makesWith("ay", "A", daxa2a.CreateTool, daxa2a.AgentSendTool, "bash"), sendAgent("ay", "go")},
+		"A":    {makesWith("bee", "B", "bash"), sendAgent("bee", "make x")},
 		"B":    {{"bash", `{"command":"touch x"}`}},
 	})
-	w := new(daxa2a.Watch)
-	store := agentsession.NewMemoryStore()
-	o := loopOptions(model, store, t.TempDir(), t.TempDir(), 3, w)
-	o.Streamer = heldOpen{model} // the run that sent is still going
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	model.hook = staysOpen
+	s, o, w := rolesSession(t, model, goesOn)
 	var once sync.Once
 	release := make(chan struct{})
 	defer close(release)
-	end, err := agent.Drive(ctx, sess, agent.Rules{Reply: func(agentturn.Question) agenttool.Answer {
-		once.Do(sess.Abort)
+	end, err := agent.Drive(t.Context(), s, agent.Rules{Reply: func(agentturn.Question) agenttool.Answer {
+		once.Do(s.Abort)
 		<-release
 		return agenttool.Answer{Action: agenttool.ActionCancel}
 	}}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonAborted {
 		t.Fatalf("the run: %+v, %v", end, err)
 	}
-
-	mainID := sess.ID()
-	aID := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnID("ay", "main"))
-	bID := agentsession.SpawnedSessionID(aID, daxa2a.SpawnID("bee", "main"))
-	// The settlement is not awaited by the send.
-	settled := func(id string) bool {
-		s, err := store.Open(ctx, id)
+	inA := model.of("A").everRead
+	atA, atB := contextOf(t, outputs(end)[1]), contextOf(t, inA[len(inA)-1])
+	bID := agentsession.SpawnedSessionID(agentsession.SpawnedSessionID(s.ID(), atA), atB)
+	// The settlement is not awaited by the interrupt.
+	eventually(t, "the pending call to be settled in bee's session", func() bool {
+		b, err := o.Store.Open(t.Context(), bID)
 		if err != nil {
 			return false
 		}
-		for _, e := range s.Path(s.Leaf()) {
+		for _, e := range b.Path(b.Leaf()) {
 			if it, ok := e.(*agentsession.ItemEntry); ok {
-				if o, ok := it.Item.(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.Text, "canceled the task") {
+				if out, ok := it.Item.(*openresponses.FunctionCallOutput); ok && strings.Contains(out.Output.Text, "canceled the task") {
 					return true
 				}
 			}
 		}
 		return false
-	}
-	stray := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnID("bee", "main"))
-	for !settled(bID) && !settled(stray) {
-		if ctx.Err() != nil {
-			t.Fatal("the pending call was not settled")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !settled(bID) {
-		t.Errorf("the call was not settled in bee's session")
-	}
-	if _, err := store.Open(ctx, stray); err == nil {
-		t.Errorf("bee has a session under the main one too")
+	})
+	if _, err := o.Store.Open(t.Context(), agentsession.SpawnedSessionID(s.ID(), atB)); err == nil {
+		t.Error("bee has a session under the main one too")
 	}
 	// Settled, the conversations are at rest.
-	for w.Origins() > 0 {
-		if ctx.Err() != nil {
-			t.Fatalf("%d calls' contexts are kept, want none", w.Origins())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	eventually(t, "the calls' contexts to go", func() bool { return w.Origins() == 0 })
 }

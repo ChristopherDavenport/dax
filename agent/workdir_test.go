@@ -150,7 +150,7 @@ func TestAPeerIsRefusedAWorkdirOutsideOrMissingOrAFile(t *testing.T) {
 			}
 			outs := outputs(s)
 			if len(outs) == 0 || !strings.Contains(outs[0], "workdir") || !strings.Contains(outs[0], tc.want) {
-				t.Errorf("peer_create answered %q, want a refusal naming %q", outs, tc.want)
+				t.Errorf("agent_create answered %q, want a refusal naming %q", outs, tc.want)
 			}
 		})
 	}
@@ -222,10 +222,10 @@ func TestAPeersPeerWorksFromItsCreatorsWorkdirOrOneRelativeToIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &roleModel{
-				main: scripted{calls: askPeer("go", map[string]any{"workdir": "sub", "tools": []string{"peer_create", "peer_send", "peers", "write"}})},
+				main: scripted{calls: askPeer("go", map[string]any{"workdir": "sub", "tools": []string{"agent_create", "agent_send", "agents", "write"}})},
 				child: scripted{calls: [][2]string{
-					{"peer_create", `{"name":"inner","description":"inner","instructions":"You are the grandchild."` + tc.inner + `,"tools":["write"]}`},
-					{"peer_send", `{"peer":"inner","input":"write it"}`},
+					{"agent_create", `{"name":"inner","description":"inner","instructions":"You are the grandchild."` + tc.inner + `,"tools":["write"]}`},
+					{"agent_send", `{"agent":"inner","input":"write it"}`},
 				}},
 				grand: scripted{calls: [][2]string{{"write", `{"path":"g.txt","content":"g"}`}}},
 			}

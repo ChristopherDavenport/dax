@@ -130,7 +130,7 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 
 // startedTask finds the id of a task a call started, which $TASK in a later call of the
 // script names.
-var startedTask = regexp.MustCompile(`running as task ([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`)
+var startedTask = regexp.MustCompile(`running as task "?([0-9a-f]{32}|\w+/[0-9a-f-]{36}/\w+)`)
 
 // spacesRig is a session with dax-workspaces over a box server on the fake maker.
 type spacesRig struct {
@@ -337,7 +337,7 @@ func TestTheHarnessToolsReachNoModel(t *testing.T) {
 			t.Errorf("StartTool(%s) = %v, %v", full, tl, err)
 		}
 	}
-	out := r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__return"]}`},
+	out := r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","tools":["mcp__w__return"]}`},
 		[2]string{"mcp__w__abandon", `{}`}, [2]string{"mcp__w__return", `{}`})
 	if len(out) != 3 || !strings.Contains(out[0], "mcp__w__return is not one of your tools") ||
 		strings.Contains(out[1], `"repos"`) || strings.Contains(out[2], `"repos"`) {
@@ -489,13 +489,13 @@ func TestPlanModeChangesNothing(t *testing.T) {
 		{"workspace_create", `{"name":"x"}`},
 	}
 	r := newSpacesRig(t, true, func(o *agent.Options) {
-		o.Policy.User.Allow = []string{"workspace_create", "workspace_close", "mcp__w__bash", "mcp__w__write", "mcp__w__edit", "peer_create", "peer_send"}
+		o.Policy.User.Allow = []string{"workspace_create", "workspace_close", "mcp__w__bash", "mcp__w__write", "mcp__w__edit", "agent_create", "agent_send"}
 	})
 	r.create(t, `{"name":"w","from":"box"}`)
 	w := r.place(t, "w")
 	r.model.child = [][2]string{bash}
-	send := [2]string{"peer_send", `{"peer":"p","input":"go"}`}
-	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
+	send := [2]string{"agent_send", `{"agent":"p","input":"go"}`}
+	r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
 	if !strings.Contains(r.model.childSaw, "ran\n") {
 		t.Fatalf("the peer's call before plan: %q", r.model.childSaw)
 	}
@@ -535,8 +535,8 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	r.model.child = [][2]string{bashCall("w", "touch peer-was-here && ls")}
-	send := [2]string{"peer_send", `{"peer":"p","input":"go"}`}
-	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
+	send := [2]string{"agent_send", `{"agent":"p","input":"go"}`}
+	r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
 	if !strings.Contains(r.model.childSaw, "peer-was-here") {
 		t.Fatalf("the peer's tool did not run while w was open: %q", r.model.childSaw)
 	}
@@ -561,7 +561,7 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	r.create(t, `{"name":"w"}`)
 	r.model.child = [][2]string{bashCall("w", "sleep 8; echo peer-was-here")}
 	create := func(args string) [2]string {
-		return [2]string{"peer_create", `{"name":"p","description":"d",` + args + `}`}
+		return [2]string{"agent_create", `{"name":"p","description":"d",` + args + `}`}
 	}
 	for args, want := range map[string]string{
 		`"workspace":"nowhere"`:           `no workspace "nowhere"`,
@@ -572,7 +572,7 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 		}
 	}
 	out := r.run(t, create(`"workspace":"w","tools":["ls"]`),
-		[2]string{"peer_send", `{"peer":"p","input":"go"}`},
+		[2]string{"agent_send", `{"agent":"p","input":"go"}`},
 		[2]string{"workspace_close", `{"name":"w"}`})
 	if got := strings.Join(out, "\n"); !strings.Contains(got, "w is not closed: working in it: p") {
 		t.Errorf("a close while the peer works: %q", got)
@@ -598,8 +598,8 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	}
 
 	// A peer that holds no tool of it cannot give it to one of its own.
-	r.model.child = [][2]string{{"peer_create", `{"name":"inner","description":"d","workspace":"w"}`}}
-	r.run(t, [2]string{"peer_create", `{"name":"q","description":"d","tools":["peer_create"]}`}, [2]string{"peer_send", `{"peer":"q","input":"go"}`})
+	r.model.child = [][2]string{{"agent_create", `{"name":"inner","description":"d","workspace":"w"}`}}
+	r.run(t, [2]string{"agent_create", `{"name":"q","description":"d","tools":["agent_create"]}`}, [2]string{"agent_send", `{"agent":"q","input":"go"}`})
 	r.model.mu.Lock()
 	saw = r.model.childSaw
 	r.model.mu.Unlock()
@@ -607,17 +607,17 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 		t.Errorf("a peer without its tools: %q", saw)
 	}
 
-	again := [2]string{"peer_send", `{"peer":"p","input":"again"}`}
+	again := [2]string{"agent_send", `{"agent":"p","input":"again"}`}
 	refused := func(when, why string) {
 		t.Helper()
 		if got := strings.Join(r.run(t, again), "\n"); !strings.Contains(got, why) {
 			t.Errorf("a send %s: %q", when, got)
 		}
-		if got := strings.Join(r.run(t, [2]string{"peers", `{"name":"p"}`}), "\n"); !strings.Contains(got, why) || strings.Contains(got, "in the workspace w") {
+		if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, why) || strings.Contains(got, "in the workspace w") {
 			t.Errorf("peers %s: %q", when, got)
 		}
 	}
-	if got := strings.Join(r.run(t, [2]string{"peers", `{"name":"p"}`}), "\n"); !strings.Contains(got, "in the workspace w") {
+	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, "in the workspace w") {
 		t.Errorf("peers while it is open: %q", got)
 	}
 	r.run(t, [2]string{"workspace_close", `{"name":"w"}`})
@@ -656,7 +656,7 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 	for _, when := range []string{"resumed", "resumed again"} {
 		r.resume(t)
 		r.create(t, `{"name":"w"}`)
-		out := r.run(t, sendTo("p"), sendTo("q"), [2]string{"peers", `{"name":"q"}`})
+		out := r.run(t, sendTo("p"), sendTo("q"), [2]string{"agents", `{}`})
 		says(t, when+": the send to the peer with a tool left", out[0], "done")
 		says(t, when+": it is told", p.told, "You no longer have mcp__w__bash")
 		if !slices.Contains(p.offered, "read") || slices.ContainsFunc(p.offered, func(n string) bool { return n == "mcp__w__bash" || n == "bash" }) {
@@ -666,8 +666,8 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 			says(t, when+": the peer with none left", o, "it no longer has any tool it was given")
 		}
 	}
-	out := r.run(t, [2]string{"peer_close", `{"name":"q"}`}, create)
-	says(t, "its name", strings.Join(out, "\n"), "Closed the peer q.", "Created the peer q")
+	out := r.run(t, [2]string{"agent_close", `{"name":"q"}`}, create)
+	says(t, "its name", strings.Join(out, "\n"), "Closed the agent q.", "Created the agent q")
 }
 
 // A send that comes while a workspace is being closed, its return under way, is refused,
@@ -676,11 +676,11 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
-	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","workspace":"w"}`})
-	during := ""
+	r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","workspace":"w"}`})
+	var during string
 	r.m.returning = func() error {
-		send, _ := r.env.Tool("peer_send")
-		res, err := send.Execute(context.Background(), agenttool.Call{ID: "during", Args: json.RawMessage(`{"peer":"p","input":"go"}`)})
+		send, _ := r.env.Tool("agent_send")
+		res, err := send.Execute(context.Background(), agenttool.Call{ID: "during", Args: json.RawMessage(`{"agent":"p","input":"go"}`)})
 		during = fmt.Sprint(res.Output.Text, err)
 		return errors.New("boom")
 	}
@@ -689,7 +689,7 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 	if !strings.Contains(during, "its workspace w has ended or is being closed") {
 		t.Errorf("a send during the return: %q", during)
 	}
-	if got := strings.Join(r.run(t, [2]string{"peers", `{"name":"p"}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "in the workspace w") {
+	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "in the workspace w") {
 		t.Errorf("a close that failed answered %q, and peers then %q", closed, got)
 	}
 }

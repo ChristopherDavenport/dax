@@ -24,7 +24,6 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/front/control"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
@@ -743,7 +742,7 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}
-			s := startA2A(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, tc.escalate)
+			s := startA2A(t, m, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, tc.escalate)
 			v := &answeringView{}
 			if tc.view {
 				v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -795,7 +794,7 @@ func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
 				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}}
-			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
+			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, func(o *agent.Options) {
 				o.Streamer, o.ViewGrace = m, 200*time.Millisecond
 			}, nil, false)
 			s := serveA2A(t, rig, escalate, t.TempDir())
@@ -828,11 +827,11 @@ func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
 			if asked := v.questions(); len(asked) != 1 || !strings.Contains(asked[0], "the worker sub-agent asks") {
 				t.Errorf("the view was asked %q", asked)
 			}
-			if out := callerOutputs(s, "c1"); len(out) != 2 || !strings.Contains(out[1], "[waiting on: write ") {
-				t.Errorf("the conversation's calls answered %q, want the message ended naming the call", out)
+			if out := callerOutputs(s, "c1"); len(out) != 2 || !strings.HasSuffix(out[1], "| all done") {
+				t.Errorf("the conversation's calls answered %q, want the peer gone on without the call", out)
 			}
-			if got := m.text(); !strings.Contains(got, "it needs approval for a call, and nobody answered") {
-				t.Errorf("the caller's model read %q, want the message stopped, needing an approval nobody gave", got)
+			if got := m.Streamer.(*steps).sawInChild(); !strings.Contains(got, "nobody can be asked to allow this call") {
+				t.Errorf("the peer's call answered %q, want it refused with nobody to ask", got)
 			}
 		})
 	}
@@ -1426,28 +1425,27 @@ func TestServeMountsA2AOnlyWhenAsked(t *testing.T) {
 }
 
 // A dax whose config names another dax serve --a2a as a peer calls it,
-// through a tunnel to it, as from another machine: the peer's tool
-// reaches the served agent, its reply is the call's output, the
-// caller's record holds the peer link, and the served side records the
-// conversation in a session of its own.
+// through a tunnel to it, as from another machine: agent_send reaches the
+// served agent, its reply is the call's answer, and the served side records
+// the conversation in a session of its own.
 func TestADaxCallsAServedDax(t *testing.T) {
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	through := "http://" + tunnel(t, strings.TrimPrefix(s.url, "http://"))
-	callerModel := &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"build it"}`}}}
+	callerModel := &steps{parent: [][2]string{{daxa2a.AgentSendTool, `{"agent":"builder","input":"build it"}`}}}
 	caller, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: callerModel, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
-			{Name: "builder", URL: through, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+			{Name: "builder", URL: through, TokenEnv: "BUILDER_TOKEN"},
 		}})},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { caller.Close() })
-	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == daxa2a.SendTool }) {
+	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == daxa2a.AgentSendTool }) {
 		t.Fatalf("the served dax is not offered: %v", caller.Tools())
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -1458,19 +1456,6 @@ func TestADaxCallsAServedDax(t *testing.T) {
 	}
 	if out := sendOutput(t, caller); !strings.Contains(out, "all done") {
 		t.Errorf("the call's answer = %q, want the served agent's reply", out)
-	}
-	// The caller's record names the served dax as the call's peer, at
-	// the endpoint the call reached, and as what answered it.
-	callerSess, err := caller.Recorder().Store().Open(t.Context(), caller.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cs, err := callerSess.Callees(callerSess.Leaf())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cs) != 1 || cs[0].Rel != agentsession.RelPeer || cs[0].URL != through+a2aPath || cs[0].Task == "" || !cs[0].Answered || cs[0].Cancelled {
-		t.Errorf("the caller's callees = %+v, want the served dax at %s as the peer that answered", cs, through+a2aPath)
 	}
 	listed, err := agent.List(t.Context(), s.rig.o.Root, s.rig.dir)
 	if err != nil {
@@ -1507,7 +1492,7 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 			})
 			t.Setenv("BUILDER_TOKEN", s.a2aToken())
 			caller, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
+				Model: "scripted", Streamer: &steps{parent: [][2]string{{daxa2a.AgentSendTool, `{"agent":"builder","input":"make it"}`}}}, Dir: t.TempDir(), UserDir: t.TempDir(),
 				Store:  agentsession.NewMemoryStore(),
 				Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 				Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
@@ -1577,19 +1562,15 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 	}
 }
 
-// An escalated call nobody answers (the person cancels the question)
-// is refused by nobody in the person's place: the caller's call ends
-// naming the call the remote waits on, as a task's does, the remote's
-// task is given up, so the call never runs, and the person is not asked
-// it again as a text question, which could not approve it (#83's
-// review, L4). Before, dax refused the call with a note and the remote
-// went on, so the caller's model could read a success nobody approved.
-func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
+// An escalated call whose question the person puts away is refused, as by a no:
+// the served agent goes on without it, the caller's model reads its answer, and
+// the person is asked once.
+func TestAnEscalatedCallWhoseQuestionIsPutAwayIsRefused(t *testing.T) {
 	s := startServeFront(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, nil, func(f *serveFront) {
 		f.a2a, f.a2aEscalate, f.a2aDir = true, true, t.TempDir()
 	})
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
-	m := &lastRead{Streamer: &steps{parent: [][2]string{{daxa2a.SendTool, `{"peer":"builder","input":"make it"}`}}}}
+	m := &lastRead{Streamer: &steps{parent: [][2]string{{daxa2a.AgentSendTool, `{"agent":"builder","input":"make it"}`}}}}
 	caller, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: m, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
@@ -1615,14 +1596,13 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 	if len(asked) != 1 {
 		t.Errorf("the caller's person was asked %d times, want once:\n%s", len(asked), strings.Join(asked, "\n"))
 	}
-	if out := sendOutput(t, caller); !strings.Contains(out, "[waiting on: bash ") || !strings.Contains(out, "touch PEER") {
-		t.Errorf("the caller's call answered %q, want it to end naming the call the remote waits on", out)
-	}
-	if got := m.text(); !strings.Contains(got, "it needs approval for a call, and nobody answered") || !strings.Contains(got, "[waiting on: bash ") {
-		t.Errorf("the caller's model read %q, want the message stopped, needing an approval nobody gave", got)
+	for whose, got := range map[string]string{"the caller's call answered": sendOutput(t, caller), "the caller's model read": m.text()} {
+		if !strings.Contains(got, " completed; ") || strings.Contains(got, "It waits for an approval") {
+			t.Errorf("%s %q, want the work gone on without the call", whose, got)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
-		t.Error("the call nobody answered ran")
+		t.Error("the call nobody allowed ran")
 	}
 	listed, err := agent.List(t.Context(), s.rig.o.Root, s.rig.dir)
 	if err != nil {
@@ -1640,8 +1620,8 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 		got = append(got, decisions(sess)...)
 	}
 	t.Logf("the served side's decisions: %q", got)
-	if slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
-		t.Errorf("the served side's decisions %q: the call was refused in the person's place", got)
+	if !slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
+		t.Errorf("the served side's decisions %q, want the call refused", got)
 	}
 }
 
@@ -1744,7 +1724,9 @@ func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if _, err := a2atool.Steer(ctx, c, a2atool.TaskInfo{TaskID: task.ID, ContextID: task.ContextID}, a2a.TextPart{Text: "also PINEAPPLE"}); err != nil {
+	steer := a2a.NewMessageForTask(a2a.MessageRoleUser, task, a2a.TextPart{Text: "also PINEAPPLE"})
+	steer.Metadata = map[string]any{fronta2a.MetaSteer: true}
+	if _, err := c.SendMessage(ctx, &a2a.MessageSendParams{Message: steer, Config: &a2a.MessageSendConfig{Blocking: new(bool)}}); err != nil {
 		t.Fatalf("a message naming the working task: %v", err)
 	}
 	for {
@@ -1775,7 +1757,7 @@ func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 	}
 }
 
-// callsBuilder sends "go" to the peer "builder" on the prompt "go" and answers
+// callsBuilder sends "go" to the agent "builder" on the prompt "go" and answers
 // anything else, a call's output or a late result, with "caller saw: "
 // and what it read.
 type callsBuilder struct{}
@@ -1786,11 +1768,11 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 	switch in := sentInput(req); it := in[len(in)-1].(type) {
 	case *openresponses.Message:
 		if text = it.Text(); text == "go" {
-			call, err := em.FunctionCall("", daxa2a.SendTool)
+			call, err := em.FunctionCall("", daxa2a.AgentSendTool)
 			if err != nil {
 				return err
 			}
-			if err := call.Arguments(`{"peer":"builder","input":"go"}`); err != nil {
+			if err := call.Arguments(`{"agent":"builder","input":"go"}`); err != nil {
 				return err
 			}
 			if err := call.Close(); err != nil {
@@ -1817,9 +1799,9 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 // The two sides of a call mirror each other. A served dax whose model
 // starts a background command and ends its turn keeps its A2A task
 // working; the calling dax's call returns at once with a task of its own,
-// so the caller's model ends its turn too, the served agent's answer so
-// far reaches it as an event, and its last answer as the call's late
-// result, each in a run of its own.
+// so the caller's model ends its turn too, the served agent's answer so far
+// reaches it as an event, and its last answer as the call's late result, each
+// in a run of its own.
 func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	served := &backgroundThenEnd{command: "sleep 4; echo DONE-P"}
 	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
@@ -1830,7 +1812,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
-			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 		}})},
 	})
 	if err != nil {
@@ -1852,7 +1834,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 			out = o.Output.Text
 		}
 	}
-	if !strings.HasPrefix(out, sentToPeer+"builder, conversation main is running as task ") {
+	if !strings.Contains(out, agentAnswers) {
 		t.Fatalf("the call's output = %q, want the message handed to a task", out)
 	}
 	if n := len(caller.Agent().Tasks()); n != 1 {
@@ -1864,21 +1846,37 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	if err := caller.Agent().WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	last, soFar := "", ""
-	for _, it := range caller.Agent().State().Transcript {
-		if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
-			last = m.Text()
-		}
+	events, late, answered := fromAgent(caller)
+	if !strings.Contains(events, "ending my turn") {
+		t.Errorf("the events = %q, want the served agent's answer so far", events)
+	}
+	if !strings.Contains(late, " completed; ") || !strings.Contains(events+late, "it said DONE-P") || !answered {
+		t.Errorf("the late result = %q and the events %q, answered: %v; want the served agent's last answer read", late, events, answered)
+	}
+}
+
+// fromAgent is what came of a session's one agent_send after it returned: the
+// events' data, the late result, and whether the model answered once it had
+// them. An artifact made as the task ends is an event, which the result only
+// names, and one request may hold the result ahead of it.
+func fromAgent(sess *agent.Session) (events, late string, answered bool) {
+	for _, it := range sess.Agent().State().Transcript {
 		if ev, ok := agenttool.EventOf(it); ok {
-			soFar += string(ev.Data)
+			events, answered = events+string(ev.Data), false
+			continue
+		}
+		switch v := it.(type) {
+		case *openresponses.FunctionCallOutput:
+			if _, is := openresponses.ItemLate(v); is {
+				late, answered = v.Output.Text, false
+			}
+		case *openresponses.Message:
+			if v.Role == openresponses.RoleAssistant && strings.HasPrefix(v.Text(), "caller saw: ") {
+				answered = true
+			}
 		}
 	}
-	if !strings.Contains(soFar, "ending my turn") {
-		t.Errorf("the events = %q, want the served agent's answer so far", soFar)
-	}
-	if !strings.HasPrefix(last, "caller saw: ") || !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") {
-		t.Errorf("the caller's last answer = %q, want it to have read the served agent's last answer as the call's late result", last)
-	}
+	return events, late, answered
 }
 
 // A session resumed while a peer's task it holds is still working finds
@@ -1906,7 +1904,7 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
-			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 		}})},
 	}
 	caller, err := agent.New(t.Context(), o)
@@ -1925,7 +1923,9 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 	}
 	id, task := caller.ID(), ""
 	for _, held := range caller.Agent().Tasks() {
-		task = held.ID()
+		// The MCP task's id holds the agent's name, the A2A task's id and a
+		// part of its own.
+		task = strings.Split(held.ID(), "/")[1]
 	}
 	// The peer's task is not the session's to end: the close leaves it
 	// working and its record open.
@@ -1964,21 +1964,12 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 	if err := resumed.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	answer := func() string {
-		last := ""
-		for _, it := range resumed.Agent().State().Transcript {
-			if m, ok := it.(*openresponses.Message); ok && m.Role == openresponses.RoleAssistant {
-				last = m.Text()
-			}
-		}
-		return last
-	}
-	last := answer()
-	for !strings.Contains(last, "late result") && ctx.Err() == nil {
+	events, late, answered := fromAgent(resumed)
+	for !(answered && late != "") && ctx.Err() == nil {
 		time.Sleep(20 * time.Millisecond)
-		last = answer()
+		events, late, answered = fromAgent(resumed)
 	}
-	if !strings.Contains(last, "late result") || !strings.Contains(last, "it said DONE-P") || strings.Contains(last, "lost") {
-		t.Errorf("the resumed session's last answer = %q, want the served agent's last answer as the call's late result", last)
+	if !strings.Contains(late, " completed; ") || !strings.Contains(events+late, "it said DONE-P") || !answered {
+		t.Errorf("the late result = %q and the events %q, answered: %v; want the served agent's last answer read", late, events, answered)
 	}
 }

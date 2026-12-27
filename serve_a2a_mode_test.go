@@ -48,7 +48,7 @@ func TestAnA2ACallerIsNotUnderTheUsersMode(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				m := tc.m()
-				rig := startRig(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
+				rig := startRig(t, m, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, func(o *agent.Options) {
 					if tc.start != "" {
 						o.Policy.Mode = tc.start
 					}

@@ -1,37 +1,32 @@
 package a2a_test
 
-// The questions a nested peer's run puts to the person, and what becomes
-// of a call it asks about after the main agent's send has returned.
+// The questions an agent's run puts to the person, at whatever level it is, and
+// what becomes of a call it asks about once the main agent's message has returned.
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	"github.com/ChristopherDavenport/dax/ext/tasks"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // askBranch is an extension whose tool puts a question of its own (an
-// elicitation), and notes each answer in got.
-func askBranch(got *[]string, mu *sync.Mutex) extension.Extension {
+// elicitation), and tells each answer to got.
+func askBranch(got func(string)) extension.Extension {
 	ask := agenttool.NewFunc("ask_branch", "Ask which branch.", json.RawMessage(`{"type":"object","properties":{}}`),
 		func(ctx context.Context, _ agenttool.Call) (agenttool.Result, error) {
 			elicit, ok := agenttool.ElicitorFrom(ctx)
@@ -42,9 +37,7 @@ func askBranch(got *[]string, mu *sync.Mutex) extension.Extension {
 			if err != nil {
 				return agenttool.Result{}, err
 			}
-			mu.Lock()
-			*got = append(*got, string(a.Action)+" by "+a.By)
-			mu.Unlock()
+			got(string(a.Action) + " by " + a.By)
 			return agenttool.Result{Output: openresponses.FunctionCallOutputData{Text: "answered " + string(a.Action)}}, nil
 		})
 	return extension.Extension{
@@ -54,610 +47,240 @@ func askBranch(got *[]string, mu *sync.Mutex) extension.Extension {
 	}
 }
 
-// A question for information a tool puts inside a peer's run is nobody's
-// but the peer's model's: it is not passed up, and is cancelled by policy,
-// at whatever level it is.
+// A question for information a tool puts inside an agent's run is nobody's but the
+// agent's model's: it is not passed up, and is cancelled by policy, at whatever level
+// it is.
 func TestAToolsQuestionInAPeersRunIsNotPassedUp(t *testing.T) {
-	model := &nestScript{calls: map[string][][2]string{
-		"main": {
-			{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["ask_branch","peer_create","peer_send"]}`},
-			{"peer_send", sendTo("ay", "go")},
-		},
-		"A": {
-			{"ask_branch", `{}`},
-			{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["ask_branch"]}`},
-			{"peer_send", sendTo("bee", "go")},
-		},
-		"B": {{"ask_branch", `{}`}},
-	}}
-	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+	t.Parallel()
+	model := script(map[string][][2]string{
+		"main": {makesWith("ay", "A", "ask_branch", daxa2a.CreateTool, daxa2a.AgentSendTool), sendAgent("ay", "go")},
+		"A":    {{"ask_branch", `{}`}, makesWith("bee", "B", "ask_branch"), sendAgent("bee", "go")},
+		"B":    {{"ask_branch", `{}`}},
+	})
 	var mu sync.Mutex
 	var asked, answers []string
-	o.Extensions = append(o.Extensions, askBranch(&answers, &mu))
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	end, err := driven(t, ctx, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
+	s, _, _ := rolesSession(t, model, func(o *agent.Options) {
+		o.Extensions = append(o.Extensions, askBranch(func(a string) {
+			mu.Lock()
+			defer mu.Unlock()
+			answers = append(answers, a)
+		}))
+	})
+	answered(t, s, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
 		mu.Lock()
+		defer mu.Unlock()
 		asked = append(asked, q.Elicitation.Message)
-		mu.Unlock()
 		return agenttool.Answer{Action: agenttool.ActionAccept}
-	}}, openresponses.UserText("go"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the run: %+v, %v", end, err)
-	}
+	}})
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"cancel by policy", "cancel by policy"}
-	if len(asked) != 0 || strings.Join(answers, "\n") != strings.Join(want, "\n") {
+	if want := []string{"cancel by policy", "cancel by policy"}; len(asked) != 0 || !slices.Equal(answers, want) {
 		t.Errorf("the person was asked %q and the tools answered %q, want %q", asked, answers, want)
 	}
 }
 
-// A permission a peer, or a peer's peer, asks with nobody there to answer,
-// as when the person leaves right after sending, waits: whoever attaches is
-// asked, and the call runs. task_cancel and the session's close end the task
-// promptly instead, and the call is not run.
+// chain are the calls of agents each made by the one before, levels of them below
+// the first, the last of which makes the call last.
+func chain(levels int, tools []string, last ...[2]string) (*roles, string) {
+	calls := map[string][][2]string{"main": {makesWith("ay", "A", append(tools, daxa2a.CreateTool, daxa2a.AgentSendTool)...), sendAgent("ay", "go")}}
+	for i := range levels {
+		next := string(rune('B' + i))
+		name := "p-" + strings.ToLower(next)
+		calls[string(rune('A'+i))] = [][2]string{makesWith(name, next, append(tools, daxa2a.CreateTool, daxa2a.AgentSendTool)...), sendAgent(name, "go")}
+	}
+	asker := string(rune('A' + levels))
+	calls[asker] = last
+	return script(calls), asker
+}
+
+var touchX = [2]string{"bash", `{"command":"touch x"}`}
+
+// waitingAsks waits until want questions wait for somebody, or are shown.
+func waitingAsks(t *testing.T, want int, when string) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("%d waiting questions %s", want, when), func() bool { return inElicit(t) == want })
+}
+
+// A permission an agent, or an agent's agent, asks with nobody there to answer,
+// however many levels down, as when the person leaves right after sending, waits:
+// whoever attaches is asked, once, and the call runs. task_cancel and the session's
+// close end the task promptly instead, and the call is not run.
+//
+// Serial: an end has five seconds, which other tests' load could use up. Its rows run side by side.
 func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
-	touch := [2]string{"bash", `{"command":"touch x"}`}
-	for _, nested := range []bool{false, true} {
+	for levels := range 3 {
 		for _, how := range []string{"attach", "task_cancel", "close"} {
-			t.Run(fmt.Sprintf("nested %v, %s", nested, how), func(t *testing.T) {
-				calls := map[string][][2]string{
-					"main": {
-						{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash"]}`},
-						{"peer_send", sendTo("ay", "go")},
-					},
-					"A": {touch},
-				}
-				if nested {
-					calls["A"] = [][2]string{
-						{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash"]}`},
-						{"peer_send", sendTo("bee", "go")},
-					}
-					calls["B"] = [][2]string{touch}
-				}
-				dir := t.TempDir()
-				o := peerOptions(&nestScript{calls: calls}, agentsession.NewMemoryStore(), dir, t.TempDir())
-				o.Extensions = append(o.Extensions, tasks.New())
-				sess, err := agent.New(t.Context(), o)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { sess.Close() })
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-				defer cancel()
-				before := inElicit()
+			t.Run(fmt.Sprintf("%d levels nested, %s", levels, how), func(t *testing.T) {
+				t.Parallel()
+				ownGoroutines(t)
+				model, _ := chain(levels, []string{"bash"}, touchX)
+				s, o, w := rolesSession(t, model, depth(3))
 				// Nobody answers: no rules, and nobody attached.
-				end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
-				if err != nil || end.Reason != agentturn.ReasonDone {
-					t.Fatalf("the run: %+v, %v", end, err)
-				}
-				awaitElicit(t, before+1, 10*time.Second, "with nobody there")
-				held := sess.Agent().Tasks()
+				begun(t, s)
+				waitingAsks(t, 1, "with nobody there")
+				held := s.Agent().Tasks()
 				if len(held) != 1 {
 					t.Fatalf("%d tasks, want the message's", len(held))
 				}
 				for _, task := range held {
-					if how == "attach" {
-						asked := make(chan agentturn.Question, 4)
-						defer replying(ctx, sess, func(q agentturn.Question) agenttool.Answer {
-							asked <- q
-							return agenttool.Answer{Action: agenttool.ActionAccept}
-						})()
-						select {
-						case q := <-asked:
-							if q.Call == nil || q.Call.Name != "bash" {
-								t.Fatalf("asked %+v, want the call of bash", q)
-							}
-						case <-time.After(10 * time.Second):
-							t.Fatal("not asked once somebody attached")
-						}
-						<-task.Done()
-						if _, err := os.Stat(filepath.Join(dir, "x")); err != nil {
-							t.Errorf("the call allowed did not run: %v", err)
-						}
-						return
-					}
-					start := time.Now()
-					if how == "close" {
-						if err := sess.Close(); err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						taskTool(t, sess, "task_cancel", `{"id":"`+task.ID()+`"}`)
-					}
-					select {
-					case <-task.Done():
-					case <-time.After(5 * time.Second):
-						t.Fatalf("the task had not ended 5s after the %s", how)
-					}
-					awaitElicit(t, before, 5*time.Second, "after the "+how)
-					if took := time.Since(start); took > 5*time.Second {
-						t.Errorf("the %s took %s", how, took)
-					}
-				}
-				if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
-					t.Error("the call nobody allowed ran")
+					endsWaiting(t, s, o, w, task, how)
 				}
 			})
 		}
 	}
 }
 
-// inElicit is how many goroutines are in a session's elicitor: a question
-// shown to somebody, or waiting for somebody.
-func inElicit() int {
-	buf := make([]byte, 1<<20)
-	for {
-		if n := runtime.Stack(buf, true); n < len(buf) {
-			return strings.Count(string(buf[:n]), "dax/agent.(*Session).elicit(")
-		}
-		buf = make([]byte, 2*len(buf))
-	}
-}
-
-// awaitElicit waits until want goroutines are in an elicitor.
-func awaitElicit(t *testing.T, want int, within time.Duration, when string) {
+// endsWaiting ends a task whose agent's call of touchX waits, how says by what.
+func endsWaiting(t *testing.T, s *agent.Session, o agent.Options, w *daxa2a.Watch, task agenttool.Task, how string) {
 	t.Helper()
-	deadline := time.Now().Add(within)
-	for inElicit() != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %d goroutines in an elicitor, want %d", when, inElicit(), want)
+	start := time.Now()
+	switch how {
+	case "attach":
+		asked := make(chan agentturn.Question, 4)
+		defer replying(t.Context(), s, func(q agentturn.Question) agenttool.Answer {
+			asked <- q
+			return agenttool.Answer{Action: agenttool.ActionAccept}
+		})()
+		if q := next(t, asked, "question once somebody attached"); q.Call == nil || q.Call.Name != "bash" {
+			t.Fatalf("asked %+v, want the call of bash", q)
 		}
-		time.Sleep(10 * time.Millisecond)
+		rest(t, s)
+		if !ran(t, o, "x") {
+			t.Error("the call allowed did not run")
+		}
+		if n := len(asked); n != 0 {
+			t.Errorf("asked %d more times", n)
+		}
+		return
+	case "close":
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		toolOf(t, s, "task_cancel", `{"id":"`+task.ID()+`"}`)
+	}
+	select {
+	case <-task.Done():
+	case <-time.After(patience):
+		t.Fatalf("the task had not ended after the %s", how)
+	}
+	waitingAsks(t, 0, "after the "+how)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the %s took %s", how, took)
+	}
+	if ran(t, o, "x") {
+		t.Error("the call nobody allowed ran")
+	}
+	if how != "close" {
+		eventually(t, "the calls' contexts to go", func() bool { return w.Origins() == 0 })
 	}
 }
 
-// A held task's permission with nobody there is asked as soon as somebody
-// attaches, once, whether the task is the main agent's or one a created
-// peer holds for a peer of its own; and a task cancelled, or a session
-// closed, while it waits leaves nothing waiting.
-func TestAPermissionThatWaitsIsAskedWhenSomebodyAttaches(t *testing.T) {
-	for _, of := range []string{"the main agent's task", "a peer's own task"} {
-		for _, then := range []string{"somebody attaches", "the task is cancelled", "the session is closed"} {
-			t.Run(of+", "+then, func(t *testing.T) {
-				nested := of == "a peer's own task"
-				dir := t.TempDir()
-				release := filepath.Join(t.TempDir(), "release")
-				start, _ := json.Marshal(map[string]string{"action": "start", "command": fmt.Sprintf("while [ ! -e %q ]; do sleep 0.05; done; echo END", release)})
-				calls := map[string][][2]string{
-					"main": {
-						{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash","background"]}`},
-						{"peer_send", sendTo("ay", "go")},
-					},
-					"A": {{"background", string(start)}},
-				}
-				asker := "A"
-				if nested {
-					asker = "B"
-					calls["A"] = [][2]string{
-						{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash","background"]}`},
-						{"peer_send", sendTo("bee", "start")},
-					}
-					calls["B"] = [][2]string{{"background", string(start)}}
-				}
-				model := &lateAsking{release: release, manual: true, asker: asker, nestScript: &nestScript{calls: calls}}
-				o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
-				o.Policy.User.Allow = append(o.Policy.User.Allow, "background")
-				sess, err := agent.New(t.Context(), o)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { sess.Close() })
-				ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
-				defer cancel()
-				before := inElicit()
-				// Somebody is there while the message runs, to allow the
-				// process started, and leaves once it is done.
-				done := sess.Answering()
-				unsubscribe := sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-					if q, ok := ev.(*agentturn.Question); ok {
-						go sess.Reply(ctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept})
-					}
-					return nil
-				})
-				end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
-				if err != nil || end.Reason != agentturn.ReasonDone {
-					t.Fatalf("the run: %+v, %v", end, err)
-				}
-				// The message has returned, the peer still at work. Once it has
-				// been heard from, its process runs as background work: one
-				// released within the start call's own wait answers in the call,
-				// wakes nobody, and the asker never asks.
-				heard(t, ctx, sess)
-				done()
-				unsubscribe()
-				if err := os.WriteFile(release, nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				awaitElicit(t, before+1, 20*time.Second, "with nobody there")
-
-				switch then {
-				case "the task is cancelled":
-					tasks := sess.Agent().Tasks()
-					if len(tasks) != 1 {
-						t.Fatalf("%d tasks, want 1", len(tasks))
-					}
-					for _, task := range tasks {
-						if err := task.Cancel(ctx); err != nil {
-							t.Fatal(err)
-						}
-					}
-					awaitElicit(t, before, 15*time.Second, "once the task is cancelled")
-				case "the session is closed":
-					started := time.Now()
-					if err := sess.Close(); err != nil {
-						t.Fatal(err)
-					}
-					if took := time.Since(started); took > 15*time.Second {
-						t.Errorf("closing took %s", took)
-					}
-					awaitElicit(t, before, 15*time.Second, "once the session is closed")
-				default:
-					asked := make(chan agentturn.Question, 16)
-					defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-						if q, ok := ev.(*agentturn.Question); ok {
-							asked <- *q
-						}
-						return nil
+// An agent, or an agent's agent, that asks about a call once the main agent's
+// message has returned, woken by the end of a command it started, has it asked of the
+// person, naming the agent, and their answer holds. With nobody there it waits for
+// somebody, and leaves nothing waiting once its task is cancelled or the session
+// closed; under -p it is refused at once and the work goes on without it.
+//
+// Serial: an end has five seconds, which other tests' load could use up. Its rows run side by side.
+func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
+	for levels, asks := range []string{"ay", "p-b"} {
+		for _, how := range []string{"allowed", "denied", "-p", "attach", "task_cancel", "close"} {
+			t.Run(asks+", "+how, func(t *testing.T) {
+				t.Parallel()
+				ownGoroutines(t)
+				gate := filepath.Join(t.TempDir(), "gate")
+				model, asker := chain(levels, []string{"bash", "background"}, startIn(onceOpen(gate, "END")))
+				model.woken = map[string][2]string{asker: touchX}
+				s, o, w := rolesSession(t, model, func(o *agent.Options) { o.OneShot = how == "-p" })
+				questions := make(chan agentturn.Question, 16)
+				// Somebody is there while the message runs, to allow the command
+				// started, and leaves once it is done.
+				leave := replying(t.Context(), s, accepting(t).Reply)
+				sent := begun(t, s)[1]
+				waitUntil(t, "the agent's first turn to be told", func() bool { return model.told("main", `[Event from the agent "ay"`, asker+" says:") })
+				leave()
+				if how == "allowed" || how == "denied" {
+					action := map[string]agenttool.Action{"allowed": agenttool.ActionAccept, "denied": agenttool.ActionDecline}[how]
+					defer replying(t.Context(), s, func(q agentturn.Question) agenttool.Answer {
+						questions <- q
+						return agenttool.Answer{Action: action}
 					})()
-					defer sess.Answering()()
-					// A generous bound for a loaded machine: a waiting
-					// question has no backoff left that could ask it by
-					// accident, only the arrival.
-					select {
-					case q := <-asked:
-						if q.Call == nil || q.Call.Name != "bash" {
-							t.Fatalf("asked %+v, want the call of bash", q)
-						}
-						if err := sess.Reply(ctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept}); err != nil {
-							t.Fatal(err)
-						}
-					case <-time.After(15 * time.Second):
-						t.Fatal("not asked once somebody attached")
+				}
+				openUp(t, gate)
+				switch how {
+				case "allowed", "denied":
+					q := next(t, questions, "question")
+					if q.Call == nil || q.Call.Name != "bash" || !strings.Contains(q.Elicitation.Message, asks) {
+						t.Errorf("asked %q about %+v, want the call of bash of %s", q.Elicitation.Message, q.Call, asks)
 					}
-					if err := sess.Agent().WaitForTasks(ctx); err != nil {
-						t.Fatal(err)
-					}
-					if _, err := os.Stat(filepath.Join(dir, "x")); err != nil {
-						t.Errorf("the call allowed did not run: %v", err)
-					}
-					if n := len(asked); n != 0 {
+					rest(t, s)
+					if n := len(questions); n != 0 {
 						t.Errorf("asked %d more times", n)
 					}
+					if ran(t, o, "x") != (how == "allowed") {
+						t.Errorf("the call ran: %v", how != "allowed")
+					}
+				case "-p":
+					rest(t, s)
+					if ran(t, o, "x") {
+						t.Error("the call nobody allowed ran")
+					}
+					if late := lateOf(s, sent); !strings.Contains(late, "nobody can be asked to allow this call, so it was not allowed: go on without it") || !strings.Contains(late, asker+" says:") {
+						t.Errorf("the message came to %q, want the refusal and the agent's answer", late)
+					}
+				default:
+					waitingAsks(t, 1, "with nobody there")
+					held := s.Agent().Tasks()
+					if len(held) != 1 {
+						t.Fatalf("%d tasks, want the message's", len(held))
+					}
+					for _, task := range held {
+						endsWaiting(t, s, o, w, task, how)
+					}
 				}
 			})
 		}
 	}
 }
 
-// lateAsking is a nestScript whose role asker (B when empty), woken by the
-// end of the process it started, or sent "again", makes a call the policy
-// asks about. The process waits for the file release, which is made once the
-// main agent and ROLE-A have both read the output of their send and the asker
-// that of its start: from then on no send is waiting and the process is
-// background work, however slow the machine. A process that ends within the
-// start call's own wait answers in the call and wakes nobody.
-type lateAsking struct {
-	*nestScript
-	release string
-
-	sentMu sync.Mutex
-	sent   map[string]bool
-	// manual leaves the release file for the test to make.
-	manual bool
-	asker  string
-}
-
-// returned says whether role has read what noteSent notes of it.
-func (s *lateAsking) returned(role string) bool {
-	s.sentMu.Lock()
-	defer s.sentMu.Unlock()
-	return s.sent[role]
-}
-
-// noteSent makes the release file once both senders' sends and the asker's
-// start have returned.
-func (s *lateAsking) noteSent(role string) error {
-	s.sentMu.Lock()
-	defer s.sentMu.Unlock()
-	if s.sent == nil {
-		s.sent = map[string]bool{}
-	}
-	s.sent[role] = true
-	if s.manual || !s.sent["main"] || !s.sent["A"] || !s.sent[cmp.Or(s.asker, "B")] {
-		return nil
-	}
-	return os.WriteFile(s.release, nil, 0o600)
-}
-
-func (s *lateAsking) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	last, outputs := "", 0
-	for _, it := range sentInput(req) {
-		switch v := it.(type) {
-		case *openresponses.Message:
-			if v.Role == openresponses.RoleUser {
-				last, outputs = v.Text(), 0
-			}
-		case *openresponses.FunctionCallOutput:
-			outputs++
-		}
-	}
-	m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions))
-	role := "main"
-	if m != nil {
-		role = m[1]
-	}
-	asker := cmp.Or(s.asker, "B")
-	// The senders' peer_create and peer_send have both returned, or the
-	// asker's start has.
-	if outputs == 2 && role != asker && (role == "main" || role == "A") || outputs == 1 && role == asker {
-		if err := s.noteSent(role); err != nil {
-			return err
-		}
-	}
-	if m == nil || m[1] != asker || outputs > 0 || (!strings.Contains(last, "late result") && last != "again") {
-		return s.nestScript.CreateStream(ctx, req, sink)
-	}
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	c, err := em.FunctionCall("", "bash")
-	if err != nil {
-		return err
-	}
-	if err := c.Arguments(`{"command":"touch x"}`); err != nil {
-		return err
-	}
-	if err := c.Close(); err != nil {
-		return err
-	}
-	return em.Complete()
-}
-
-// A nested peer that asks about a call after the main agent's send returned
-// has the permission asked of the person, naming the peer, and their answer
-// holds.
-// With nobody to answer it waits for somebody; under -p the call is not
-// run and the work ends.
-func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
-	for _, how := range []string{"held", "held, denied", "held, -p", "held, attached later"} {
-		t.Run(how, func(t *testing.T) {
-			later := how == "held, attached later"
-			allow := how == "held" || later
-			nobody := how == "held, -p"
-			send := sendTo("ay", "go")
-			dir := t.TempDir()
-			release := filepath.Join(t.TempDir(), "release")
-			start, _ := json.Marshal(map[string]string{"action": "start", "command": fmt.Sprintf("while [ ! -e %q ]; do sleep 0.05; done; echo END", release)})
-			// Whether the person is there when the touch is asked about:
-			// in the other two variants they leave after the send
-			// returned, before the process ends.
-			leaves := nobody || later
-			model := &lateAsking{release: release, manual: leaves, nestScript: &nestScript{calls: map[string][][2]string{
-				"main": {
-					{"peer_create", `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","peer_send","bash","background"]}`},
-					{"peer_send", send},
-				},
-				"A": {
-					{"peer_create", `{"name":"bee","description":"d","instructions":"You are ROLE-B.","tools":["bash","background"]}`},
-					{"peer_send", sendTo("bee", "start")},
-				},
-				"B": {{"background", string(start)}},
-			}}}
-			o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
-			o.Streamer = model // it reads that its send returned
-			o.Policy.User.Allow = append(o.Policy.User.Allow, "background")
-			o.OneShot = nobody
-			sess, err := agent.New(t.Context(), o)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { sess.Close() })
-			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
-			defer cancel()
-			// The person stays attached after the run, to answer what is
-			// asked later.
-			done := sess.Answering()
-			defer func() { done() }()
-			before := inElicit()
-			var mu sync.Mutex
-			var asked []agentturn.Question
-			subscribe := func() func() {
-				return sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-					if q, ok := ev.(*agentturn.Question); ok {
-						mu.Lock()
-						asked = append(asked, *q)
-						mu.Unlock()
-						id := q.ID
-						action := agenttool.ActionDecline
-						// Only the touch is denied, not the process before it.
-						if allow || (q.Call != nil && q.Call.Name != "bash") {
-							action = agenttool.ActionAccept
-						}
-						go sess.Reply(ctx, id, agenttool.Answer{Action: action})
-					}
-					return nil
-				})
-			}
-			unsubscribe := subscribe()
-			defer func() { unsubscribe() }()
-			// The calls of touch x the person was asked about.
-			touches := func() []agentturn.Question {
-				mu.Lock()
-				defer mu.Unlock()
-				var out []agentturn.Question
-				for _, q := range asked {
-					if q.Call != nil && q.Call.Name == "bash" {
-						out = append(out, q)
-					}
-				}
-				return out
-			}
-			made := func() bool {
-				_, err := os.Stat(filepath.Join(dir, "x"))
-				return err == nil
-			}
-			drive := func(input string) {
-				t.Helper()
-				end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText(input))
-				if err != nil || end.Reason != agentturn.ReasonDone {
-					t.Fatalf("the run: %+v, %v", end, err)
-				}
-				if leaves {
-					// The process runs as background work before it is
-					// released, else it ends in its start call.
-					for deadline := time.Now().Add(20 * time.Second); !model.returned("B"); time.Sleep(10 * time.Millisecond) {
-						if time.Now().After(deadline) {
-							t.Fatal("the peer's peer never started its process")
-						}
-					}
-					done()
-					unsubscribe()
-					done, unsubscribe = func() {}, func() {}
-					if err := os.WriteFile(release, nil, 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if later {
-					// Nobody answers: the permission waits.
-					awaitElicit(t, before+1, 20*time.Second, "with nobody answering")
-					if len(sess.Agent().Tasks()) == 0 || made() {
-						t.Fatalf("with nobody answering: %d tasks, x made %v", len(sess.Agent().Tasks()), made())
-					}
-					unsubscribe, done = subscribe(), sess.Answering()
-					// Asked because somebody attached: it was waiting, with
-					// no backoff left that could ask it by accident, so the
-					// bound is generous for a loaded machine.
-					for deadline := time.Now().Add(15 * time.Second); len(touches()) == 0; time.Sleep(10 * time.Millisecond) {
-						if time.Now().After(deadline) {
-							t.Fatal("not asked once somebody attached")
-						}
-					}
-				}
-				if err := sess.Agent().WaitForTasks(ctx); err != nil {
-					t.Fatal(err)
-				}
-				// And for the runs the late results start.
-				if err := sess.Agent().WaitForIdle(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			drive("go")
-			got := touches()
-			if want := map[bool]int{false: 1, true: 0}[nobody]; len(got) != want {
-				t.Fatalf("the person was asked %d times about the call, want %d: %+v", len(got), want, got)
-			}
-			if !nobody && !strings.Contains(got[0].Elicitation.Message, "bee") {
-				t.Errorf("the question does not name the peer: %q", got[0].Elicitation.Message)
-			}
-			if made() != allow {
-				t.Errorf("x made %v, want %v", made(), allow)
-			}
-			// The end of the peer's peer is passed up in the late result of
-			// the message, which the main agent's model reads and repeats.
-			if nobody && !slices.ContainsFunc(sess.Agent().State().Transcript, func(it openresponses.Item) bool {
-				m, ok := it.(*openresponses.Message)
-				return ok && m.Role == openresponses.RoleAssistant && strings.HasPrefix(m.Text(), "main woken: [The late result of your call") &&
-					strings.Contains(m.Text(), "needs approval for a call, and nobody answered") &&
-					strings.Contains(m.Text(), `[waiting on: bash {"command":"touch x"}]`)
-			}) {
-				t.Errorf("the main agent was not told of the call left waiting: %q", model.users["main"])
-			}
-		})
-	}
-}
-
-// hangingB is a nestScript whose role B, its call made, does not answer
-// until its run is cancelled; answered is told when the call has.
-type hangingB struct {
-	*nestScript
-	answered chan struct{}
-}
-
-func (s hangingB) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil && m[1] == "B" {
-		for _, it := range sentInput(req) {
-			if _, ok := it.(*openresponses.FunctionCallOutput); ok {
-				select {
-				case s.answered <- struct{}{}:
-				default:
-				}
-				<-ctx.Done()
-				return ctx.Err()
-			}
-		}
-	}
-	return s.nestScript.CreateStream(ctx, req, sink)
-}
-
-// heldOpen is a model whose main agent, its message sent, goes on until its
-// run is interrupted.
-type heldOpen struct{ openresponses.Streamer }
-
-func (s heldOpen) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	in := presented(req)
-	if o, ok := in[len(in)-1].(*openresponses.FunctionCallOutput); ok && strings.HasPrefix(o.Output.Text, "The message to the peer ay,") &&
-		!roleMark.MatchString(fmt.Sprint(req.Instructions)) {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	return s.Streamer.CreateStream(ctx, req, sink)
-}
-
-// A nested peer's background process goes on when the person interrupts the
-// run that sent the message that reached the peer, once the peer's call has
-// answered: it is no call of the interrupted run's own. The main agent lists
-// it as the peer's and stops it.
+// A nested agent's command goes on when the person interrupts the run that sent the
+// message that reached the agent, once the agent's call has answered: it is no call of
+// the interrupted run's own. The main agent lists it as the agent's and stops it.
 func TestANestedPeersProcessOutlivesThePersonsInterruptOfTheSend(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "server.pid")
-	start, _ := json.Marshal(map[string]string{"action": "start", "command": serverCommand(pidfile)})
-	model := hangingB{answered: make(chan struct{}, 1), nestScript: &nestScript{calls: map[string][][2]string{
-		"main": {{"peer_create", createHolding("ay", "A")}, {"peer_send", sendTo("ay", "go")}},
-		"A":    {{"peer_create", createPlain("bee", "B")}, {"peer_send", sendTo("bee", "start")}},
-		"B":    {{"background", string(start)}},
-	}}}
-	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Streamer = heldOpen{model} // the run that sent is still going
-	o.Policy.User.Allow = append(o.Policy.User.Allow, "background", "bash")
-	o.Extensions = append(o.Extensions, tasks.New())
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
+	model := nestedChain(startIn(serving(pidfile)))
+	answeredB := make(chan struct{}, 4)
+	model.hook = func(ctx context.Context, role, last string, outs []string) error {
+		if role == "B" && len(outs) > 0 {
+			answeredB <- struct{}{}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return staysOpen(ctx, role, last, outs)
 	}
-	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	ran := make(chan *agentturn.RunEnd, 1)
+	s, _, _ := rolesSession(t, model, goesOn)
+	ended := make(chan *agentturn.RunEnd, 1)
 	go func() {
-		end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText("go"))
+		end, err := agent.Drive(t.Context(), s, accepting(t), openresponses.UserText("go"))
 		if err != nil {
-			t.Log(err)
+			t.Error(err)
 		}
-		ran <- end
+		ended <- end
 	}()
-	pid := readPid(t, pidfile)
-	defer syscall.Kill(pid, syscall.SIGKILL)
-	if !alive(pid) {
-		t.Fatalf("the server (pid %d) is not running before the interrupt", pid)
+	pid := pidIn(t, pidfile)
+	next(t, answeredB, "answer of the agent's call")
+	waitUntil(t, "the main agent to be told of its message", func() bool { return strings.HasPrefix(model.of("main").read, `agent "ay"; `) })
+	s.Abort()
+	if end := next(t, ended, "end of the interrupted run"); end == nil || end.Reason != agentturn.ReasonAborted {
+		t.Fatalf("the interrupted run: %+v", end)
 	}
-	select {
-	case <-model.answered:
-	case <-ctx.Done():
-		t.Fatal("the peer's call never answered")
+	eventually(t, "the message's task to end", func() bool { return len(s.Agent().Tasks()) == 0 })
+	ids := commandsOf(t, s, "bee")
+	if !runs(pid) || len(ids) != 1 {
+		t.Fatalf("the command runs: %v; the main agent's tasks list %q", runs(pid), ids)
 	}
-	sess.Abort()
-	select {
-	case end := <-ran:
-		if end == nil || end.Reason != agentturn.ReasonAborted {
-			t.Fatalf("the interrupted run: %+v", end)
-		}
-	case <-ctx.Done():
-		t.Fatal("the run did not end")
-	}
-	runsOnAsThePeers(t, sess, "bee", 1, func() bool { return alive(pid) }, func() bool { return !alive(pid) })
+	toolOf(t, s, "task_cancel", `{"id":"`+ids[0]+`"}`)
+	waitUntil(t, "the command to be stopped", func() bool { return !runs(pid) })
 }

@@ -1,15 +1,27 @@
 package a2a
 
-// peer_close's own rules, asked of the peer and its set: the check that the peer is idle
+// agent_close's own rules, asked of the peer and its set: the check that the peer is idle
 // and its leaving the send path are one step, and what a close waits for.
 
 import (
+	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
 )
+
+// barePeer is a peer of c's called name, served by nothing.
+func barePeer(c *peerSet, name string) *peer {
+	p := &peer{c: c, name: name, holder: &extension.Holder{}, tasks: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}}
+	p.entry = &entry{name: name, mine: p}
+	p.stop, p.endRuns = context.WithCancel(context.Background())
+	return p
+}
 
 func closeSet(t *testing.T) (*peerSet, *peer) {
 	t.Helper()
@@ -18,47 +30,46 @@ func closeSet(t *testing.T) (*peerSet, *peer) {
 	c := inLoop(t, h, t.Context())
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.peers == nil {
-		c.peers = map[string]*peer{}
-	}
-	p := c.newPeer("w")
+	p := barePeer(c, "w")
 	c.peers["w"] = p
 	return c, p
 }
 
-// A send that takes the peer's turn and a close that finds it idle are never both
+// A send that counts itself under the peer and a close that finds it idle are never both
 // satisfied: whichever comes second is refused.
 func TestASendAndACloseNeverBothSucceed(t *testing.T) {
+	t.Parallel()
 	_, p0 := closeSet(t)
 	for i := range 500 {
-		p := p0.c.newPeer("w")
+		p := barePeer(p0.c, "w")
 		var wg sync.WaitGroup
-		var turnErr, closeErr error
-		var done func()
+		var sendErr, closeErr error
+		var w work
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			done, _, turnErr = p.turn(t.Context(), "main")
+			args := json.RawMessage(`{"agent":"w","input":"go"}`)
+			w, sendErr = p.entry.work(t.Context(), &args)
 		}()
 		go func() {
 			defer wg.Done()
 			_, closeErr = p.beginClose(false)
 		}()
 		wg.Wait()
-		if turnErr == nil && closeErr == nil {
-			t.Fatalf("round %d: the send took its turn and the close of the idle peer began", i)
+		if sendErr == nil && closeErr == nil {
+			t.Fatalf("round %d: the send was let through and the close of the idle peer began", i)
 		}
-		if turnErr != nil && closeErr != nil {
-			t.Fatalf("round %d: both refused: %v, %v", i, turnErr, closeErr)
+		if sendErr != nil && closeErr != nil {
+			t.Fatalf("round %d: both refused: %v, %v", i, sendErr, closeErr)
 		}
-		if done != nil {
-			done()
-		}
+		w.over(nil)
 	}
 }
 
 // A peer whose runs do not end in the bound is not closed: cancelWork says so and the
 // peer goes back to the set able to run again; one whose run ends is waited for.
+//
+// Serial: it sets closeStopWait.
 func TestCloseWaitsForARunToEndAndPutsAPeerBack(t *testing.T) {
 	c, p := closeSet(t)
 	p.live.Add(1)

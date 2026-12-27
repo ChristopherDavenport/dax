@@ -5,6 +5,27 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: every agent is reached by the same four tools: `agents`, `agent_send`, `agent_read` and `agent_cancel`, for the agents your config names in `peers` and for those dax makes. They take the place of `peer_send` and `peers`.
+- Changed: dax calls an agent it makes an agent, no longer a peer. `peer_create` is `agent_create`, whose argument `peers` is `agents`, and `peer_close` is `agent_close`. Your config stays as it is: the key is still `peers`, and `peer(<name>)`, `peer_files(<name>:<path>)` and `peer_model(<model>)` rules hold.
+- Changed: a rule that names `peer_create`, `peer_close`, `peer_send` or `peers` holds for the tool that took its place, a deny above all, with its specifier too. An agent on a resumed session's record whose tools name one is given the new one. Put the new names in your prompts and `AGENTS.md`.
+- Changed: a hook whose `matcher` names one of those four matches nothing now. Change it by hand: write the new name, and read the agent `agent_send` names from the argument `agent`, not `peer`.
+- Changed: conversations go by the ids a result gives, not by labels. A message without an id is new work, and the agent starts fresh, where one dax made went on in its `main` conversation. `context` goes on with a conversation, and `task` answers a task's question or joins its work.
+- Changed: `agents` of `agent_create` may name an agent of your config too. The new agent then reaches it, and its messages ask you as the main agent's do. It reaches none of them otherwise.
+- Changed: a call an agent asks to be allowed waits until somebody can answer. Where nobody can (`-p`, a caller of `dax serve --a2a` with no view attached), it is refused at once and the agent goes on without it, where the work of one dax made ended. For an agent of your config a question you put away is a no, and "always" is not offered.
+- Changed: a configured agent's task that waits on a question or an approval is no longer cancelled after 30 minutes, nor when the session closes. It stays at the agent, where a resumed session finds it again, until it is answered or somebody ends it with `agent_cancel`, which asks as a message does.
+- Changed: a task that an earlier dax left running, at an agent it made or one of your config, is told as lost. The conversations of an agent dax made are kept.
+- Changed: `relation` in `peers` does nothing any more, and dax says so once at the start: remove it. Interrupting a run cancels what that run sent, and closing the session cancels nothing at an agent of your config.
+- Changed: a late result tells the model after how long the task ended, but not of one found again after a restart. An agent's answer reaches it up to 64 KiB, as any task's, where it was cut at 16 KiB. What an agent answers while other work of its still runs comes as an event, and the late result then only names it.
+- Added: configured agents that speak A2A 1.0, or HTTP+JSON, work too, and a card that is not under a `url`'s path is read from the `url` itself.
+- Changed: what you are told of an agent that could not be connected keeps the cause; the model reads one general sentence for any trouble with its card.
+- Fixed: a permission asked two or more levels of agents down was cancelled at once with nobody there, where it should wait.
+- Changed: the public API: `extension.Env` gains `ConnectMCP`, for an extension with an MCP server of its own. `ext/a2a` gains `AgentsTool`, `AgentSendTool`, `AgentReadTool`, `AgentCancelTool` and `Definition.Configured`, and loses `SendTool`, `ListTool`, `DefaultConversation`, `SpawnID`, `PeerTask`, `TaskNS`, `Remote.Relation`, `Subsession`, `Peer`, `Conversation` and `ConversationNS`. Gone too are `extension.LateDetails`, `LateDetailsOf` and their `Late...` constants, and `agents.LateResult`. `CreateTool` and `CloseTool` have the new names. dax-a2a claims the four old names as aliases, so an extension of yours may not have a tool of one.
+- Dependencies: a2a-mcp v0.0.3 is new: A2A agents as an MCP server, with a2a-go v2.
+- Dependencies: agentturn v0.0.65 (from v0.0.64), and its module `tools/a2a` is no longer used.
+- Dependencies: agenttool, mcpclient and mcpserver v0.0.50 (from v0.0.49).
+
 ## v0.0.112 - 2026-12-27
 
 - Added: an MCP server can ask you to open a page (URL mode elicitation: a sign-in, a payment), in the middle of a call or from a task. Only a server you set up may: not the workspace's own tools, where the model's commands run, nor a made workspace's. You are shown the server, the host, its message and the whole address, and dax opens nothing: yes means you will, no declines. The model is shown neither the address nor the message. Before, such a question from a configured server was cancelled. An address that is not what it looks like is refused: a user part, a space or hidden character, a host over 80 bytes, punycode, not a host name or a number read as another address, or over 4096 bytes. It is cancelled under `-p`, over ACP and for a caller of `dax serve --a2a`.

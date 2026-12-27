@@ -44,8 +44,9 @@ func (runningTask) Done() <-chan struct{} { return nil }
 // The release of a task's watching ends the agent's watches, for a task
 // whose run never started, which nothing else ends.
 func TestTheReleaseEndsTheWatches(t *testing.T) {
+	t.Parallel()
 	h := &hub{env: watchingEnv{}, watches: watchCount{agents: map[*agentturn.Agent]bool{}}}
-	p := (&peerSet{hub: h}).newPeer("w")
+	p := barePeer(&peerSet{hub: h}, "w")
 	p.events = []string{"ci/deploy"}
 	a := agentturn.New(agentturn.Config{})
 	release := p.startWatching(t.Context(), "c", a)
@@ -53,7 +54,7 @@ func TestTheReleaseEndsTheWatches(t *testing.T) {
 		t.Fatalf("watched %v, want one source", a.Watched())
 	}
 	release()
-	for deadline := time.Now().Add(10 * time.Second); len(a.Watched()) > 0; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); len(a.Watched()) > 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the watch was left open")
 		}
@@ -63,9 +64,10 @@ func TestTheReleaseEndsTheWatches(t *testing.T) {
 // While the limit is reached a new task opens no watch, rather than one
 // that is ended at once.
 func TestNothingIsOpenedAtTheLimit(t *testing.T) {
+	t.Parallel()
 	h := &hub{env: watchingEnv{}}
 	h.spend(maxWatchRuns)
-	p := (&peerSet{hub: h}).newPeer("w")
+	p := barePeer(&peerSet{hub: h}, "w")
 	p.events = []string{"ci/deploy"}
 	a := agentturn.New(agentturn.Config{})
 	defer p.startWatching(t.Context(), "c", a)()
@@ -76,6 +78,7 @@ func TestNothingIsOpenedAtTheLimit(t *testing.T) {
 
 // A command left running is said only where the loop's tasks would list it.
 func TestLeftRunningIsOfToolsTheLoopHolds(t *testing.T) {
+	t.Parallel()
 	h := &hub{env: watchingEnv{}}
 	for _, tc := range []struct {
 		name string
@@ -89,5 +92,46 @@ func TestLeftRunningIsOfToolsTheLoopHolds(t *testing.T) {
 		if got := tc.c.leftRunning(t.Context(), "helper"); got != tc.want {
 			t.Errorf("%s: leftRunning = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// endedTask is a task that is over, in the state st.
+type endedTask struct {
+	agenttool.Task
+	st agenttool.TaskState
+}
+
+func (e endedTask) State(context.Context) (agenttool.TaskState, error) { return e.st, nil }
+
+// The end of an agent's work says a command of its goes on only when the agent
+// is a made one, the work ended in an error and the session goes on.
+func TestOnlyAFailedEndNamesTheCommandsLeftRunning(t *testing.T) {
+	t.Parallel()
+	completed := func(isError bool) agenttool.TaskState {
+		return agenttool.TaskState{Status: agenttool.TaskCompleted, Result: &agenttool.Result{IsError: isError}}
+	}
+	for _, tc := range []struct {
+		name           string
+		st             agenttool.TaskState
+		given, closing bool // a configured agent's; the session's close
+		want           bool
+	}{
+		{name: "an error", st: completed(true), want: true},
+		{name: "a good end", st: completed(false)},
+		{name: "a cancel", st: agenttool.TaskState{Status: agenttool.TaskCancelled}},
+		{name: "the session's close", st: completed(true), closing: true},
+		{name: "a configured agent's error", st: completed(true), given: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &peerSet{hub: &hub{env: watchingEnv{}}}
+			c.closing = tc.closing
+			e := barePeer(c, "helper").entry
+			if tc.given {
+				e.mine = nil
+			}
+			if got := c.leftBy(t.Context(), e, endedTask{st: tc.st}); (got != "") != tc.want {
+				t.Errorf("said %q, want something: %v", got, tc.want)
+			}
+		})
 	}
 }

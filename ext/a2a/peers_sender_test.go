@@ -1,22 +1,18 @@
 package a2a_test
 
-// peer_send to the peer sender says something to whoever sent an agent its
-// message, while it goes on working.
+// agent_send to sender says something to whoever sent an agent its message,
+// while it goes on working.
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
@@ -25,210 +21,143 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// toldSender starts what a peer_send to sender returns.
+// toldSender starts what an agent_send to sender returns.
 const toldSender = "Sent to whoever sent you your message."
 
-// tell is the arguments of a peer_send to sender.
-func tell(input string) string { return sendTo("sender", input) }
-
-// pausing is a nestScript whose agent of role, once it has told its sender,
-// answers only when release closes. It keeps what that role was offered.
-type pausing struct {
-	*nestScript
-	role    string
-	release chan struct{}
-
-	mu           sync.Mutex
-	tools        []string
-	instructions string
-}
-
-func (p *pausing) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil && m[1] == p.role {
-		p.mu.Lock()
-		p.tools, p.instructions = nil, fmt.Sprint(req.Instructions)
-		for _, t := range req.Tools {
-			p.tools = append(p.tools, toolName(t))
+// pausing holds role once it has told its sender, until release closes.
+func pausing(role string, release <-chan struct{}) func(context.Context, string, string, []string) error {
+	hold := until(role, release)
+	return func(ctx context.Context, r, last string, outs []string) error {
+		if len(outs) == 0 || !strings.HasPrefix(outs[len(outs)-1], toldSender) {
+			return nil
 		}
-		p.mu.Unlock()
-		in := sentInput(req)
-		if o, ok := in[len(in)-1].(*openresponses.FunctionCallOutput); ok && strings.HasPrefix(o.Output.Text, toldSender) {
-			select {
-			case <-p.release:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
+		return hold(ctx, r, last, outs)
 	}
-	return p.nestScript.CreateStream(ctx, req, sink)
 }
 
-// offered is the tools and instructions of the role's last request.
-func (p *pausing) offered() ([]string, string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.tools), p.instructions
-}
-
-// working reports whether a task of the session's still works.
-func working(sess *agent.Session) bool {
-	for _, task := range sess.Agent().Tasks() {
-		select {
-		case <-task.Done():
-		default:
-			return true
-		}
-	}
-	return false
-}
-
-// senders are the peers whose messages the main conversation holds.
-func senders(t *testing.T, sess *agent.Session) []string {
-	t.Helper()
-	var out []string
-	for _, it := range sess.Agent().State().Transcript {
-		if ev, ok := agenttool.EventOf(it); ok {
-			var d struct{ Agent string }
-			if err := json.Unmarshal(ev.Data, &d); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, d.Agent)
-		}
-	}
-	return out
-}
-
-// A peer not given peer_send tells the main agent something while it works,
-// in every mode unasked: the message arrives framed with the peer's name
-// while the task is open, and the answer later as the call's late result.
+// An agent not given agent_send tells the main agent something while it works, in
+// every mode unasked: the message arrives framed with the agent's name while the
+// task is open, and the answer later as the call's late result.
 func TestAPeerTellsItsSenderWhileItWorks(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"", policy.ModePlan, policy.ModeDontAsk, policy.ModeBypass} {
 		t.Run(mode, func(t *testing.T) {
-			model := &pausing{role: "A", release: make(chan struct{}), nestScript: &nestScript{calls: map[string][][2]string{
-				"main": {{daxa2a.CreateTool, createPlain("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
-				"A":    {{daxa2a.SendTool, tell("found it")}},
-			}}}
-			o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-			o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", Mode: mode}
-			sess, err := agent.New(t.Context(), o)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { sess.Close() })
-			free := sync.OnceFunc(func() { close(model.release) })
-			t.Cleanup(free)
-			out := startMain(t, sess, "go")
-			waitUntil(t, "the message", func() bool {
-				return model.read("main", `[Event from the peer "ay"`, "a message it sent while it goes on working", "found it")
+			t.Parallel()
+			release := make(chan struct{})
+			model := script(map[string][][2]string{
+				"main": {made("ay", "A", ""), sendAgent("ay", "go")},
+				"A":    {sendAgent("sender", "found it")},
 			})
-			if !working(sess) {
-				t.Error("the message's task had ended when the peer's message arrived")
+			model.hook = pausing("A", release)
+			sess, _, _ := rolesSession(t, model, func(o *agent.Options) {
+				o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", Mode: mode}
+			})
+			free := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(free)
+			created := begun(t, sess)[0]
+			waitUntil(t, "the message", func() bool {
+				return model.told("main", `[Event from the agent "ay"`, "a message it sent while it goes on working", "found it")
+			})
+			if len(stillWorking(sess)) != 1 {
+				t.Error("the message's task had ended when the agent's message arrived")
 			}
 			// The tools it was given, then its own, each once.
-			created := out[0]
-			if !strings.Contains(created, "with the tools read, write, edit,") || strings.Count(created, "task_output") != 1 || strings.Contains(created, "peer_send,") {
+			if !strings.Contains(created, "with the tools read, write, edit,") || strings.Count(created, "task_output") != 1 || strings.Contains(created, "agent_send,") {
 				t.Errorf("created = %q", created)
 			}
-			tools, instructions := model.offered()
-			if n := len(slices.DeleteFunc(tools, func(n string) bool { return n != daxa2a.SendTool })); n != 1 {
-				t.Errorf("the peer was offered %d peer_send, want 1", n)
+			saw := model.of("A")
+			if n := len(slices.DeleteFunc(slices.Clone(saw.tools), func(n string) bool { return n != daxa2a.AgentSendTool })); n != 1 {
+				t.Errorf("the agent was offered %d agent_send, want 1", n)
 			}
-			if !strings.Contains(instructions, "with peer_send to the peer `sender`") {
-				t.Errorf("the peer's instructions do not say how to tell its sender: %s", instructions)
+			if !strings.Contains(saw.instructions, "with agent_send to the agent `sender`") {
+				t.Errorf("the agent's instructions do not say how to tell its sender: %s", saw.instructions)
 			}
 			free()
+			rest(t, sess)
 			// The answer is the late result of the message's call.
-			if got := settle(t, sess); len(got) != 2 || !strings.Contains(got[1], "A says: "+toldSender) {
-				t.Errorf("the calls came to %q, want the peer's final answer", got)
+			if got := cameOf(sess); len(got) != 2 || !strings.Contains(got[1], "A says: "+toldSender) {
+				t.Errorf("the calls came to %q, want the agent's final answer", got)
 			}
 		})
 	}
 }
 
-// A nested peer's sender is its creator, not the main agent.
+// The sender of an agent's agent is its creator, not the main agent.
 func TestANestedPeersSenderIsItsCreator(t *testing.T) {
-	model := &pausing{role: "B", release: make(chan struct{}), nestScript: &nestScript{calls: map[string][][2]string{
-		"main": {{daxa2a.CreateTool, createHolding("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
-		"A":    {{daxa2a.CreateTool, createPlain("bee", "B")}, {daxa2a.SendTool, sendTo("bee", "from a")}},
-		"B":    {{daxa2a.SendTool, tell("from below")}},
-	}}}
-	sess := newSession(t, model, agentsession.NewMemoryStore())
-	free := sync.OnceFunc(func() { close(model.release) })
-	t.Cleanup(free)
-	startMain(t, sess, "go")
-	waitUntil(t, "the message", func() bool {
-		return model.read("A", `[Event from the peer "bee"`, "from below")
+	t.Parallel()
+	release := make(chan struct{})
+	model := script(map[string][][2]string{
+		"main": {makesWith("ay", "A", append([]string{"read"}, reachTools...)...), sendAgent("ay", "go")},
+		"A":    {made("bee", "B", ""), sendAgent("bee", "from a")},
+		"B":    {sendAgent("sender", "from below")},
 	})
-	if got := senders(t, sess); slices.Contains(got, "bee") {
-		t.Errorf("the main agent has messages from %q, want none from bee", got)
+	model.hook = pausing("B", release)
+	sess, _, _ := rolesSession(t, model, depth(2))
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	begun(t, sess)
+	waitUntil(t, "the message", func() bool { return model.told("A", `[Event from the agent "bee"`, "from below") })
+	none := func() {
+		t.Helper()
+		if got := reports(t, sess); slices.ContainsFunc(got, func(r agentReport) bool { return r.Agent == "bee" }) {
+			t.Errorf("the main agent has the messages %q, want none from bee", got)
+		}
 	}
+	none()
 	free()
-	settle(t, sess)
-	if got := senders(t, sess); slices.Contains(got, "bee") {
-		t.Errorf("the main agent has messages from %q, want none from bee", got)
-	}
+	rest(t, sess)
+	none()
 }
 
-// A peer not given peer_send reaches its sender alone: no configured peer,
+// An agent not given agent_send reaches its sender alone: no configured agent,
 // none of its creator's and none it creates, unasked; and it cannot hand
-// peer_send on.
-func TestAPeerNotGivenPeerSendReachesItsSenderAlone(t *testing.T) {
-	const alone = "you may send to the peer sender alone"
+// agent_send on.
+func TestAnAgentNotGivenAgentSendReachesItsSenderAlone(t *testing.T) {
+	t.Parallel()
+	const alone = "you may send to sender alone"
 	up := serve(t, echoing{})
-	calls := []struct{ tool, args, want string }{
-		{daxa2a.CreateTool, createPlain("kid", "K"), "Created the peer kid"},
-		{daxa2a.CreateTool, `{"name":"two","description":"d","tools":["peer_send"]}`, "is not one of your tools"},
-		{daxa2a.CreateTool, `{"name":"six","description":"d","tools":["read"],"peers":["kid"]}`, "you cannot send to peers yourself"},
-		{daxa2a.SendTool, sendTo("painter", "go"), alone},
-		{daxa2a.SendTool, `{"peer":"painter","input":"go","files":["a.txt"]}`, alone},
-		{daxa2a.SendTool, sendTo("other", "go"), alone},
-		{daxa2a.SendTool, sendTo("kid", "go"), alone},
-		{daxa2a.SendTool, tell("still here"), toldSender},
+	calls := []struct {
+		call [2]string
+		want string
+	}{
+		{made("kid", "K", ""), "Created the agent kid"},
+		{makesWith("two", "K", daxa2a.AgentSendTool), "is not one of your tools"},
+		{made("six", "K", `,"tools":["read"],"agents":["kid"]`), "you cannot send to agents yourself"},
+		{sendAgent("painter", "go"), alone},
+		{[2]string{daxa2a.AgentSendTool, agentCall("painter", "go", `,"files":["a.txt"]`)}, alone},
+		{sendAgent("other", "go"), alone},
+		{sendAgent("kid", "go"), alone},
+		{sendAgent("sender", "still here"), toldSender},
 	}
 	var mine [][2]string
 	for _, c := range calls {
-		mine = append(mine, [2]string{c.tool, c.args})
+		mine = append(mine, c.call)
 	}
+	model := script(map[string][][2]string{
+		"main": {made("other", "O", ""), makesWith("ay", "A", daxa2a.CreateTool, "read"), sendAgent("ay", "go")},
+		"A":    mine,
+	})
 	got := make(chan []string, 1)
-	model := &nestScript{calls: map[string][][2]string{
-		"main": {
-			{daxa2a.CreateTool, createPlain("other", "O")},
-			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["peer_create","read"]}`},
-			{daxa2a.SendTool, sendTo("ay", "go")},
-		},
-		"A": mine,
-	}, answers: map[string]func([]string) string{"A": func(outs []string) string {
-		got <- outs
-		return "done"
-	}}}
-	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-		Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})}
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	var asked []string
+	model.answers = map[string]func([]string) string{"A": func(outs []string) string { got <- outs; return "done" }}
+	sess, _, _ := rolesSession(t, model, func(o *agent.Options) {
+		o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
+			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: patience})}
+	})
 	var mu sync.Mutex
-	end, err := driven(t, ctx, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
+	var asked []string
+	answered(t, sess, agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
 		mu.Lock()
 		defer mu.Unlock()
 		asked = append(asked, q.Elicitation.Message)
 		return agenttool.Answer{Action: agenttool.ActionDecline}
-	}}, openresponses.UserText("go"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the run: %+v, %v", end, err)
-	}
-	outs := <-got
+	}})
+	outs := next(t, got, "agent's calls")
 	if len(outs) != len(calls) {
 		t.Fatalf("outputs %q", outs)
 	}
 	for i, c := range calls {
 		if !strings.Contains(outs[i], c.want) {
-			t.Errorf("%s %s = %q, want %q", c.tool, c.args, outs[i], c.want)
+			t.Errorf("%s = %q, want %q", c.call, outs[i], c.want)
 		}
 	}
 	mu.Lock()
@@ -238,54 +167,33 @@ func TestAPeerNotGivenPeerSendReachesItsSenderAlone(t *testing.T) {
 	}
 }
 
-// The name sender is no peer's, a message to it takes no files and no
-// conversation, and the main agent has no sender.
+// The name sender is no agent's (what a message to it may hold is
+// TestAnAgentSendToSender's).
 func TestTheNameSender(t *testing.T) {
-	const nobody, alone = "nobody is listening", "takes the message alone"
-	calls := []struct{ tool, args, want string }{
-		{daxa2a.CreateTool, `{"name":"sender","description":"d"}`, "means whoever sent you your message"},
-		{daxa2a.ListTool, `{}`, "No peers"},
-		{daxa2a.SendTool, tell("hi"), nobody},
-		{daxa2a.SendTool, `{"peer":"sender","input":"hi","files":["a.txt"]}`, alone},
-		{daxa2a.SendTool, `{"peer":"sender","input":"hi","conversation":"main"}`, alone},
-	}
-	var mine [][2]string
-	for _, c := range calls {
-		mine = append(mine, [2]string{c.tool, c.args})
-	}
-	sess := newSession(t, &nestScript{calls: map[string][][2]string{"main": mine}}, agentsession.NewMemoryStore())
-	out := driveMain(t, sess, "go")
-	if len(out) != len(calls) {
-		t.Fatalf("outputs %q", out)
-	}
-	for i, c := range calls {
-		if !strings.Contains(out[i], c.want) {
-			t.Errorf("%s %s = %q, want %q", c.tool, c.args, out[i], c.want)
-		}
+	t.Parallel()
+	sess, _, _ := rolesSession(t, script(map[string][][2]string{"main": {made("sender", "S", ""), {daxa2a.AgentsTool, `{}`}}}))
+	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], "means whoever sent you your message") || out[1] != "There are no agents." {
+		t.Errorf("outputs %q", out)
 	}
 	err := daxa2a.Remote{Name: "sender", URL: "https://example.com"}.Check()
 	if err == nil || !strings.Contains(err.Error(), "it means whoever sent an agent its message") {
-		t.Errorf("a configured peer named sender: %v", err)
+		t.Errorf("a configured agent named sender: %v", err)
 	}
 }
 
 // A task takes 32 messages: the 33rd's error is the call's result.
 func TestAPeerTellsItsSenderAtMost32Times(t *testing.T) {
+	t.Parallel()
 	var mine [][2]string
 	for i := range 33 {
-		mine = append(mine, [2]string{daxa2a.SendTool, tell(fmt.Sprintf("note %d", i))})
+		mine = append(mine, sendAgent("sender", fmt.Sprintf("note %d", i)))
 	}
+	model := script(map[string][][2]string{"main": {made("ay", "A", ""), sendAgent("ay", "go")}, "A": mine})
 	got := make(chan []string, 1)
-	model := &nestScript{calls: map[string][][2]string{
-		"main": {{daxa2a.CreateTool, createPlain("ay", "A")}, {daxa2a.SendTool, sendTo("ay", "go")}},
-		"A":    mine,
-	}, answers: map[string]func([]string) string{"A": func(outs []string) string {
-		got <- outs
-		return "done"
-	}}}
-	sess := newSession(t, model, agentsession.NewMemoryStore())
-	driveMain(t, sess, "go")
-	outs := <-got
+	model.answers = map[string]func([]string) string{"A": func(outs []string) string { got <- outs; return "done" }}
+	sess, _, _ := rolesSession(t, model)
+	answered(t, sess, agent.Rules{})
+	outs := next(t, got, "agent's calls")
 	if len(outs) != 33 {
 		t.Fatalf("outputs %q", outs)
 	}

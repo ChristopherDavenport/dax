@@ -15,9 +15,10 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// NoCreate, dax's agents setting off, leaves peer_create out, whatever
-// the sub-agent default, and keeps peer_send and peers.
+// NoCreate, dax's agents setting off, leaves agent_create out, whatever
+// the sub-agent default, and keeps the tools that reach an agent.
 func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
+	t.Parallel()
 	model := &toolsSeen{}
 	sess, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
@@ -37,7 +38,7 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 	if _, ok := model.tools[daxa2a.CreateTool]; ok {
 		t.Errorf("%s is offered under NoCreate", daxa2a.CreateTool)
 	}
-	for _, name := range []string{daxa2a.SendTool, daxa2a.ListTool} {
+	for _, name := range agentTools {
 		if _, ok := model.tools[name]; !ok {
 			t.Errorf("%s is not offered, want it offered", name)
 		}
@@ -45,14 +46,15 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 }
 
 // The guide says what the session can do with peers: the whole of it
-// when a peer can be created, how to carry on a conversation when the
-// peers are the configured ones alone, and nothing with neither.
+// when a peer can be created, the guide to the configured agents when there
+// are any, and nothing with neither.
 func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
+	t.Parallel()
 	const (
-		create     = "let peers do the reading"
-		create2    = "peer_create, then peer_send to its default conversation"
-		configured = "Peers are agents you hold a conversation with."
-		converse   = "Name the conversation when you keep several with one peer"
+		create     = "let other agents do the reading"
+		create2    = "agent_create, then agent_send."
+		configured = "Agents the user configured are reached with agent_send"
+		converse   = "to the agent that has it in a context"
 	)
 	remote := []daxa2a.Remote{{Name: "staging", URL: "https://agents.example"}}
 	noDefault := agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "m", Use: "hard work"}}}
@@ -63,9 +65,9 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	}{
 		{name: "a sub-agent model", opts: daxa2a.Options{Subagent: scriptedSub}, want: []string{create, create2, converse}, not: []string{configured}},
 		{name: "a catalogue with a default", opts: daxa2a.Options{Subagent: catalogue}, want: []string{create, converse}, not: []string{configured}},
-		{name: "configured peers and creation", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote}, want: []string{create, converse}, not: []string{configured}},
-		{name: "configured peers alone", opts: daxa2a.Options{Remotes: remote}, want: []string{configured, converse}, not: []string{create, create2, "peer_create"}},
-		{name: "configured peers, creation off", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote, NoCreate: true}, want: []string{configured, converse}, not: []string{create, create2, "peer_create"}},
+		{name: "configured peers and creation", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote}, want: []string{create, converse, configured}},
+		{name: "configured peers alone", opts: daxa2a.Options{Remotes: remote}, want: []string{configured}, not: []string{create, create2, converse, "agent_create"}},
+		{name: "configured peers, creation off", opts: daxa2a.Options{Subagent: scriptedSub, Remotes: remote, NoCreate: true}, want: []string{configured}, not: []string{create, create2, "agent_create"}},
 		{name: "none", opts: daxa2a.Options{}},
 		{name: "a catalogue with no default", opts: daxa2a.Options{Subagent: noDefault}},
 		{name: "creation off", opts: daxa2a.Options{Subagent: scriptedSub, NoCreate: true}},
@@ -89,10 +91,11 @@ func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	}
 }
 
-// peer_create and the guide to it are offered together, by the options
+// agent_create and the guide to it are offered together, by the options
 // the extension was made with. A sub-agent model the session alone
 // names, as a front's /new after a resume leaves it, offers neither.
 func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		sub    agents.Options
@@ -104,6 +107,7 @@ func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
 		{name: "both", sub: scriptedSub, live: "other", create: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &toolsSeen{}
 			sess, err := agent.New(t.Context(), agent.Options{
 				Model: "scripted", Streamer: model, Dir: t.TempDir(), UserDir: t.TempDir(),
@@ -123,7 +127,7 @@ func TestPeerCreateAndItsGuideAreOfferedTogether(t *testing.T) {
 			if _, ok := model.tools[daxa2a.CreateTool]; ok != tc.create {
 				t.Errorf("%s offered %v, want %v", daxa2a.CreateTool, ok, tc.create)
 			}
-			if got := strings.Contains(sess.Agent().Config().Instructions, "let peers do the reading"); got != tc.create {
+			if got := strings.Contains(sess.Agent().Config().Instructions, "let other agents do the reading"); got != tc.create {
 				t.Errorf("the guide to creating peers is there %v, want %v", got, tc.create)
 			}
 		})

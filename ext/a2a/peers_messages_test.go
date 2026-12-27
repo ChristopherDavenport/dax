@@ -1,526 +1,276 @@
 package a2a_test
 
-// Every message to a peer is a task: the call returns once the peer has it,
-// and what the peer says arrives by itself.
+// Every message to an agent is a task: the call returns once the agent has it,
+// and what the agent says arrives by itself.
 
 import (
 	"context"
-	"fmt"
-	"slices"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/a2aproject/a2a-go/a2a"
-	"github.com/a2aproject/a2a-go/a2asrv"
-	"github.com/a2aproject/a2a-go/a2asrv/eventqueue"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/tasks"
-	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// settle waits for the session's tasks and the runs they start, and returns
-// what each of its calls came to.
-func settle(t *testing.T, sess *agent.Session) []string {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	if err := sess.Agent().WaitForTasks(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := sess.Agent().WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, 0)})
+// inOneResponse is a main agent that makes calls in one response and then says
+// ok; rest is the model of the agents it makes.
+func inOneResponse(rest openresponses.Streamer, calls ...[2]string) openresponses.Streamer {
+	return modelFunc(func(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+		if roleMark.MatchString(req.Instructions) {
+			return rest.CreateStream(ctx, req, sink)
+		}
+		if len(callOutputs(req)) > 0 {
+			return agentSays(req, sink, "ok")
+		}
+		em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+		for _, c := range calls {
+			fc, err := em.FunctionCall("", c[0])
+			if err != nil {
+				return err
+			}
+			if err := fc.Arguments(c[1]); err != nil {
+				return err
+			}
+			if err := fc.Close(); err != nil {
+				return err
+			}
+		}
+		return em.Complete()
+	})
 }
 
-// later is a remote agent whose task works until release closes, and then
-// says "painted".
-type later struct{ release chan struct{} }
-
-func (l later) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	if err := q.Write(ctx, a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateWorking, nil)); err != nil {
-		return err
+// until is a hook of roles that holds the requests of role until release closes.
+func until(role string, release <-chan struct{}) func(context.Context, string, string, []string) error {
+	return func(ctx context.Context, r, _ string, _ []string) error {
+		if r != role {
+			return nil
+		}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	select {
-	case <-l.release:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	ev := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateCompleted, a2a.NewMessageForTask(a2a.MessageRoleAgent, reqCtx, a2a.TextPart{Text: "painted"}))
-	ev.Final = true
-	return q.Write(ctx, ev)
-}
-
-func (later) Cancel(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	ev := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateCanceled, nil)
-	ev.Final = true
-	return q.Write(ctx, ev)
-}
-
-// slowPeer is peer_create of a peer whose requests holding answers once
-// released.
-var slowPeer = [2]string{daxa2a.CreateTool, `{"name":"slow","description":"works slowly","instructions":"You are the ` + peerMarker + ` SLOW-PEER."}`}
-
-func slowSend(conversation, input string) [2]string {
-	return [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":"slow","conversation":%q,"input":%q}`, conversation, input)}
-}
-
-// drivenPeers is a session over holding, its peer released when the test
-// ends.
-func drivenPeers(t *testing.T, calls ...[2]string) (*agent.Session, func(), *agentturn.RunEnd) {
-	t.Helper()
-	release := make(chan struct{})
-	free := sync.OnceFunc(func() { close(release) })
-	o := peerOptions(holding{release: release, peerScript: &peerScript{together: 1, calls: calls}}, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Extensions = append(o.Extensions, tasks.New())
-	o.Policy.User.Allow = append(o.Policy.User.Allow, "task_cancel")
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	t.Cleanup(free)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the run: %+v, %v", end, err)
-	}
-	return sess, free, end
 }
 
 // Ten messages sent at once with room for eight: eight are on their way and
 // two are refused, whichever they are.
 func TestMessagesSentAtOnceCannotAllFindRoom(t *testing.T) {
-	calls := [][2]string{slowPeer}
-	for i := range 10 {
-		calls = append(calls, slowSend(fmt.Sprintf("c%d", i), "go"))
+	t.Parallel()
+	release := make(chan struct{})
+	calls := [][2]string{made("slow", "S", "")}
+	for range 10 {
+		calls = append(calls, sendAgent("slow", "go"))
 	}
-	sess, free, end := drivenPeers(t, calls...)
-	out := outputs(end)
+	sess, _, w := rolesSession(t, inOneResponse(&roles{hook: until("S", release)}, calls...))
+	out := begun(t, sess)
 	if len(out) != 11 {
 		t.Fatalf("outputs %q", out)
 	}
 	sent, refused := 0, 0
 	for _, o := range out[1:] {
 		switch {
-		case strings.Contains(o, " is running as task "):
+		case strings.Contains(o, handedBack):
 			sent++
-		case strings.Contains(o, "8 messages to peers are being worked on, the most there may be (max_subagents)"):
+		case strings.Contains(o, "8 messages to agents are being worked on, the most there may be (max_subagents)"):
 			refused++
 		}
 	}
 	if sent != 8 || refused != 2 {
 		t.Errorf("%d sent and %d refused, want 8 and 2: %q", sent, refused, out[1:])
 	}
-	free()
-	settle(t, sess)
+	close(release)
+	rest(t, sess)
+	eventually(t, "every hold to be given back", func() bool { return w.Origins() == 0 })
 }
 
-// A second message of one response to a conversation is delivered into the
-// first's work.
-func TestASecondMessageIsDeliveredIntoTheFirstsWork(t *testing.T) {
-	sess, free, end := drivenPeers(t, slowPeer, slowSend("main", "one"), slowSend("main", "two"))
-	out := outputs(end)
-	if len(out) != 3 || !strings.Contains(out[1], " is running as task ") || !strings.Contains(out[2], "which is still working on its task") {
-		t.Fatalf("outputs %q", out)
+// one is the one task held.
+func one(t *testing.T, held map[string]agenttool.Task) agenttool.Task {
+	t.Helper()
+	if len(held) != 1 {
+		t.Fatalf("%d tasks held, want one", len(held))
 	}
-	free()
-	if got := settle(t, sess); !strings.Contains(got[1], "two") {
-		t.Errorf("the first message's answer = %q, want the work to have read the second", got[1])
+	for _, task := range held {
+		return task
 	}
+	return nil
 }
 
-// A message the peer refuses because its task is just ending starts the next
-// task; one it refuses while it goes on working is an error.
-func TestAMessageAnEndingTaskRefuses(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		ends bool
-		want string
-	}{{"ending", true, "painted"}, {"working on", false, "the message was not delivered"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			release := make(chan struct{})
-			free := sync.OnceFunc(func() { close(release) })
-			up := serve(t, later{release})
-			t.Cleanup(free)
-			send := func(input string) [2]string {
-				return [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":"painter","input":%q}`, input)}
-			}
-			model := &peerScript{calls: [][2]string{send("one"), send("two")}}
-			o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-			o.Streamer = model // it goes on without the answers
-			o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
-			o.Extensions = []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-				Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})}
-			sess, err := agent.New(t.Context(), o)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { sess.Close() })
-			if tc.ends {
-				time.AfterFunc(500*time.Millisecond, free)
-			}
-			startMain(t, sess, "go")
-			free()
-			if out := settle(t, sess); len(out) != 2 || !strings.Contains(out[0], "painted") || !strings.Contains(out[1], tc.want) {
-				t.Errorf("the messages came to %q, want %q for the second", out, tc.want)
-			}
-		})
-	}
-}
-
-// task_cancel ends a message's task, the peer's too, and its place is free.
-func TestAMessagesTaskIsCancelled(t *testing.T) {
-	agentSide, up := newStalling(t)
-	send := func(conversation string) [2]string {
-		return [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":"painter","conversation":%q,"input":"go"}`, conversation)}
-	}
-	model := &peerScript{calls: [][2]string{send("one"), send("two")}}
-	o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Streamer = model // it goes on without the answers
-	o.MaxSubagents = 1
-	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
-	o.Extensions = []extension.Extension{tasks.New(), daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-		Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})}
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+// An interrupt cancels the messages to made agents of the run it interrupts, and
+// leaves an earlier run's going: the agent's request to its model is cut too.
+func TestAnInterruptCancelsItsRunsMessagesAlone(t *testing.T) {
+	t.Parallel()
+	release, held, cut := make(chan struct{}), make(chan struct{}, 1), make(chan string, 2)
+	free := sync.OnceFunc(func() { close(release) })
+	slow, stays := until("S", release), sync.Once{}
+	model := &roles{calls: map[string][][2]string{}, hook: func(ctx context.Context, role, last string, outs []string) error {
+		if role == "main" && last == "stay" && len(outs) == 1 {
+			stays.Do(func() {
+				held <- struct{}{}
+				<-ctx.Done()
+			})
+			return ctx.Err()
+		}
+		err := slow(ctx, role, last, outs)
+		if err != nil {
+			cut <- last
+		}
+		return err
+	}}
+	model.then(map[string][][2]string{"main": {made("slow", "S", ""), sendAgent("slow", "early")}})
+	// Its run goes on with the message sent.
+	sess, _, _ := rolesSession(t, model, func(o *agent.Options) { o.Streamer = model })
+	t.Cleanup(free)
+	begun(t, sess)
+	early := sess.Agent().Tasks()
+	first := one(t, early)
+	model.then(map[string][][2]string{"main": {sendAgent("slow", "late")}})
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
-	end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("go"))
-	if err != nil {
-		t.Fatal(err)
+	done := make(chan *agentturn.RunEnd, 1)
+	go func() {
+		end, _ := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("stay"))
+		done <- end
+	}()
+	next(t, held, "second run to hold its message's task")
+	eventually(t, "both messages to be worked on", func() bool { return model.of("S").requests == 2 })
+	second := sess.Agent().Tasks()
+	if len(second) != 2 {
+		t.Fatalf("%d tasks after the second message", len(second))
 	}
-	if out := outputs(end); len(out) != 2 || !strings.Contains(out[1], "1 messages to peers are being worked on") {
+	sess.Abort()
+	if end := <-done; end == nil || end.Reason != agentturn.ReasonAborted {
+		t.Errorf("run ended %+v, want aborted", end)
+	}
+	for id, task := range second {
+		if early[id] != nil {
+			continue
+		}
+		select {
+		case <-task.Done():
+		case <-ctx.Done():
+			t.Fatal("the interrupted run's message was not cancelled")
+		}
+		if st, err := task.State(ctx); err != nil || st.Status != agenttool.TaskCancelled {
+			t.Errorf("the interrupted run's message: %+v, %v", st, err)
+		}
+	}
+	if said := next(t, cut, "agent's request to be cut"); said != "late" {
+		t.Errorf("the request about %q was cut, want the interrupted run's", said)
+	}
+	// The earlier one still works, to its answer.
+	free()
+	select {
+	case <-first.Done():
+	case <-ctx.Done():
+		t.Fatal("the earlier message did not end")
+	}
+	if st, err := first.State(ctx); err != nil || st.Status != agenttool.TaskCompleted {
+		t.Errorf("the earlier message: %+v, %v", st, err)
+	}
+	rest(t, sess)
+}
+
+// A message's task cancelled gives up its place.
+func TestAMessagesTaskIsCancelled(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	model := &roles{calls: map[string][][2]string{}, hook: until("S", release)}
+	model.then(map[string][][2]string{"main": {made("slow", "S", ""), sendAgent("slow", "one"), sendAgent("slow", "two")}})
+	sess, _, w := rolesSession(t, model, func(o *agent.Options) { o.Streamer, o.MaxSubagents = model, 1 })
+	t.Cleanup(sync.OnceFunc(func() { close(release) }))
+	if out := begun(t, sess); len(out) != 3 || !strings.Contains(out[2], "1 messages to agents are being worked on") {
 		t.Fatalf("outputs %q, want the second refused", out)
 	}
-	task := <-agentSide.started
-	held := sess.Agent().Tasks()
-	if len(held) != 1 {
-		t.Fatalf("%d tasks held", len(held))
-	}
-	for _, h := range held {
-		if err := h.Cancel(ctx); err != nil {
-			t.Fatal(err)
-		}
-		<-h.Done()
-		if st, err := h.State(ctx); err != nil || st.Status != agenttool.TaskCancelled {
-			t.Errorf("state %+v, %v, want cancelled", st, err)
-		}
-	}
-	select {
-	case id := <-agentSide.cancelled:
-		if id != task {
-			t.Errorf("cancelled %s, want %s", id, task)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the peer saw no tasks/cancel")
-	}
-	settle(t, sess)
-	// The place is free: the same message again is taken.
-	model.mu.Lock()
-	model.calls = append(model.calls, send("three"))
-	model.mu.Unlock()
-	end, err = agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("again"))
-	if err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	held := one(t, sess.Agent().Tasks())
+	model.then(map[string][][2]string{"main": nil})
+	if err := held.Cancel(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if out := outputs(end); len(out) != 1 || !strings.Contains(out[0], " is running as task ") {
+	<-held.Done()
+	if st, err := held.State(ctx); err != nil || st.Status != agenttool.TaskCancelled {
+		t.Errorf("state %+v, %v, want cancelled", st, err)
+	}
+	rest(t, sess)
+	eventually(t, "its hold to be given back", func() bool { return w.Origins() == 0 })
+	// The place is free: the same message again is taken.
+	model.then(map[string][][2]string{"main": {sendAgent("slow", "two")}})
+	if out := begun(t, sess); len(out) != 1 || !strings.Contains(out[0], handedBack) {
 		t.Errorf("outputs %q, want the message sent", out)
 	}
 }
 
-// interrupted sends the message a user's text names, and then, for "stay",
-// holds its run open until it is interrupted.
-type interrupted struct{ held chan struct{} }
-
-func (m interrupted) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	in := sentInput(req)
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	said := ""
-	for _, it := range in {
-		// The session's note of what still runs is not the user's.
-		if msg, ok := it.(*openresponses.Message); ok && msg.Role == openresponses.RoleUser && !strings.HasPrefix(msg.Text(), "[") {
-			said = msg.Text()
-		}
+// A call that takes no tasks is told how to read the answer, which is there once
+// the agent has it.
+func TestACallWithNoTasksIsToldHowToReadTheAnswer(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	model := script(map[string][][2]string{"main": {made("builder", "B", "")}})
+	model.hook = until("B", release)
+	sess, _, _ := rolesSession(t, model)
+	begun(t, sess)
+	out := toolOf(t, sess, daxa2a.AgentSendTool, sendAgent("builder", "go")[1])
+	if strings.Contains(out, handedBack) || !strings.Contains(out, "The task has not ended. Read it with agent_read.") {
+		t.Errorf("result = %q", out)
 	}
-	if _, ok := in[len(in)-1].(*openresponses.Message); ok {
-		c, err := em.FunctionCall("", daxa2a.SendTool)
-		if err != nil {
-			return err
-		}
-		if err := c.Arguments(fmt.Sprintf(`{"peer":"painter","conversation":%q,"input":"go"}`, said)); err != nil {
-			return err
-		}
-		if err := c.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	if said == "stay" {
-		m.held <- struct{}{}
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	if err := em.Item(openresponses.AssistantText("sent")); err != nil {
-		return err
-	}
-	return em.Complete()
+	close(release)
+	eventually(t, "the answer", func() bool {
+		return strings.Contains(toolOf(t, sess, daxa2a.AgentReadTool, `{"agent":"builder","task":"`+taskOf(t, out)+`"}`), "B says: ")
+	})
 }
 
-// An interrupt cancels the tasks of the run it interrupts, at the peer too,
-// and leaves an earlier run's message going.
-func TestAnInterruptCancelsItsRunsMessagesAlone(t *testing.T) {
-	for _, rel := range []string{daxa2a.Subsession, daxa2a.Peer} {
-		t.Run(rel, func(t *testing.T) {
-			agentSide, up := newStalling(t)
-			model := interrupted{held: make(chan struct{}, 1)}
-			o := peerOptions(model, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-			o.Streamer = model // it holds its run open itself
-			o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}}
-			o.Extensions = []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-				Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL, Relation: rel}}, CardTimeout: 2 * time.Second})}
-			sess, err := agent.New(t.Context(), o)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { sess.Close() })
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			if _, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("early")); err != nil {
-				t.Fatal(err)
-			}
-			<-agentSide.started
-			done := make(chan *agentturn.RunEnd, 1)
-			go func() {
-				end, err := agent.Drive(ctx, sess, agent.Rules{}, openresponses.UserText("stay"))
-				if err != nil {
-					t.Logf("the second run: %v", err)
-				}
-				done <- end
-			}()
-			second := <-agentSide.started
-			<-model.held
-			sess.Abort()
-			if end := <-done; end == nil || end.Reason != agentturn.ReasonAborted {
-				t.Errorf("run ended %+v, want aborted", end)
-			}
-			select {
-			case id := <-agentSide.cancelled:
-				if id != second {
-					t.Errorf("cancelled %s, want the interrupted run's %s", id, second)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the peer saw no tasks/cancel")
-			}
-			select {
-			case id := <-agentSide.cancelled:
-				t.Errorf("the earlier run's task %s was cancelled too", id)
-			case <-time.After(300 * time.Millisecond):
-			}
-			// The cancel is on the record as sent to the link of the
-			// interrupted run's task, which did not answer the call, and
-			// none to the earlier run's.
-			waitUntil(t, "the record to say the cancel was sent", func() bool {
-				cs := callees(t, sess)
-				return len(cs) == 2 && slices.ContainsFunc(cs, func(c agentsession.CalleeLink) bool {
-					return c.Task == string(second) && c.Rel == rel && c.Cancelled && !c.Answered
-				}) && slices.ContainsFunc(cs, func(c agentsession.CalleeLink) bool {
-					return c.Task != string(second) && c.Rel == rel && !c.Cancelled
-				})
-			})
-			going := 0
-			for _, task := range sess.Agent().Tasks() {
-				select {
-				case <-task.Done():
-				default:
-					going++
-				}
-			}
-			if going != 1 {
-				t.Errorf("%d tasks still working, want the earlier run's", going)
-			}
-		})
-	}
-}
-
-// A configured peer's work is found again after a restart, and its late
-// result says whose it was.
-func TestAMessageToAConfiguredPeerIsFoundAfterARestart(t *testing.T) {
-	agentSide := later{release: make(chan struct{})}
-	up := serve(t, agentSide)
-	store := agentsession.NewMemoryStore()
-	dir, userDir := t.TempDir(), t.TempDir()
-	options := func(model openresponses.Streamer) agent.Options {
-		o := peerOptions(model, store, dir, userDir)
-		o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}}
-		o.Extensions = []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})}
-		return o
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	send := [2]string{daxa2a.SendTool, `{"peer":"painter","input":"go"}`}
-	first, err := agent.New(t.Context(), options(&peerScript{calls: [][2]string{send}}))
+// The record of a session of before a2a-mcp, with the conversation of a
+// configured peer on it, opens, and a task of the older route, which names no
+// agent, is lost.
+func TestAnEarlierConfiguredPeersRecordOpens(t *testing.T) {
+	t.Parallel()
+	up := serve(t, echoing{})
+	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
+	first, err := agent.New(t.Context(), reaching(up.URL, store, dir, userDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Drive(ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil {
-		t.Fatal(err)
+	beginMain(t, first, daxa2a.CreateTool, makes("builder", "B", ""))
+	for ns, data := range map[string]map[string]string{
+		".conversation": {"peer": "painter", "conversation": "main", "context": "c1", "url": up.URL},
+		".task":         {"task": "t1", "peer": "painter", "conversation": "main"},
+	} {
+		if _, err := first.Recorder().Annotate(t.Context(), daxa2a.PeerNS+ns, data); err != nil {
+			t.Fatal(err)
+		}
 	}
 	id := first.ID()
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
-	model := &mainSaw{peerScript: &peerScript{calls: [][2]string{send}}}
-	resumed, err := agent.Resume(t.Context(), options(model), id)
+	again, err := agent.Resume(t.Context(), reaching(up.URL, store, dir, userDir), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { resumed.Close() })
-	close(agentSide.release)
-	if _, err := agent.Drive(ctx, resumed, agent.Rules{}, openresponses.UserText("go on")); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { again.Close() })
+	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, "builder: created") || !strings.Contains(out, `agent "painter"`) {
+		t.Errorf("agents = %q", out)
 	}
-	if out := settle(t, resumed); len(out) != 1 || !strings.Contains(out[0], "painted") {
-		t.Fatalf("outputs %q, want the peer's answer", out)
+	send, ok := again.Kit.LookupTool(daxa2a.AgentSendTool)
+	if !ok {
+		t.Fatal("no agent_send")
 	}
-	if !model.has("It was a message to the peer painter, conversation main, and it finished after ") {
-		t.Errorf("the late result does not say whose it was: %q", model.said())
-	}
-}
-
-// mainSaw is peerScript, keeping the user messages of its requests.
-type mainSaw struct {
-	*peerScript
-	mu  sync.Mutex
-	saw []string
-}
-
-func (m *mainSaw) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	m.mu.Lock()
-	for _, it := range presented(req) {
-		if msg, ok := it.(*openresponses.Message); ok && msg.Role == openresponses.RoleUser {
-			m.saw = append(m.saw, msg.Text())
+	for _, task := range []string{"t1", "painter/t1x"} {
+		if _, err := agenttool.ResumeTaskOf(t.Context(), send, agenttool.Background{ID: task}); !errors.Is(err, agenttool.ErrTaskLost) {
+			t.Errorf("the task %s: %v, want it lost", task, err)
 		}
 	}
-	m.mu.Unlock()
-	return m.peerScript.CreateStream(ctx, req, sink)
-}
-
-func (m *mainSaw) said() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]string(nil), m.saw...)
-}
-
-func (m *mainSaw) has(s string) bool {
-	for _, u := range m.said() {
-		if strings.Contains(u, s) {
-			return true
-		}
-	}
-	return false
-}
-
-// A conversation that keeps no tasks waits for the answer in the call.
-func TestACallWithNoTasksWaitsForTheAnswer(t *testing.T) {
-	up := serve(t, echoing{})
-	sess, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL}}, []string{"peer(painter)"}, "")
-	for _, tool := range sess.Agent().Config().ResolveTools(t.Context()) {
-		if tool.Name() != daxa2a.SendTool {
-			continue
-		}
-		res, err := tool.Execute(t.Context(), agenttool.Call{ID: "c1", Args: []byte(`{"peer":"painter","input":"go"}`)})
-		if err != nil || res.Task != nil || res.Output.Text != "echo: go" {
-			t.Errorf("result = %+v, %v, want the answer", res, err)
-		}
-		return
-	}
-	t.Fatal("no peer_send")
-}
-
-// mixes asks for a colour, and with the reply says something at once and
-// paints once release closes.
-type mixes struct{ release chan struct{} }
-
-func (m mixes) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	say := func(state a2a.TaskState, text string) error {
-		var msg *a2a.Message
-		if text != "" {
-			msg = a2a.NewMessageForTask(a2a.MessageRoleAgent, reqCtx, a2a.TextPart{Text: text})
-		}
-		ev := a2a.NewStatusUpdateEvent(reqCtx, state, msg)
-		ev.Final = state != a2a.TaskStateWorking
-		return q.Write(ctx, ev)
-	}
-	if reqCtx.StoredTask == nil {
-		return say(a2a.TaskStateInputRequired, "which colour?")
-	}
-	if err := q.Write(ctx, a2a.NewArtifactEvent(reqCtx, a2a.TextPart{Text: "mixing"})); err != nil {
-		return err
-	}
-	select {
-	case <-m.release:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return say(a2a.TaskStateCompleted, "painted")
-}
-
-func (mixes) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
-
-// What the peer had already said when its task was handed back is in the
-// call's output, after dax's words for the message.
-func TestAReplysCallKeepsWhatTheTaskAlreadySaid(t *testing.T) {
-	agentSide := mixes{release: make(chan struct{})}
-	up := serve(t, agentSide)
-	free := sync.OnceFunc(func() { close(agentSide.release) })
-	send := func(input string) [2]string {
-		return [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":"painter","input":%q}`, input)}
-	}
-	o := peerOptions(&peerScript{calls: [][2]string{send("paint"), send("blue")}}, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
-	o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}}
-	o.Extensions = []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-		Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})}
-	sess, err := agent.New(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	t.Cleanup(free)
-	startMain(t, sess, "go")
-	// The calls' own outputs, their late results left out.
-	sent := func() (out []string) {
-		for _, it := range sess.Agent().State().Transcript {
-			if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-				if _, late := openresponses.ItemLate(o); !late {
-					out = append(out, o.Output.Text)
-				}
-			}
-		}
-		return out
-	}
-	waitUntil(t, "the reply", func() bool { return len(sent()) == 2 })
-	reply := sent()[1]
-	if !strings.HasPrefix(reply, "The message to the peer painter, conversation main is running as task ") ||
-		!strings.HasSuffix(reply, "delivered into the work.\n\nmixing") || strings.Contains(reply, "which colour?") {
-		t.Errorf("the reply's call = %q, want the words of the message and then what the peer had said", reply)
-	}
-	free()
-	if got := settle(t, sess); len(got) != 2 || !strings.Contains(got[0], "which colour?") || !strings.Contains(got[1], "painted") {
-		t.Errorf("the answers = %q", got)
+	if _, out := tellMain(t, again, daxa2a.AgentSendTool, agentCall("painter", "hi", "")); !strings.Contains(out, "echo: hi") {
+		t.Errorf("the configured agent = %q", out)
 	}
 }

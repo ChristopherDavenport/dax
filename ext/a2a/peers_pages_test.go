@@ -5,8 +5,6 @@ package a2a_test
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -71,73 +69,8 @@ func pageServer(t *testing.T) (url string, heard chan agenttool.Action) {
 	return ts.URL, heard
 }
 
-// onceScript makes each role's calls once, in turn, and keeps all it was
-// sent. The role is the "ROLE-x" of the instructions, else main.
-type onceScript struct {
-	calls map[string][][2]string
-	mu    sync.Mutex
-	sent  []string
-}
-
-func (s *onceScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	role := "main"
-	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
-		role = m[1]
-	}
-	made := 0
-	for _, it := range req.Input {
-		if _, ok := it.(*openresponses.FunctionCall); ok {
-			made++
-		}
-	}
-	b, err := json.Marshal([]any{sentInput(req), req.Instructions, req.Tools})
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.sent = append(s.sent, string(b))
-	s.mu.Unlock()
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	if calls := s.calls[role]; made < len(calls) {
-		c, err := em.FunctionCall("", calls[made][0])
-		if err != nil {
-			return err
-		}
-		if err := c.Arguments(calls[made][1]); err != nil {
-			return err
-		}
-		if err := c.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	msg, err := em.Message(openresponses.PhaseFinalAnswer)
-	if err != nil {
-		return err
-	}
-	if err := msg.Text("done"); err != nil {
-		return err
-	}
-	if err := msg.Close(); err != nil {
-		return err
-	}
-	return em.Complete()
-}
-
-func (s *onceScript) unseen(t *testing.T) {
-	t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, sent := range s.sent {
-		for _, secret := range []string{"SECRETSTATE", "sign.example.com", "SERVERWORDS"} {
-			if strings.Contains(sent, secret) {
-				t.Fatalf("a model was sent %q: %s", secret, sent)
-			}
-		}
-	}
-}
-
 func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		tool    string
@@ -145,27 +78,24 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 		oneShot bool
 		from    string // "" is nobody asked
 	}{
-		{"mid-call", "mcp__ci__ask", false, false, "in the peer ay, the MCP server ci asks"},
-		{"from a task", "mcp__ci__deploy", false, false, "in the peer ay, the MCP server ci asks"},
-		{"a peer's peer, mid-call", "mcp__ci__ask", true, false, "in the peer bee, the MCP server ci asks"},
-		{"a peer's peer, from a task", "mcp__ci__deploy", true, false, "in the peer bee, the MCP server ci asks"},
+		{"mid-call", "mcp__ci__ask", false, false, "in the agent ay, the MCP server ci asks"},
+		{"from a task", "mcp__ci__deploy", false, false, "in the agent ay, the MCP server ci asks"},
+		{"a peer's peer, mid-call", "mcp__ci__ask", true, false, "in the agent bee, the MCP server ci asks"},
+		{"a peer's peer, from a task", "mcp__ci__deploy", true, false, "in the agent bee, the MCP server ci asks"},
 		{"-p", "mcp__ci__ask", false, true, ""},
 		{"-p, from a task", "mcp__ci__deploy", false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			url, heard := pageServer(t)
-			made := func(name, role string, tools ...string) [2]string {
-				a, _ := json.Marshal(map[string]any{"name": name, "description": "d", "instructions": "You are ROLE-" + role + ".", "tools": tools})
-				return createCall(string(a))
-			}
 			model := &onceScript{calls: map[string][][2]string{
-				"main": {made("ay", "A", tc.tool), sendCall("ay", "go")},
+				"main": {makesWith("ay", "A", tc.tool), sendAgent("ay", "go")},
 				"A":    {{tc.tool, `{}`}},
 			}}
 			if tc.nested {
 				model.calls = map[string][][2]string{
-					"main": {made("ay", "A", "peer_create", "peer_send", tc.tool), sendCall("ay", "go")},
-					"A":    {made("bee", "B", tc.tool), sendCall("bee", "go")},
+					"main": {makesWith("ay", "A", "agent_create", "agent_send", tc.tool), sendAgent("ay", "go")},
+					"A":    {makesWith("bee", "B", tc.tool), sendAgent("bee", "go")},
 					"B":    {{tc.tool, `{}`}},
 				}
 			}
@@ -189,7 +119,7 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 				asked = append(asked, q)
 				return agenttool.Answer{Action: agenttool.ActionAccept}
 			}}
-			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), patience)
 			defer cancel()
 			if end, err := driven(t, ctx, sess, rules, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 				t.Fatalf("the run: %+v, %v", end, err)

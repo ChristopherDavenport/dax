@@ -31,8 +31,8 @@ func TestAgentsOffSelectsNoSideUnits(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("agents %v: no dax-a2a", on)
 		}
-		if got := strings.Contains(exts[i].Instructions, "let peers do the reading"); got != on {
-			t.Errorf("agents %v: dax-a2a's guide offers peers %v:\n%s", on, got, exts[i].Instructions)
+		if got := strings.Contains(exts[i].Instructions, "let other agents do the reading"); got != on {
+			t.Errorf("agents %v: dax-a2a's guide offers agents %v:\n%s", on, got, exts[i].Instructions)
 		}
 	}
 }
@@ -70,7 +70,7 @@ func (a *offered) CreateStream(_ context.Context, req openresponses.Request, sin
 }
 
 // On the command line: with --agents=false the model is not offered
-// peer_create, and the sub-agent model needs no price under a
+// agent_create, and the sub-agent model needs no price under a
 // cost limit, since nothing runs on it; with agents on it does.
 func TestTheAgentsFlagWithholdsSideUnitsOnTheCommandLine(t *testing.T) {
 	home(t)
@@ -118,8 +118,8 @@ func TestTheAgentsFlagWithholdsSideUnitsOnTheCommandLine(t *testing.T) {
 			if slices.Contains(model.tools, daxa2a.CreateTool) != tc.on {
 				t.Errorf("%s offered %v: %v", daxa2a.CreateTool, !tc.on, model.tools)
 			}
-			if !slices.Contains(model.tools, daxa2a.SendTool) {
-				t.Errorf("%s is not offered: %v", daxa2a.SendTool, model.tools)
+			if !slices.Contains(model.tools, daxa2a.AgentSendTool) {
+				t.Errorf("%s is not offered: %v", daxa2a.AgentSendTool, model.tools)
 			}
 		})
 	}

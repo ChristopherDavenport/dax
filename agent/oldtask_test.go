@@ -296,7 +296,7 @@ func TestAPromptAnswersAHeldCallOfARemovedTool(t *testing.T) {
 }
 
 // A tool a start only leaves out is not a removed one: a held
-// peer_create, resumed with agents off, is still the person's to decide.
+// agent_create, resumed with agents off, is still the person's to decide.
 func TestAHeldPeerCreateWithAgentsOffIsStillAskedAbout(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -316,7 +316,7 @@ func TestAHeldPeerCreateWithAgentsOffIsStillAskedAbout(t *testing.T) {
 	}
 	defer r.Close()
 	if asked := HeldPermissions(r); len(asked) != 1 || asked[0].Call.Name != daxa2a.CreateTool {
-		t.Errorf("the person is asked about %+v, want the peer_create call", asked)
+		t.Errorf("the person is asked about %+v, want the agent_create call", asked)
 	}
 	if _, err := r.Prompt(ctx, openresponses.UserText("go on")); !errors.Is(err, ErrHeld) {
 		t.Errorf("Prompt: %v, want ErrHeld", err)
@@ -436,9 +436,9 @@ func TestASavedRuleOfARemovedToolIsLogged(t *testing.T) {
 	}
 	said := "(saved, " + file + ") names the task tool, removed in v0.0.80, so it matches nothing: it was saved by \"yes, always\": "
 	want := []string{
-		`[allow rule "task_model(opus-9)" ` + said + "you are asked again before a peer runs that model]",
-		`[allow rule "task" ` + said + "nothing replaces it, since the peer tools are allowed]",
-		`[allow rule "fork" (saved, ` + file + `) names the fork tool, which has been removed, so it matches nothing: it was saved by "yes, always": nothing replaces it, since the peer tools are allowed]`,
+		`[allow rule "task_model(opus-9)" ` + said + "you are asked again before an agent runs that model]",
+		`[allow rule "task" ` + said + "nothing replaces it, since the agent tools are allowed]",
+		`[allow rule "fork" (saved, ` + file + `) names the fork tool, which has been removed, so it matches nothing: it was saved by "yes, always": nothing replaces it, since the agent tools are allowed]`,
 	}
 	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged %q, want %q", logged, want)

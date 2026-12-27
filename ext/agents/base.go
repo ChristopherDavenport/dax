@@ -1,7 +1,7 @@
 package agents
 
 // What a side unit is built from: a created peer's configuration
-// (dax-a2a's peer_create, through PeerConfig in peer.go) before its name,
+// (dax-a2a's agent_create, through PeerConfig in peer.go) before its name,
 // prompt, model and tools are set on it.
 
 import (
@@ -58,7 +58,7 @@ func ownInstructions(env extension.Env, given string) string {
 	return "You are a sub-agent of " + env.Name() + ". " + peerPreamble + " " + onlyYourTools + " " + sentFiles + "\n\n" + env.SystemPrompt(mainGuides...)
 }
 
-// sentFiles is what a peer is told of a file a message carries (peer_send's files).
+// sentFiles is what a peer is told of a file a message carries (agent_send's files).
 const sentFiles = "A file sent with a message is the sender's copy as it was when sent, not the file of that name in your own workspace."
 
 // mainGuides are the extensions whose instructions guide the main agent

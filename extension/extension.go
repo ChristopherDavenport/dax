@@ -32,9 +32,11 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentskill"
 	"github.com/ChristopherDavenport/agenttool"
+	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -105,7 +107,7 @@ type Extension struct {
 	// starts tasks (agenttool.RunAsTask) must stop their work in Close:
 	// the server ends a session's tasks with the session, and a task's work
 	// the tool leaves running would outlive it. Tools an
-	// extension adds through Kit (memory, the peer tools, skill) are
+	// extension adds through Kit (memory, dax-a2a's, skill) are
 	// control: they run where the session does, and never go to the
 	// executor.
 	Tools func(ToolEnv) []agenttool.Tool
@@ -138,7 +140,7 @@ type Extension struct {
 	MachineTools []string
 	// PeerTools names, of the tools in Owns, those the main agent, or a
 	// peer that holds them, may give a peer it creates (dax-a2a's
-	// peer_create, tools argument): a tool that acts on the conversation
+	// agent_create, tools argument): a tool that acts on the conversation
 	// that calls it and on nothing of the session's main conversation, so
 	// a peer's call of it is that peer's own. A tool in Owns acts on the
 	// session, where a tool in Tools acts on the workspace, and one that
@@ -149,10 +151,10 @@ type Extension struct {
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task, explore and fork. A call of
-	// one is answered as an unknown tool's and nobody is asked about it,
-	// whether the model makes it now or a resumed session holds it for
-	// approval. A name the session has a tool for today, this
+	// and that no longer exist: dax-a2a's task, explore, fork, peer_create
+	// and peer_send. A call of one is answered as an unknown tool's and nobody
+	// is asked about it, whether the model makes it now or a resumed
+	// session holds it for approval. A name the session has a tool for today, this
 	// extension's or another's, is not retired. It is for a tool that is
 	// gone, not for one an option of the session leaves out, whose held
 	// call is still the person's to decide.
@@ -191,8 +193,9 @@ type Extension struct {
 	// whose matcher gives them is an error at start. They are built over
 	// the session's ToolEnv, as the tools are.
 	Matchers func(ToolEnv) map[string]agentpolicy.ToolMatcher
-	// Aliases are names a rule may use for several of the extension's
-	// tools: dax-coding's Read stands for read, grep, glob and ls.
+	// Aliases are names a rule may use for the extension's
+	// tools: dax-coding's Read stands for read, grep, glob and ls, and
+	// dax-a2a's peer_create for agent_create, which took its place.
 	Aliases map[string][]string
 	// Policy are the rules the extension ships. They are trusted and
 	// rank with every extension's, below the user's config: an
@@ -343,13 +346,13 @@ type Extension struct {
 	// they may start a run of an idle agent, as those of a call a rule
 	// of the user's own allowed may. Without it a shipped rule gives no
 	// such consent. It is for tools that reach only what the user's
-	// config or the session itself set up, as dax-a2a's peers, and it
+	// config or the session itself set up, as dax-a2a's agents, and it
 	// reaches this extension's tools alone, since its rules name no
 	// other's.
 	EventConsent bool
 
 	// Secrets name the environment variables the extension reads
-	// credentials from: dax-a2a's peers' token variables, say. The
+	// credentials from: dax-a2a's configured agents' tokens, say. The
 	// session takes them out of the environment its tools and MCP
 	// servers get, whatever their names, unless the user's pass_env
 	// names one, and always out of the environment of the command that
@@ -583,7 +586,7 @@ type ownerKey struct{}
 // WithOwner marks ctx as the run of an agent that is not the session's
 // main conversation and has tools and work of its own: owner names it
 // (dax-a2a gives a created peer's conversation, by its spawn ID, and
-// reads it to tell which conversation a peer call is made in).
+// reads it to tell which conversation a call of its tools is made in).
 func WithOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
 }
@@ -698,7 +701,7 @@ type Env interface {
 	// resumed session's recorded one, or what /model subagent last set.
 	// "" says the session names none, and a sub-agent runs Live's
 	// model. An extension that runs children of its own on the cheaper
-	// model reads it at each call, as dax-a2a's peer_create does.
+	// model reads it at each call, as dax-a2a's agent_create does.
 	SubagentLive() string
 	// Priced says whether a call to model may start under the session's
 	// cost limit: nil with no limit, or when the pricing knows model,
@@ -745,7 +748,7 @@ type Env interface {
 	// an MCP server's, one of a server held back until tool_search
 	// loads it included, as the main agent would call it, its result
 	// capped. It is how an extension that builds sub-agents gives one a
-	// tool its call names (dax-a2a's peer_create). Having the tool decides
+	// tool its call names (dax-a2a's agent_create). Having the tool decides
 	// nothing: a sub-agent's calls go through ChildPolicy. False before
 	// the session's kit is built, and for a name that is no tool.
 	Tool(name string) (agenttool.Tool, bool)
@@ -769,7 +772,7 @@ type Env interface {
 	// children can start children counts the levels and refuses a call
 	// past it.
 	SubagentDepth() int
-	// MaxSubagents is how many messages to peers one conversation may have
+	// MaxSubagents is how many messages to agents one conversation may have
 	// being worked on at once, the user's max_subagents: 1 or more. An
 	// extension that runs children of its own refuses one past it.
 	MaxSubagents() int
@@ -876,6 +879,12 @@ type Env interface {
 	OnClose(fn func())
 	// Workspaces joins made workspaces to the session.
 	Workspaces() Workspaces
+	// ConnectMCP connects t, an MCP server of the extension's own, with the
+	// options every MCP server of the session gets, named name, and opts after
+	// them. The remote is the caller's: it is not in the session's list of
+	// servers nor in its Info, its tools are offered to no model unless the
+	// extension offers them, and the caller closes it.
+	ConnectMCP(ctx context.Context, name string, t mcp.Transport, opts ...mcpclient.Option) (*mcpclient.Remote, error)
 	// WorkspaceNames are what the workspace the session's tools act in and the machine
 	// dax runs on go by; the two are one in a session on this machine.
 	WorkspaceNames() (working, machine string)

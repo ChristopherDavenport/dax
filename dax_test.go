@@ -106,15 +106,15 @@ func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
 	}
 }
 
-// dax-a2a is always one of dax's: it offers the peer tools with or
-// without a peer in the settings, never a tool per peer, and can be left
-// out like the others.
+// dax-a2a is always one of dax's: it owns the peer and the agent tools
+// with or without an agent in the settings, never a tool per agent, and can
+// be left out like the others.
 func TestDaxA2AIsADefault(t *testing.T) {
 	t.Parallel()
 	var p program
 	// task_model is the removed task tool's claim, owned so that a rule
 	// naming it still builds.
-	owns := []string{a2a.CreateTool, a2a.SendTool, a2a.ListTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall, "task_model"}
+	owns := []string{a2a.CreateTool, a2a.AgentsTool, a2a.AgentSendTool, a2a.AgentReadTool, a2a.AgentCancelTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall, "task_model"}
 	exts, err := p.selected(choice{})
 	if err != nil {
 		t.Fatal(err)
@@ -239,8 +239,9 @@ func TestTheFrontsClassifyDaxsTools(t *testing.T) {
 		{"tool_search", toolview.Harness},
 		{"exit_plan_mode", toolview.Harness},
 		{"peer", toolview.Harness},
+		{"agent_create", toolview.Harness},
 		{"peer_create", toolview.Harness},
-		{"peer_send", toolview.Harness},
+		{"agent_send", toolview.Harness},
 		{"peers", toolview.Harness},
 		{"read_output", toolview.Harness},
 		{"mcp__github__search", toolview.Unknown},

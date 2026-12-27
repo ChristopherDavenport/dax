@@ -64,7 +64,7 @@ func catalogue(withDefault bool) []agents.ModelEntry {
 	}
 }
 
-// A peer_create names an entry of the catalogue by name, which runs its
+// An agent_create names an entry of the catalogue by name, which runs its
 // model id at its effort, unasked; an entry's id is unasked too; any
 // other id, the primary's among them, asks; the roles are refused,
 // naming the entries; naming none runs the default entry.
@@ -125,11 +125,11 @@ func TestAPeerNamesACatalogueEntry(t *testing.T) {
 	}
 }
 
-// peer_create is offered with a sub-agent default and not without, its
+// agent_create is offered with a sub-agent default and not without, its
 // model argument listing the entries sorted by name, the default marked.
 func TestPeerCreateIsOfferedWithASubagentDefault(t *testing.T) {
 	t.Parallel()
-	const listed = "The model the peer runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
+	const listed = "The model the agent runs, by the name of one of these entries: big (q): hard work; fast (p): quick work (default). Or a model id as the provider spells it, which asks the user first"
 	for _, tc := range []struct {
 		name   string
 		sub    agents.Options
@@ -154,11 +154,11 @@ func TestPeerCreateIsOfferedWithASubagentDefault(t *testing.T) {
 			}
 			names := fnNames(model.lastTools())
 			if slices.Contains(names, daxa2a.CreateTool) != tc.create || slices.Contains(names, "fork") || slices.Contains(names, "task") {
-				t.Errorf("tools %q: want peer_create %v, and no fork or task", names, tc.create)
+				t.Errorf("tools %q: want agent_create %v, and no fork or task", names, tc.create)
 			}
 			if tc.listed != "" {
 				if got := modelArgDesc(t, model.lastTools(), daxa2a.CreateTool); got != tc.listed {
-					t.Errorf("peer_create's model argument says %q, want %q", got, tc.listed)
+					t.Errorf("agent_create's model argument says %q, want %q", got, tc.listed)
 				}
 			}
 		})

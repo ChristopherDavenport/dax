@@ -62,7 +62,7 @@ func TestOtherAgentsTasksFollowTheReadersOwn(t *testing.T) {
 	handBack(r, "c1", "background", own)
 
 	got := strings.Split(run(t, r, taskguide.ListTool, listArgs{}), "\n")
-	want := []string{"[own-task] background (call c1) working", "[peer-task] background (call c1) (started by the peer bee) working", `[odd-task] background (call c3) (started by the peer "a b\nc") working`}
+	want := []string{"[own-task] background (call c1) working", "[peer-task] background (call c1) (started by the agent bee) working", `[odd-task] background (call c3) (started by the agent "a b\nc") working`}
 	if len(got) != len(want) {
 		t.Fatalf("tasks = %q, want %d lines", got, len(want))
 	}

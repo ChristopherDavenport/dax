@@ -126,7 +126,7 @@ func TestALateOutputIsSentTheSameBytesEveryTime(t *testing.T) {
 		return len(m.late()) >= 1 && idle(s)
 	})
 	first := m.late()[0]
-	if !strings.Contains(first, "It was a message to the peer worker, conversation main, and it finished after ") {
+	if !strings.Contains(first, `("agent_send"), task "worker/`) {
 		t.Fatalf("the first request's frame = %q", first)
 	}
 	// same checks each request made since the n-th.

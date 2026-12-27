@@ -196,14 +196,14 @@ func withPeers(t *testing.T, model openresponses.Streamer, sub *agents.Options) 
 }
 
 // peerCalls are the two calls that give a peer called name one piece of
-// work: its peer_create, with the arguments in extra beside the name,
-// and the peer_send of input.
+// work: its agent_create, with the arguments in extra beside the name,
+// and the agent_send of input.
 func peerCalls(name, input string, extra map[string]any) [][2]string {
 	create := map[string]any{"name": name, "description": "does the work"}
 	maps.Copy(create, extra)
 	c, _ := json.Marshal(create)
-	m, _ := json.Marshal(map[string]any{"peer": name, "input": input})
-	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.SendTool, string(m)}}
+	m, _ := json.Marshal(map[string]any{"agent": name, "input": input})
+	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.AgentSendTool, string(m)}}
 }
 
 // sideName is the peer sideCalls creates, which its policy questions
@@ -241,24 +241,16 @@ func (m *sideModels) CreateStream(ctx context.Context, req openresponses.Request
 	return m.parent.CreateStream(ctx, req, sink)
 }
 
-// leftWaiting reports whether the main agent's last request holds, as the
-// model reads it, the late result of the message that stopped on the side
-// unit's call of tool, which nobody answered.
-func (m *sideModels) leftWaiting(tool string) bool {
+// refusedUnasked is the outputs of the side unit's calls, as its last request
+// held them, and whether one says that nobody could be asked to allow its call.
+func (m *sideModels) refusedUnasked() (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.parentReqs) == 0 {
-		return false
+	if len(m.childReqs) == 0 {
+		return "", false
 	}
-	for _, it := range sentInput(m.parentReqs[len(m.parentReqs)-1]) {
-		if msg, ok := it.(*openresponses.Message); ok && msg.Role == openresponses.RoleUser &&
-			strings.HasPrefix(msg.Text(), "[The late result of your call ") &&
-			strings.Contains(msg.Text(), "needs approval for a call, and nobody answered") &&
-			strings.Contains(msg.Text(), "[waiting on: "+tool+" {") {
-			return true
-		}
-	}
-	return false
+	out := itemsOutputs(m.childReqs[len(m.childReqs)-1].Input)
+	return out, strings.Contains(out, "nobody can be asked to allow this call, so it was not allowed: go on without it")
 }
 
 func runSide(t *testing.T, childCalls [][2]string, rules policy.Rules, fallback string, approve func(*openresponses.FunctionCall, string) bool, set ...func(*agent.Options)) (agent.Options, *sideModels, *agent.Session) {
@@ -313,13 +305,13 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 	}
 	// The guide to the peers is the main agent's.
 	main := s.Agent().Config().Instructions
-	if guide := "let peers do"; strings.Contains(req.Instructions, guide) || !strings.Contains(main, guide) {
+	if guide := "let other agents do"; strings.Contains(req.Instructions, guide) || !strings.Contains(main, guide) {
 		t.Errorf("%q is in the peer's instructions, or not in the main agent's", guide)
 	}
 	if strings.Contains(req.Instructions, "greet") {
 		t.Error("the peer's instructions carry the skill catalogue")
 	}
-	if got := requestTools(req); got != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,peer_send" {
+	if got := requestTools(req); got != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the peer's tools %s; want the built-ins, its own task tools and no side units of its own", got)
 	}
 	// The AGENTS.md text the peer is told is the part the kit renders
@@ -329,7 +321,7 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 			t.Errorf("the peer's AGENTS.md text is not the kit's part %q", p.Text)
 		}
 	}
-	// The parent sees the peer's answer as peer_send's output.
+	// The parent sees the peer's answer as agent_send's output.
 	if out := outputs(s); len(out) == 0 || !strings.Contains(out[len(out)-1], "done") {
 		t.Errorf("parent outputs %q", out)
 	}
@@ -359,22 +351,22 @@ func TestASideUnitIsGovernedByThePolicy(t *testing.T) {
 		t.Error("a write the user refused ran")
 	}
 
-	// With nobody to ask, under -p, the side unit's call stays deferred
-	// and the late result of the message says so, naming it, so the main
-	// agent sees an error (agentturn RFC 0001 Composition, as a tool;
-	// #163); it is not told to make the call itself, under the
-	// conversation's grants.
-	o, model, _ = runSide(t, writeHello, policy.Rules{}, "ask", nil, oneShot)
+	// With nobody who could ever be asked, under -p, the side unit's call is
+	// refused at once, and its work goes on without it to an answer.
+	o, model, s := runSide(t, writeHello, policy.Rules{}, "ask", nil, oneShot)
 	if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
 		t.Error("an asked write ran with nobody to ask")
 	}
-	if !model.leftWaiting("write") {
-		t.Errorf("the main agent was not told the side unit waits on the write: %q", itemsOutputs(model.parentReqs[len(model.parentReqs)-1].Input))
+	if saw, ok := model.refusedUnasked(); !ok {
+		t.Errorf("the side unit was not told nobody could be asked: %q", saw)
+	}
+	if out := outputs(s); len(out) != 2 || !strings.Contains(out[1], " completed; ") || !strings.HasSuffix(out[1], "done") {
+		t.Errorf("the main agent read %q, want the side unit's answer", out)
 	}
 }
 
 // oneShot is -p: with nobody to answer, a sub-agent's call that is asked
-// about ends its work, where it otherwise waits for somebody.
+// about is refused, where it otherwise waits for somebody.
 func oneShot(o *agent.Options) { o.OneShot = true }
 
 // A side unit's session records a decision for each call the policy
@@ -408,7 +400,7 @@ func TestASideUnitRecordsItsPolicyDecisions(t *testing.T) {
 }
 
 // The model is a role or an id with no space in it, written once, and a
-// message to a peer is given work; each is refused before one starts,
+// message to a peer says something; each is refused before one starts,
 // and the main agent sees why.
 func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 	t.Parallel()
@@ -421,7 +413,7 @@ func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 	}{
 		{[][2]string{create(`"model":"gpt 9"`)}, `model "gpt 9": want an entry's name or a model id`},
 		{[][2]string{create(`"Model":"gpt-9"`)}, `argument "Model" is "model" in another case`},
-		{[][2]string{{daxa2a.CreateTool, `{"name":"x","description":"d"}`}, {daxa2a.SendTool, `{"peer":"x","input":"  "}`}}, "input is required"},
+		{[][2]string{{daxa2a.CreateTool, `{"name":"x","description":"d"}`}, {daxa2a.AgentSendTool, `{"agent":"x","input":""}`}}, "input is empty"},
 	} {
 		model := &sideModels{parent: scripted{calls: tc.calls}}
 		o := withPeers(t, model, &agents.Options{})
@@ -461,14 +453,13 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 		ask      outcome
 		wrote    bool
 		childSaw string
-		waitsOn  string
 	}{
-		"allowed": {outcome{allow: true}, true, "", ""},
-		"refused": {outcome{note: "not now"}, false, "not now", ""},
+		"allowed": {outcome{allow: true}, true, ""},
+		"refused": {outcome{note: "not now"}, false, "not now"},
 		// What the person says with an approval reaches a peer as what
 		// its caller said (front/a2a's words).
-		"allowed with a note": {outcome{allow: true, note: "keep it short"}, true, `{"type":"message","role":"user","content":[{"type":"input_text","text":"The caller session said: keep it short"}]}`, ""},
-		"nobody to ask":       {outcome{err: errors.New("no client")}, false, "", "write"},
+		"allowed with a note": {outcome{allow: true, note: "keep it short"}, true, `{"type":"message","role":"user","content":[{"type":"input_text","text":"The caller session said: keep it short"}]}`},
+		"nobody to ask":       {outcome{err: errors.New("no client")}, false, "nobody can be asked to allow this call, so it was not allowed: go on without it"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -504,8 +495,7 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 			}
 			switch {
 			case tc.ask.err != nil && len(asked) != 0:
-				// Nobody holds the questions: nothing is asked, and the
-				// call that started it fails input-required.
+				// Nobody holds the questions, so nothing is asked.
 				t.Errorf("asked %q with nobody holding the questions", asked)
 			case tc.ask.err == nil && (len(asked) != 1 || !strings.HasPrefix(asked[0], "write: the "+sideName+" sub-agent asks")):
 				t.Errorf("asked %q", asked)
@@ -513,9 +503,6 @@ func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
 			_, err = os.Stat(filepath.Join(o.Dir, "hello.txt"))
 			if (err == nil) != tc.wrote {
 				t.Errorf("hello.txt written: %v, want %v", err == nil, tc.wrote)
-			}
-			if tc.waitsOn != "" && !model.leftWaiting(tc.waitsOn) {
-				t.Errorf("the main agent was not told the side unit waits on the %s", tc.waitsOn)
 			}
 			if want := tc.childSaw; want != "" {
 				model.mu.Lock()
@@ -594,7 +581,7 @@ func investigateAndWork(look []string, work string) [][2]string {
 }
 
 // A peer takes every extension's tools, whatever order the extensions
-// come in, and peer_create's description names those that only look, a
+// come in, and agent_create's description names those that only look, a
 // later extension's among them, as the tools to give an investigation;
 // given them, a peer has exactly those, beside its own task tools. A
 // program named otherwise names itself to its peers.
@@ -618,17 +605,17 @@ func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
 		t.Fatalf("the investigation asked %d times, the other peer %d", len(model.looking), len(model.working))
 	}
 	lk, wk := model.looking[0], model.working[0]
-	if got := requestTools(lk); got != "read,glob,grep,ls,bash,peek,tasks,task_output,task_cancel,peer_send" {
+	if got := requestTools(lk); got != "read,glob,grep,ls,bash,peek,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the investigation's tools %s", got)
 	}
 	tl, ok := s.Kit.LookupTool(daxa2a.CreateTool)
 	if !ok {
-		t.Fatal("no peer_create tool")
+		t.Fatal("no agent_create tool")
 	}
 	if want := `tools: ["read","glob","grep","ls","bash","peek"].`; !strings.Contains(tl.Description(), want) {
-		t.Errorf("peer_create's description does not name the tools that look, %s:\n%s", want, tl.Description())
+		t.Errorf("agent_create's description does not name the tools that look, %s:\n%s", want, tl.Description())
 	}
-	if got := requestTools(wk); got != "read,write,edit,glob,grep,ls,bash,background,peek,poke,tasks,task_output,task_cancel,peer_send" {
+	if got := requestTools(wk); got != "read,write,edit,glob,grep,ls,bash,background,peek,poke,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the peer's tools %s", got)
 	}
 	for _, req := range []openresponses.Request{lk, wk} {

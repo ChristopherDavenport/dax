@@ -110,6 +110,11 @@ func (s *Session) madeOptions(name string, its []mcpclient.Option) []mcpclient.O
 	return append(opts, s.mcpCallOptions(name)...)
 }
 
+// ConnectMCP implements extension.Env.
+func (e *sessionEnv) ConnectMCP(ctx context.Context, name string, t mcp.Transport, opts ...mcpclient.Option) (*mcpclient.Remote, error) {
+	return mcpclient.Connect(ctx, t, append(e.s.mcpCallOptions(name), opts...)...)
+}
+
 // sessionWorkspaces is extension.Env.Workspaces.
 type sessionWorkspaces struct{ s *Session }
 
