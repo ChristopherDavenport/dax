@@ -3,7 +3,6 @@ package a2a_test
 import (
 	"context"
 	"runtime"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,10 +42,10 @@ func letGoOf(t *testing.T, calls [][2]string, closedByAnswer, shadowed bool) {
 	if closedByAnswer {
 		model.hook = blockRole("A", ready)
 	}
-	var asked atomic.Int32
+	var saw judgeSaw
 	edit := []func(*agent.Options){func(o *agent.Options) { o.Policy.User.Allow = append(o.Policy.User.Allow, "bash") }}
 	if shadowed {
-		edit = append(edit, inShadow(t, &asked))
+		edit = append(edit, inShadow(t, &saw))
 	}
 	s, _, w := rolesSession(t, model, edit...)
 	// A judge is asked only where a person typed something.
@@ -70,7 +69,7 @@ func letGoOf(t *testing.T, calls [][2]string, closedByAnswer, shadowed bool) {
 		t.Fatalf("%d agents are left, want the one closed", n)
 	}
 	if shadowed && len(calls) > 0 {
-		eventually(t, "the agent's call to be judged", func() bool { return asked.Load() > 0 })
+		eventually(t, "the agent's call to be judged", func() bool { return len(saw.all()) > 0 })
 	}
 	for range 40 {
 		if runtime.GC(); len(held()) == 0 {

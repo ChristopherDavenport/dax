@@ -34,8 +34,8 @@ type giving struct {
 }
 
 // givesOn makes one, configured or made, and waits until ay's record says that the work
-// is handed over.
-func givesOn(t *testing.T, configured bool) *giving {
+// is handed over. The options are changed by edit last.
+func givesOn(t *testing.T, configured bool, edit ...func(*agent.Options)) *giving {
 	t.Helper()
 	g := &giving{answer: make(chan struct{}), fail: make(chan struct{})}
 	g.up = frontAgent(t, gated{g.answer})
@@ -86,6 +86,9 @@ func givesOn(t *testing.T, configured bool) *giving {
 		o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
 		o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience,
 			Remotes: []daxa2a.Remote{{Name: "painter", URL: g.up.URL}}}), tasks.New()}
+		for _, f := range edit {
+			f(o)
+		}
 	})
 	g.sent = begun(t, g.s)[1]
 	waitUntil(t, "ay to have handed the work over", func() bool {
