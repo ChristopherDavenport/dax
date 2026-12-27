@@ -389,6 +389,10 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
 	}
 	p.c.note(owner, note)
+	if heard := p.store.take(contextID); len(heard) > 0 {
+		// The agent runs nothing yet, so it is not refused.
+		_ = a.SetPersonMessages(heard)
+	}
 	p.mu.Lock()
 	p.scopes[contextID] = context.WithoutCancel(cctx)
 	p.mu.Unlock()

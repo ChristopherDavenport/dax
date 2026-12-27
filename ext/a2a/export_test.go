@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"weak"
 
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
@@ -112,4 +113,34 @@ func (w *Watch) Scopes(peer string) (out []string) {
 		out = append(out, p.kit.GrantScope(ctx))
 	}
 	return out
+}
+
+// Holds says, of the made agent peer, what of it something still holds, asked
+// again at each call.
+func (w *Watch) Holds(name string) func() []string {
+	c := w.h.main()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.peers[name]
+	kit, exec, made := weak.Make(p.kit), weak.Make(p.exec), weak.Make(p)
+	return func() (held []string) {
+		if kit.Value() != nil {
+			held = append(held, "kit")
+		}
+		if exec.Value() != nil {
+			held = append(held, "executor")
+		}
+		if made.Value() != nil {
+			held = append(held, "peer")
+		}
+		return held
+	}
+}
+
+// Made is how many agents the main conversation has made and not closed.
+func (w *Watch) Made() int {
+	c := w.h.main()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.peers) + len(c.defs)
 }

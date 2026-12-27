@@ -274,6 +274,7 @@ type peer struct {
 	entry *entry
 	kit   *agentkit.Kit
 	exec  *fronta2a.Executor
+	store *recordedConversations
 	// has is what the peer was given, narrowed to what its creator has: its Tools
 	// are those it is offered. holder is what it holds
 	// of the made workspaces, and level the sub-agent calls its runs are below the
@@ -816,6 +817,7 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 	cfg = withMade(cfg, c.env, p.holder)
 	// The session says who decided an approval (WithChosenBy), and the peer and
 	// its tasks end with the session.
+	p.store = &recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, p: p}
 	p.exec = fronta2a.New(cfg, fronta2a.WithRecorderFor(p.record),
 		// A message to a conversation whose task is working is delivered
 		// into the task when it names it, as dax serve's would be.
@@ -824,7 +826,12 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 		fronta2a.WithHoldForWatches(),
 		// A conversation is read from its child session when nothing in
 		// memory holds it, which is the case after a resume.
-		fronta2a.WithConversationStore(&recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, p: p}),
+		fronta2a.WithConversationStore(p.store),
+		// What the peer gave agents of its own ends with its task, a cancelled
+		// one's among them; a command it left running does not. The session's
+		// close ends itself what ends with it, and nothing at an agent the user
+		// configured (hub.close).
+		fronta2a.WithEndedTasks(func(k agentturn.KeptTask) bool { return k.Tool == AgentSendTool && p.c.hub.ended() == nil }),
 		// Escalation needs a principal for each request. The handler is
 		// reachable from this process alone, through the client below,
 		// so every request is the session's: no scheme, no token.
@@ -894,6 +901,10 @@ type recordedConversations struct {
 
 	mu   sync.Mutex
 	read map[string]bool
+	// heard are, of the conversations read from the record, the messages the
+	// peer's caller wrote, for the first agent to go on with one (record): a fold
+	// keeps them word for word.
+	heard map[string]agentturn.PersonMessages
 }
 
 // errNotServed is what a peer says of a context that is not one of its own: no
@@ -925,15 +936,15 @@ func (s *recordedConversations) Load(ctx context.Context, contextID string) (age
 	if done {
 		return nil, nil
 	}
-	t, err = s.recorded(ctx, contextID)
+	t, heard, err := s.recorded(ctx, contextID)
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	if s.read == nil {
-		s.read = map[string]bool{}
+		s.read, s.heard = map[string]bool{}, map[string]agentturn.PersonMessages{}
 	}
-	s.read[contextID] = true
+	s.read[contextID], s.heard[contextID] = true, heard
 	s.mu.Unlock()
 	if len(t) == 0 {
 		return nil, nil
@@ -942,6 +953,15 @@ func (s *recordedConversations) Load(ctx context.Context, contextID string) (age
 		return nil, err
 	}
 	return t, nil
+}
+
+// take is what the record says the peer's caller wrote in the conversation
+// contextID, once: the executor knows it from its agent after that.
+func (s *recordedConversations) take(contextID string) agentturn.PersonMessages {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer delete(s.heard, contextID)
+	return s.heard[contextID]
 }
 
 // Owner is the MemoryStore's, and for a conversation it names no owner
@@ -968,22 +988,23 @@ func (s *recordedConversations) Owner(ctx context.Context, key string) (string, 
 }
 
 // recorded is the transcript at the leaf of the child session of the
-// conversation contextID, which is its spawn ID: nil when the session
+// conversation contextID, which is its spawn ID, and those of its messages the
+// peer's caller wrote: nil when the session
 // records nothing, the main session's path holds no link of that spawn
 // ID (a conversation of a branch the session left), or the child has no
 // session yet.
-func (s *recordedConversations) recorded(ctx context.Context, contextID string) (agentturn.Transcript, error) {
+func (s *recordedConversations) recorded(ctx context.Context, contextID string) (agentturn.Transcript, agentturn.PersonMessages, error) {
 	rec, sid := s.p.c.where()
 	if rec == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ctx = context.WithoutCancel(ctx)
 	main, err := rec.Store().Open(ctx, sid)
 	if errors.Is(err, agentsession.ErrNoSession) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	linked := false
 	for _, e := range main.Path(main.Leaf()) {
@@ -992,18 +1013,18 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 		}
 	}
 	if !linked {
-		return nil, nil
+		return nil, nil, nil
 	}
 	child, err := rec.Store().Open(ctx, agentsession.SpawnedSessionID(sid, contextID))
 	if errors.Is(err, agentsession.ErrNoSession) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	items, err := session.Transcript(child, rec.ReadOptions()...)
+	items, _, heard, err := session.TranscriptMarks(child, rec.ReadOptions()...)
 	if err != nil {
-		return nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
+		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
 	// A call cut with its run has no output on the record and none will come: a created
 	// peer has no call its caller answers, and what it asked was held in memory alone. It
@@ -1015,10 +1036,10 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 			answered[o.CallID] = true
 		}
 	}
-	return slices.DeleteFunc(items, func(item openresponses.Item) bool {
+	return slices.DeleteFunc(agentturn.Transcript(items), func(item openresponses.Item) bool {
 		c, ok := item.(*openresponses.FunctionCall)
 		return ok && !answered[c.CallID]
-	}), nil
+	}), heard, nil
 }
 
 // errClosing is what a message to a peer that is being closed gets.
