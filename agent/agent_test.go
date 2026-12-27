@@ -280,7 +280,7 @@ func TestTheKitAssemblesEveryLayer(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	n, failed, err := Verify(ctx, o.Root, id)
+	n, failed, err := verifyAll(ctx, o.Root, id)
 	if err != nil || len(failed) > 0 || n == 0 {
 		t.Fatalf("verify: %d responses, failed %v, err %v", n, failed, err)
 	}
@@ -539,7 +539,7 @@ func TestACallCutOffInFlightIsResumedAsAborted(t *testing.T) {
 	if !strings.Contains(string(data), `"verdict":"answer"`) {
 		t.Errorf("the output for a call that may have run is not recorded as an answer")
 	}
-	n, failed, err := Verify(ctx, o.Root, id)
+	n, failed, err := verifyAll(ctx, o.Root, id)
 	if err != nil || len(failed) > 0 || n == 0 {
 		t.Fatalf("verify: %d responses, failed %v, err %v", n, failed, err)
 	}
@@ -715,7 +715,7 @@ func TestAModelSwitchLeavesTheOldReasoningOutAndTheSecondResponseStillVerifies(t
 	// agentsession v0.0.20 (#56): the recorder writes an omit rule for
 	// the reasoning another model wrote, so the second response is
 	// hashed over the request as sent and verifies.
-	n, failed, err := Verify(ctx, o.Root, id)
+	n, failed, err := verifyAll(ctx, o.Root, id)
 	if err != nil || n != 2 || len(failed) != 0 {
 		t.Fatalf("verify: %d response(s), failed %v, err %v; want both hashed", n, failed, err)
 	}
@@ -870,7 +870,7 @@ func TestAChildSessionIsListedAndAJSONLSessionImports(t *testing.T) {
 		t.Fatalf("listed %d session(s), child %q; want the parent and its child", len(sums), child)
 	}
 	for _, id := range []string{parent, child} {
-		if n, failed, err := Verify(ctx, o.Root, id); err != nil || len(failed) > 0 || n == 0 {
+		if n, failed, err := verifyAll(ctx, o.Root, id); err != nil || len(failed) > 0 || n == 0 {
 			t.Fatalf("verify %s: %d responses, failed %v, err %v", id, n, failed, err)
 		}
 	}
@@ -886,7 +886,7 @@ func TestAChildSessionIsListedAndAJSONLSessionImports(t *testing.T) {
 	if err != nil || id != parent {
 		t.Fatalf("import: %q, %v; want %s", id, err, parent)
 	}
-	if n, failed, err := Verify(ctx, other, id); err != nil || len(failed) > 0 || n == 0 {
+	if n, failed, err := verifyAll(ctx, other, id); err != nil || len(failed) > 0 || n == 0 {
 		t.Fatalf("verify imported: %d responses, failed %v, err %v", n, failed, err)
 	}
 }
@@ -938,7 +938,7 @@ func TestAHeldSessionIsReadWhileItIsWritten(t *testing.T) {
 	if err != nil || len(sums) != 1 || sums[0].Size == 0 {
 		t.Fatalf("list: %+v, %v; want one session with its size", sums, err)
 	}
-	before, failed, err := Verify(ctx, o.Root, s.ID())
+	before, failed, err := verifyAll(ctx, o.Root, s.ID())
 	if err != nil || len(failed) > 0 || before == 0 {
 		t.Fatalf("verify: %d responses, failed %v, err %v", before, failed, err)
 	}
@@ -953,7 +953,7 @@ func TestAHeldSessionIsReadWhileItIsWritten(t *testing.T) {
 	if _, err := promptOn(ctx, s, "three", nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, failed, err := Verify(ctx, o.Root, s.ID()); err != nil || len(failed) > 0 || n <= before {
+	if n, failed, err := verifyAll(ctx, o.Root, s.ID()); err != nil || len(failed) > 0 || n <= before {
 		t.Fatalf("verify after pack: %d responses, failed %v, err %v; want more than %d", n, failed, err, before)
 	}
 }
@@ -1018,7 +1018,7 @@ func TestACallHeldWhenTheSessionStoppedIsAskedAgain(t *testing.T) {
 			if !strings.Contains(data, `"by":"human"`) {
 				t.Errorf("the answer is not recorded as a person's")
 			}
-			if n, failed, err := Verify(ctx, o.Root, id); err != nil || len(failed) > 0 || n == 0 {
+			if n, failed, err := verifyAll(ctx, o.Root, id); err != nil || len(failed) > 0 || n == 0 {
 				t.Errorf("verify: %d responses, failed %v, err %v", n, failed, err)
 			}
 		})

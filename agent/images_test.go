@@ -117,7 +117,7 @@ func TestAReadImageIsKeptAsABlobAndResumed(t *testing.T) {
 	if err != nil || !bytes.Equal(blob, data) {
 		t.Fatalf("the store's blob: %d bytes, %v", len(blob), err)
 	}
-	if n, failed, err := Verify(ctx, o.Root, id); err != nil || len(failed) != 0 || n == 0 {
+	if n, failed, err := verifyAll(ctx, o.Root, id); err != nil || len(failed) != 0 || n == 0 {
 		t.Errorf("verify: %d, %v, %v", n, failed, err)
 	}
 	path, err := Project(ctx, o.Root, id, t.TempDir())
@@ -336,13 +336,20 @@ func TestASubagentsReadImageIsJudgedByItsOwnModel(t *testing.T) {
 	}
 }
 
+// verifyAll is Verify, a compaction that fails or cannot be checked being a
+// failure too: how many responses there are, and what failed.
+func verifyAll(ctx context.Context, root, id string) (int, []error, error) {
+	responses, compactions, err := Verify(ctx, root, id)
+	return responses.Checked, append(responses.Failed, compactions.Failed...), err
+}
+
 // lastRecorded is the input of the last request recorded in session id,
 // as the record rebuilds it, one item of JSON to a line; the session
 // verifies and its requests are all hashed.
 func lastRecorded(t *testing.T, root, id string) string {
 	t.Helper()
 	ctx := context.Background()
-	if n, failed, err := Verify(ctx, root, id); err != nil || len(failed) != 0 || n == 0 {
+	if n, failed, err := verifyAll(ctx, root, id); err != nil || len(failed) != 0 || n == 0 {
 		t.Fatalf("verify %s: %d, %v, %v", id, n, failed, err)
 	}
 	if causes, err := Unhashed(ctx, root, id); err != nil || len(causes) != 0 {

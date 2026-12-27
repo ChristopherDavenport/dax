@@ -3924,7 +3924,7 @@ Every run is recorded in one content-addressed store,
 dax sessions list                  # sessions of this project, with their names: this directory, the executor's (docs/sandbox.md) or the workspace's; a --box place's sessions are listed with it, shown with `container <box name>:<root>`
 dax sessions list --all            # every session of the store, each with its workspace
 dax --resume <id>                  # continue one, answering any call an abort cut off
-dax sessions verify <id>           # rebuild every request and check its hash
+dax sessions verify <id>           # rebuild every request, a compaction's too, and check its hash
 dax sessions trace <id> [entry]    # follow the last answer, or an entry, back to every agent and session whose words it was made from
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
 dax sessions import old.jsonl      # bring a JSONL session into the store
@@ -3939,6 +3939,10 @@ project that run would act in, or `--all` for every session of the store,
 which goes with none of those. `dax sessions list`, `verify`, `trace` and
 `export` open the store read-only, so they work
 beside a running dax. `--sessions ""` disables recording.
+
+`dax sessions verify` counts a compaction recorded without the request its
+summary was written to, as every dax up to v0.0.113 did, or without a hash of
+it, as one that cannot be checked, which is no failure.
 
 `dax sessions trace` prints a line for each thing that came in from another
 agent or session, with the entry where it was written, and below it what that

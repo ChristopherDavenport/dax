@@ -2687,35 +2687,47 @@ func (s *Session) closeHost() {
 // a session a running dax holds can be listed, verified and projected.
 func readOnly(root string) (*cas.Store, error) { return cas.Open(root, cas.WithReadOnly()) }
 
-// Verify rebuilds every model call recorded in a session and checks it
-// against the stored request hash, then holds the path to the leaf to
-// RFC 0001's records rules. It returns the number of responses checked
-// and what failed.
-func Verify(ctx context.Context, root, id string) (int, []error, error) {
+// Verified is how many requests of a kind a session records, and what failed of
+// them: agentsession.ErrNoHash for one that is recorded without what it would be
+// checked against, which is no mismatch.
+type Verified struct {
+	Checked int
+	Failed  []error
+}
+
+// Verify rebuilds every model call recorded in a session, and the request each
+// compaction's summary was written to, and checks each against the stored
+// request hash, then holds the path to the leaf to RFC 0001's records rules,
+// whose failures are among the responses'.
+func Verify(ctx context.Context, root, id string) (responses, compactions Verified, err error) {
 	store, err := readOnly(root)
 	if err != nil {
-		return 0, nil, err
+		return responses, compactions, err
 	}
 	defer store.Close()
 	sess, err := store.Open(ctx, id)
 	if err != nil {
-		return 0, nil, err
+		return responses, compactions, err
 	}
-	n := 0
-	var failed []error
 	for _, e := range sess.Entries() {
-		if _, ok := e.(*agentsession.ResponseEntry); !ok {
+		var of *Verified
+		switch e.(type) {
+		case *agentsession.ResponseEntry:
+			of = &responses
+		case *agentsession.CompactionEntry:
+			of = &compactions
+		default:
 			continue
 		}
-		n++
+		of.Checked++
 		if err := sess.Verify(e.Base().ID); err != nil {
-			failed = append(failed, err)
+			of.Failed = append(of.Failed, err)
 		}
 	}
 	if err := sess.VerifyRecords(sess.Leaf()); err != nil {
-		failed = append(failed, err)
+		responses.Failed = append(responses.Failed, err)
 	}
-	return n, failed, nil
+	return responses, compactions, nil
 }
 
 // UnhashedCause is a reason the recorder wrote for leaving requests
