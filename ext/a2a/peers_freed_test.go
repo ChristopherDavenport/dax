@@ -71,14 +71,15 @@ func letGoOf(t *testing.T, calls [][2]string, closedByAnswer, shadowed bool) {
 	if shadowed && len(calls) > 0 {
 		eventually(t, "the agent's call to be judged", func() bool { return len(saw.all()) > 0 })
 	}
-	for range 40 {
-		if runtime.GC(); len(held()) == 0 {
+	for deadline := time.Now().Add(patience); ; time.Sleep(25 * time.Millisecond) {
+		runtime.GC()
+		h := held()
+		if len(h) == 0 {
 			break
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if h := held(); len(h) != 0 {
-		t.Errorf("of the closed agent %q are held", h)
+		if time.Now().After(deadline) {
+			t.Fatalf("of the closed agent %q are held", h)
+		}
 	}
 }
 

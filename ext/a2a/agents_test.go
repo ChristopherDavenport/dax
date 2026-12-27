@@ -830,9 +830,8 @@ func TestAnAgentsTaskIsCancelledByTaskCancel(t *testing.T) {
 		<-task.Done()
 	}
 	eventually(t, "the cancel", func() bool { return up.count("tasks/cancel") == 1 })
-	if err := s.Agent().WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Its late result starts a run of its own, maybe only now.
+	rest(t, s)
 	// The place is free: another message is taken.
 	model.calls = append(model.calls, [2]string{daxa2a.AgentSendTool, `{"agent":"painter","input":"two"}`})
 	end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("again"))
