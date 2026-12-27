@@ -516,7 +516,7 @@ func TestEventsInTheSchema(t *testing.T) {
 			if got := strings.Contains(params, `"events"`); got != events {
 				t.Errorf("events in the schema = %v: %s", got, params)
 			}
-			if strings.Contains(params, "ci/deploy") || events && !strings.Contains(params, "by name as agents lists them") {
+			if strings.Contains(params, "ci/deploy") || events && !strings.Contains(params, "by name as the agents tool lists them") {
 				t.Errorf("the schema = %s", params)
 			}
 			want := map[bool]string{true: "It will watch ci/deploy", false: "you hold no event type"}[events]
