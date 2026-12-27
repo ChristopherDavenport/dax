@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -340,11 +341,11 @@ func (m *busyMain) CreateStream(ctx context.Context, req openresponses.Request, 
 	return agentSays(req, sink, "done")
 }
 
-// More than the inbox holds, made while the agent is in one long request and
-// the task over before that is: every piece is told, in order, before the
-// task's result names them.
-func TestABusyAgentIsToldAllThatWasMade(t *testing.T) {
-	const made = 20
+// More than the inbox holds, made while the agent is in one long request, the
+// task over at once: the inbox drops some and nobody says so, and the result
+// the model reads names every artifact and what shows it, which it does.
+func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
+	const pieces = 20
 	r := make(reporting, 64)
 	up := serve(t, r)
 	finish := sync.OnceFunc(func() { close(r) })
@@ -355,16 +356,12 @@ func TestABusyAgentIsToldAllThatWasMade(t *testing.T) {
 	defer cancel()
 	go func() { _, _ = agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")) }()
 	eventually(t, "the long request", func() bool { model.mu.Lock(); defer model.mu.Unlock(); return model.saw != "" })
-	for n := range made {
+	for n := range pieces {
 		r <- fmt.Sprintf("piece-%02d.", n)
 	}
-	eventually(t, "the pieces to be made", func() bool { return len(r) == 0 })
-	time.Sleep(2500 * time.Millisecond) // polled while the agent is busy
 	finish()
+	eventually(t, "the task to end", func() bool { return len(s.Agent().Tasks()) == 0 })
 	close(model.free)
-	if err := s.Agent().WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -374,23 +371,32 @@ func TestABusyAgentIsToldAllThatWasMade(t *testing.T) {
 	model.mu.Lock()
 	saw := model.saw
 	model.mu.Unlock()
-	at := -1
-	for n := range made {
-		next := strings.Index(saw, fmt.Sprintf("piece-%02d.", n))
-		if next <= at {
-			t.Fatalf("piece %d is at %d, after one at %d: %d pieces told", n, next, at, strings.Count(saw, "piece-"))
-		}
-		at = next
+	if n := strings.Count(saw, "piece-"); n >= pieces {
+		t.Fatalf("the model was told of all %d pieces: the inbox dropped none, and the test shows nothing", n)
 	}
-	if strings.Contains(saw, "were dropped") {
-		t.Error("the model was told that events were dropped")
+	named := map[string]bool{}
+	for _, m := range regexp.MustCompile(`artifact \\"([^"\\]+)\\": its text comes in an a2a\.artifact event; agent_read shows it\.`).FindAllStringSubmatch(saw, -1) {
+		named[m[1]] = true
 	}
-	late := outputs(&agentturn.RunEnd{Items: came(s.Agent().State().Transcript, 0)})
 	// The answer so far is an artifact too.
-	if n := strings.Count(late[0], "\nartifact \""); n != made+1 {
-		t.Errorf("the result names %d artifacts, want %d:\n%s", n, made+1, late[0])
+	if len(named) != pieces+1 {
+		t.Errorf("the result the model reads names %d artifacts, want %d: %s", len(named), pieces+1, saw)
 	}
-	if n := strings.Count(late[0], "agent_read shows it."); n != made+1 {
-		t.Errorf("the result says of %d artifacts what shows them, want %d:\n%s", n, made+1, late[0])
+	tools := s.Agent().Config().ResolveTools(ctx)
+	read := tools[slices.IndexFunc(tools, func(tl agenttool.Tool) bool { return tl.Name() == daxa2a.AgentReadTool })]
+	at := taskID.FindStringSubmatch(callOutputs(openresponses.Request{Input: openresponses.Items(s.Agent().State().Transcript)})[0])[1]
+	res, err := read.Execute(ctx, agenttool.Call{ID: "r", Args: []byte(`{"agent":"painter","task":"` + at + `"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range pieces {
+		if piece := fmt.Sprintf("piece-%02d.", n); !strings.Contains(res.Output.Text, piece) {
+			t.Errorf("agent_read does not show %s", piece)
+		}
+	}
+	for id := range named {
+		if !strings.Contains(res.Output.Text, id) {
+			t.Errorf("agent_read does not show the artifact %s", id)
+		}
 	}
 }

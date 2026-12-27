@@ -149,7 +149,6 @@ func (c *hub) forget(m *mirror) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	delete(c.mirrors, m)
-	c.gone(m)
 }
 
 // mirrored are the mirrors still running.

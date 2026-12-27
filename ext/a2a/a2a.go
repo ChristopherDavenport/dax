@@ -40,7 +40,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -406,14 +405,7 @@ func New(o Options) extension.Extension {
 	// their reports waking the agent; a report is read in frameReport's
 	// words.
 	e.EventConsent = true
-	// The session's hub, once it has one.
-	var hub atomic.Pointer[hub]
-	e.FrameEvent = func(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
-		if h := hub.Load(); h != nil {
-			h.took(ev.ID)
-		}
-		return frameReport(tool, ev)
-	}
+	e.FrameEvent = frameReport
 	e.TaskWords = taskWords
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
@@ -458,7 +450,6 @@ func New(o Options) extension.Extension {
 		// A rule naming a tool that is gone says so.
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
-		hub.Store(h)
 		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for _, a := range remotes {
 			if a.err != nil {

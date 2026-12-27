@@ -954,9 +954,10 @@ no part in:
   that it waits for somebody. *Away* is not *unable*: under `-p`, where nobody
   will come, it is cancelled by policy at once;
 - events: the loop polls its server while a task of its is open, and gives each
-  event to the inbox of the call whose task it is of, no more at a time than the
-  inbox holds. The task ends for the loop once the last is in it, since
-  a2a-mcp's result does not repeat an artifact it told of;
+  event to the inbox of the call whose task it is of. The task ends for the loop
+  after one more poll, since a2a-mcp's result does not repeat an artifact it
+  told of. An inbox that is full drops one: the result has what the agent said,
+  and names each artifact and that `agent_read` shows it;
 - a task counts among the loop's messages being worked on, outlives the session,
   and is found again by its id (`agenttool.TaskResumer`).
 

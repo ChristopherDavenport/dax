@@ -106,8 +106,6 @@ type hub struct {
 	ending
 	// watches is the count of the watching peers' runs (peers_watch.go).
 	watches watchCount
-	// untaken are the agents' events on their way to a model (agents.go).
-	untaken
 
 	remotes []remotePeer
 

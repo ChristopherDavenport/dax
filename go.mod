@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
-	github.com/ChristopherDavenport/a2a-mcp v0.0.1
+	github.com/ChristopherDavenport/a2a-mcp v0.0.2
 	github.com/ChristopherDavenport/agentconsole v0.0.46
 	github.com/ChristopherDavenport/agentecosystem v0.0.10
 	github.com/ChristopherDavenport/agenteval v0.0.21
@@ -121,6 +121,3 @@ require (
 	google.golang.org/grpc v1.84.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
-
-// TEMPORARY: dropped when a2a-mcp v0.0.2 is out.
-replace github.com/ChristopherDavenport/a2a-mcp => ../a2a-mcp-findings

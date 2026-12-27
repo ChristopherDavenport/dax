@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -483,7 +482,7 @@ func (c *peerSet) agentTask(ctx context.Context, name string, t agenttool.Task, 
 	l.begin(c)
 	go func() {
 		<-t.Done()
-		l.end(c, m)
+		l.end(c)
 		c.forget(m)
 		close(h.done)
 	}()
@@ -505,18 +504,13 @@ type heardTask struct {
 // Done implements agenttool.Task.
 func (t heardTask) Done() <-chan struct{} { return t.done }
 
-// unheard is an event no call has: of a task the loop does not have yet, its
-// agent_send still returning, or of one whose call's inbox is full (untaken).
+// unheard is an event of a task the loop does not have yet, its agent_send
+// still returning, kept until then.
 type unheard struct {
 	ev    agenttool.EventOccurrence
 	d     agentEvent
 	until time.Time
 }
-
-// unheardFor is how long an event waits for that. An inbox empties when its
-// agent's next request is made, which a long command holds up; past it the
-// task's result still names what was made.
-const unheardFor = 10 * time.Minute
 
 // hearEvery is how often the loop asks what its agents said, while a task of
 // its own is open.
@@ -551,23 +545,12 @@ func (l *agentLink) poll(c *peerSet) bool {
 	return l.polling
 }
 
-// end hears once more, for the task of m, which has just ended, until its call
-// has all of it, and counts it out.
-func (l *agentLink) end(c *peerSet, m *mirror) {
-	for {
-		l.hearing.Lock()
-		l.hear(c)
-		if l.from == nil || l.ctx.Err() != nil || !slices.ContainsFunc(l.unheard, func(u unheard) bool { return c.atAgent(u.d.Agent, u.d.Task) == m }) {
-			l.open--
-			l.hearing.Unlock()
-			return
-		}
-		l.hearing.Unlock()
-		select {
-		case <-l.ctx.Done():
-		case <-time.After(hearEvery / 10):
-		}
-	}
+// end hears once more, for a task that has just ended, and counts it out.
+func (l *agentLink) end(c *peerSet) {
+	l.hearing.Lock()
+	defer l.hearing.Unlock()
+	l.hear(c)
+	l.open--
 }
 
 // again counts the events of m anew: the loop has sent to its task.
@@ -593,71 +576,20 @@ func (l *agentLink) hear(c *peerSet) {
 			}
 			p.Cursor, more = res.Cursor, res.HasMore
 			for _, ev := range res.Events {
-				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data}, until: time.Now().Add(unheardFor)}
+				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data}, until: time.Now().Add(callWait)}
 				if json.Unmarshal(ev.Data, &u.d) == nil {
 					l.unheard = append(l.unheard, u)
 				}
 			}
 		}
 	}
-	// Once one waits, those after it of the same task do.
-	waits := map[*mirror]bool{nil: true}
 	l.unheard = slices.DeleteFunc(l.unheard, func(u unheard) bool {
 		m := c.atAgent(u.d.Agent, u.d.Task)
-		if !waits[m] && c.full(m) {
-			waits[m] = true
+		if m != nil {
+			c.tell(m, u)
 		}
-		if waits[m] {
-			return time.Now().After(u.until)
-		}
-		c.tell(m, u)
-		return true
+		return m != nil || time.Now().After(u.until)
 	})
-}
-
-// untaken are the events given to a call's inbox that no request of its agent
-// has held yet, by id. An inbox of agentturn's has room for EventBound of them,
-// and past it drops one, and says so only with the next: so no more are given.
-type untaken struct {
-	untakenMu sync.Mutex
-	of        map[string]*mirror
-}
-
-// full says whether the inbox of m's call has no room.
-func (h *untaken) full(m *mirror) bool {
-	h.untakenMu.Lock()
-	defer h.untakenMu.Unlock()
-	n := 0
-	for _, of := range h.of {
-		if of == m {
-			n++
-		}
-	}
-	return n >= agentturn.EventBound
-}
-
-// gave notes that m's call was given the event id, and took that a request holds
-// it, which it does when the event is worded (extension.Extension.FrameEvent).
-func (h *untaken) gave(m *mirror, id string) {
-	h.untakenMu.Lock()
-	defer h.untakenMu.Unlock()
-	if h.of == nil {
-		h.of = map[string]*mirror{}
-	}
-	h.of[id] = m
-}
-
-// gone drops what m's call was given: it takes no more.
-func (h *untaken) gone(m *mirror) {
-	h.untakenMu.Lock()
-	defer h.untakenMu.Unlock()
-	maps.DeleteFunc(h.of, func(_ string, of *mirror) bool { return of == m })
-}
-
-func (h *untaken) took(id string) {
-	h.untakenMu.Lock()
-	defer h.untakenMu.Unlock()
-	delete(h.of, id)
 }
 
 // agentEvent is the data of an event of an agent's (a2a-mcp's), with what dax
@@ -679,7 +611,9 @@ type agentEvent struct {
 const maxReports = 32
 
 // tell puts u in the inbox of m's call, whose task it is of. One too large for
-// the inbox goes without its text.
+// the inbox goes without its text. An inbox that is full, its agent in a long
+// request, drops one and is no error (agentturn's EventBound): the task's result
+// has what the agent said, and names each artifact and what shows it.
 func (c *peerSet) tell(m *mirror, u unheard) {
 	if m.told++; m.inbox == nil || m.told > maxReports {
 		return
@@ -689,7 +623,6 @@ func (c *peerSet) tell(m *mirror, u unheard) {
 		return m.inbox.Emit(m.rec, u.ev)
 	}
 	u.d.Last = m.told == maxReports
-	c.gave(m, u.ev.ID)
 	err := emit()
 	if errors.Is(err, agentturn.ErrEventTooLarge) {
 		u.d.Text, u.d.Omitted = "", len(u.d.Text)
@@ -697,7 +630,6 @@ func (c *peerSet) tell(m *mirror, u unheard) {
 	}
 	if err != nil {
 		// The inbox is closed for good: its agent has ended.
-		c.took(u.ev.ID)
 		c.env.Log("agent %s: an event of its task %s was not taken: %v", m.peer, foreign.ID(u.d.Task), err)
 	}
 }

@@ -84,11 +84,9 @@ func TestWhatACallIsToldOfItsTask(t *testing.T) {
 	}
 	for round := range 2 {
 		for i := range maxReports + 3 {
-			id := fmt.Sprintf("%d-%d", round, i)
-			if !tell(id, "t1", "x") {
+			if !tell(fmt.Sprintf("%d-%d", round, i), "t1", "x") {
 				t.Fatal("an event of the task is not taken")
 			}
-			h.took(id) // a request holds it
 		}
 		if len(sink.events) != maxReports*(round+1) {
 			t.Fatalf("round %d: told %d events, want %d a round", round, len(sink.events), maxReports)
@@ -105,7 +103,6 @@ func TestWhatACallIsToldOfItsTask(t *testing.T) {
 	// One too large for the inbox names what has its text.
 	sink.events = nil
 	tell("large", "t1", strings.Repeat("é", 200<<10))
-	h.took("large")
 	if len(sink.events) != 1 {
 		t.Fatal("a large event was lost")
 	}
@@ -119,19 +116,7 @@ func TestWhatACallIsToldOfItsTask(t *testing.T) {
 			t.Errorf("a large event: %q (%v), %d bytes", f.About, ok, len(f.Text))
 		}
 	}
-	// What no request holds yet is at most what the inbox has room for.
 	l.again(m)
-	sink.events = nil
-	for i := range agentturn.EventBound + 1 {
-		if got := tell(fmt.Sprint("busy", i), "t1", "x"); got != (i < agentturn.EventBound) {
-			t.Errorf("event %d of a busy agent given: %v", i+1, got)
-		}
-	}
-	h.took("busy3")
-	if !tell("busy-more", "t1", "x") || len(sink.events) != agentturn.EventBound+1 {
-		t.Errorf("%d events given, want one more once a request held one", len(sink.events))
-	}
-	h.gone(m)
 	// A call with no inbox is told nothing, and the event is not kept for it.
 	m.inbox = nil
 	if !tell("none", "t1", "x") {
