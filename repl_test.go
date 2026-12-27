@@ -540,53 +540,103 @@ func waitIn(t *testing.T, w *syncBuf, sub string) {
 	}
 }
 
-// A line typed before a question was shown does not answer it: a steer
-// such as "yes, also fix the tests" typed while a sub-agent's call was
-// being asked about must not approve a call nobody saw. It goes on as a
-// message, and the question waits for a line typed after it. The REPL
-// is kept busy (a !sleep) while the question arrives and the line is
-// typed, so both are waiting when it looks.
-// Serial: the line has half a second to answer the question wrongly, which
-// under load it might not reach.
+// A line typed before a question was there to read is no answer to it: a yes
+// meant for something else must not approve a call nobody saw. It goes on as a
+// message, and the question waits for a line typed after it. The line comes
+// while the REPL is busy, with a ! command, as the question arrives; or while it
+// writes the question.
 func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
-	ctx := context.Background()
-	m := &steps{
-		parent: askPeer("write the file"),
-		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
-	}
-	sess, dir := printSession(t, ctx, m)
-	pr, pw := io.Pipe()
-	out := &syncBuf{}
-	f := &replFront{info: frontInfo{Name: "dax"}, in: bufio.NewScanner(pr), out: out}
-	done := make(chan error, 1)
-	go func() { done <- f.Run(ctx, sess) }()
-	waitIn(t, out, "> ")
-	// Subscribed after the REPL, so it has taken the question in (not
-	// shown it) when the line is typed.
-	var busy, typed sync.Once
-	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-		switch e := ev.(type) {
-		case *agentturn.ToolStart:
-			if e.Name == daxa2a.AgentSendTool {
-				busy.Do(func() { go pw.Write([]byte("!sleep 1\n")) })
+	t.Parallel()
+	const early = "yes, also fix the tests\n"
+	for name, busy := range map[string]bool{"while the REPL is busy": true, "while the question is written": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			sess, dir := printSession(t, ctx, &steps{
+				parent: askPeer("write the file"),
+				child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
+			})
+			pr, pw := io.Pipe()
+			out := &syncBuf{}
+			f := &replFront{info: frontInfo{Name: "dax"}, in: bufio.NewScanner(pr), out: out}
+			_, read := f.readLines()
+			// typed has the line read before it returns.
+			typed := func() {
+				was := read.Load()
+				_, _ = pw.Write([]byte(early))
+				comesTrue(t, "the line to be read", func() bool { return read.Load() > was })
 			}
-		case *agentturn.Question:
-			typed.Do(func() { go pw.Write([]byte("yes, also fix the tests\n")) })
+			began, gate := filepath.Join(dir, "began"), filepath.Join(dir, "gate")
+			if !busy {
+				f.out = &onceWriting{Writer: out, text: "? allow write", then: typed}
+			}
+			done := make(chan error, 1)
+			go func() { done <- f.Run(ctx, sess) }()
+			waitIn(t, out, "> ")
+			// Subscribed after the REPL, which has taken an event in, and not acted
+			// on it, when this is given it.
+			var once, asked sync.Once
+			defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+				switch e := ev.(type) {
+				case *agentturn.ToolStart:
+					if busy && e.Name == daxa2a.AgentSendTool {
+						once.Do(func() {
+							_, _ = pw.Write([]byte("!touch began; while [ ! -e gate ]; do sleep 0.02; done\n"))
+							comesTrue(t, "the command", func() bool { _, err := os.Stat(began); return err == nil })
+						})
+					}
+				case *agentturn.Question:
+					if busy {
+						asked.Do(func() {
+							typed()
+							if err := os.WriteFile(gate, nil, 0o600); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+				}
+				return nil
+			})()
+			_, _ = pw.Write([]byte("go\n"))
+			waitIn(t, out, "[typed before the question: ")
+			waitIn(t, out, "? allow write")
+			pw.Close()
+			select {
+			case <-done:
+			case <-time.After(patience):
+				t.Fatal("the REPL did not end")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "NEVER")); err == nil {
+				t.Fatalf("a line typed before the question approved the call:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// comesTrue waits for ok, on any goroutine.
+func comesTrue(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(patience); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Errorf("waited too long for %s", what)
+			return
 		}
-		return nil
-	})()
-	pw.Write([]byte("go\n"))
-	waitIn(t, out, "? allow write")
-	time.Sleep(500 * time.Millisecond)
-	pw.Close()
-	select {
-	case <-done:
-	case <-time.After(patience):
-		t.Fatal("the REPL did not end")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "NEVER")); err == nil {
-		t.Fatalf("a line typed before the question approved the call:\n%s", out.String())
+}
+
+// onceWriting runs then, once, before it writes what holds text.
+type onceWriting struct {
+	io.Writer
+	text string
+	then func()
+	once sync.Once
+}
+
+func (w *onceWriting) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), w.text) {
+		w.once.Do(w.then)
 	}
+	return w.Writer.Write(b)
 }
 
 // What the person types at the REPL is recorded as their words (format
