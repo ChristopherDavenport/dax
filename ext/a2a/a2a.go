@@ -437,13 +437,14 @@ func New(o Options) extension.Extension {
 		}
 		// The cards are fetched at once; what each found is said in
 		// the config's order.
-		remotes := make([]remotePeer, len(o.Remotes))
+		remotes := make([]*entry, len(o.Remotes))
 		var wg sync.WaitGroup
 		for i, r := range o.Remotes {
 			wg.Go(func() {
-				a := remotePeer{r: r}
-				a.client, a.card, a.err = dial(context.Background(), r, timeout, o.transport)
-				remotes[i] = a
+				base, _ := url.Parse(r.URL) // checked
+				e := &entry{name: r.Name, at: origin(base), kept: true}
+				e.client, e.card, e.err = dial(context.Background(), r, timeout, o.transport)
+				remotes[i] = e
 			})
 		}
 		wg.Wait()
@@ -451,9 +452,9 @@ func New(o Options) extension.Extension {
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
 		h.noCreate, h.creates = o.NoCreate, o.creates()
-		for _, a := range remotes {
-			if a.err != nil {
-				env.Log("[peer %s not offered: %v]", a.r.Name, a.err)
+		for _, e := range remotes {
+			if e.err != nil {
+				env.Log("[peer %s not offered: %v]", e.name, e.err)
 			}
 		}
 		h.remotes = remotes
@@ -465,15 +466,13 @@ func New(o Options) extension.Extension {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", Name, err)
 		}
-		if len(o.Remotes) > 0 {
-			ctx, cancel := context.WithTimeout(context.Background(), closeWait)
-			defer cancel()
-			agentic, err := h.listedAgentTools(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", Name, err)
-			}
-			offered = append(offered, agentic...)
+		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+		defer cancel()
+		agentic, err := h.listedAgentTools(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", Name, err)
 		}
+		offered = append(offered, agentic...)
 		return []agentkit.Option{agentkit.WithTools(offered...)}, nil
 	}
 	return e

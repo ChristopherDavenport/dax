@@ -51,7 +51,7 @@ func (c *peerSet) remember(spawned []string) {
 			continue
 		}
 		p.mu.Lock()
-		p.contexts[label] = id
+		p.contexts[label], p.recorded[label] = id, true
 		p.mu.Unlock()
 	}
 }
@@ -60,10 +60,10 @@ func (c *peerSet) remember(spawned []string) {
 func peerArg(args json.RawMessage) (string, error) { return namedArg(args, peerField) }
 
 // namedArg is the string a call's argument field names a peer or an agent in,
-// "" for none. A key that is field or files in another case is refused: the
-// tool's decoder would take it as that, and the call's claim would have read
-// none.
-func namedArg(args json.RawMessage, field string) (string, error) {
+// "" for none. A key that is field, files or one of others in another case is
+// refused: the tool's decoder would take it as that, and what the call claims,
+// or may name, would have been read without it.
+func namedArg(args json.RawMessage, field string, others ...string) (string, error) {
 	if len(bytes.TrimSpace(args)) == 0 {
 		return "", nil
 	}
@@ -72,7 +72,7 @@ func namedArg(args json.RawMessage, field string) (string, error) {
 		return "", nil // not an object: the tool's decoder refuses it
 	}
 	for k := range m {
-		for _, f := range []string{field, filesField} {
+		for _, f := range append([]string{field, filesField}, others...) {
 			if k != f && strings.EqualFold(k, f) {
 				return "", fmt.Errorf("argument %q is %q in another case; write it once, as %q", k, f, f)
 			}

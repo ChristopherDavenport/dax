@@ -1540,11 +1540,10 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 	}
 }
 
-// An escalated call nobody answers (the person cancels the question) is
-// refused by nobody in the person's place: the served agent's task goes on
-// waiting, the caller's call ends saying that it waits for an approval,
-// which no tool of the model's gives, and the person is asked once.
-func TestAnEscalatedCallNobodyAnswersIsLeftWaiting(t *testing.T) {
+// An escalated call whose question the person puts away is refused, as by a no:
+// the served agent goes on without it, the caller's model reads its answer, and
+// the person is asked once.
+func TestAnEscalatedCallWhoseQuestionIsPutAwayIsRefused(t *testing.T) {
 	s := startServeFront(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, nil, func(f *serveFront) {
 		f.a2a, f.a2aEscalate, f.a2aDir = true, true, t.TempDir()
 	})
@@ -1576,12 +1575,12 @@ func TestAnEscalatedCallNobodyAnswersIsLeftWaiting(t *testing.T) {
 		t.Errorf("the caller's person was asked %d times, want once:\n%s", len(asked), strings.Join(asked, "\n"))
 	}
 	for whose, got := range map[string]string{"the caller's call answered": sendOutput(t, caller), "the caller's model read": m.text()} {
-		if !strings.Contains(got, " input-required; ") || !strings.Contains(got, "It waits for an approval or a sign-in. These tools do not give one.") {
-			t.Errorf("%s %q, want the task waiting for an approval nobody gave", whose, got)
+		if !strings.Contains(got, " completed; ") || strings.Contains(got, "It waits for an approval") {
+			t.Errorf("%s %q, want the work gone on without the call", whose, got)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
-		t.Error("the call nobody answered ran")
+		t.Error("the call nobody allowed ran")
 	}
 	listed, err := agent.List(t.Context(), s.rig.o.Root, s.rig.dir)
 	if err != nil {
@@ -1599,8 +1598,8 @@ func TestAnEscalatedCallNobodyAnswersIsLeftWaiting(t *testing.T) {
 		got = append(got, decisions(sess)...)
 	}
 	t.Logf("the served side's decisions: %q", got)
-	if slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
-		t.Errorf("the served side's decisions %q: the call was refused in the person's place", got)
+	if !slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "refused this call") }) {
+		t.Errorf("the served side's decisions %q, want the call refused", got)
 	}
 }
 

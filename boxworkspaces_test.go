@@ -666,17 +666,21 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
 	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","workspace":"w"}`})
-	during := ""
+	during := map[string]string{}
 	r.m.returning = func() error {
-		send, _ := r.env.Tool("peer_send")
-		res, err := send.Execute(context.Background(), agenttool.Call{ID: "during", Args: json.RawMessage(`{"peer":"p","input":"go"}`)})
-		during = fmt.Sprint(res.Output.Text, err)
+		for tool, args := range map[string]string{"peer_send": `{"peer":"p","input":"go"}`, "agent_send": `{"agent":"p","input":"go"}`} {
+			send, _ := r.env.Tool(tool)
+			res, err := send.Execute(context.Background(), agenttool.Call{ID: "during", Args: json.RawMessage(args)})
+			during[tool] = fmt.Sprint(res.Output.Text, err)
+		}
 		return errors.New("boom")
 	}
 	closed := strings.Join(r.run(t, [2]string{"workspace_close", `{"name":"w"}`}), "\n")
 	r.m.returning = nil
-	if !strings.Contains(during, "its workspace w has ended or is being closed") {
-		t.Errorf("a send during the return: %q", during)
+	for _, tool := range []string{"peer_send", "agent_send"} {
+		if !strings.Contains(during[tool], "its workspace w has ended or is being closed") {
+			t.Errorf("%s during the return: %q", tool, during[tool])
+		}
 	}
 	if got := strings.Join(r.run(t, [2]string{"peers", `{"name":"p"}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "in the workspace w") {
 		t.Errorf("a close that failed answered %q, and peers then %q", closed, got)

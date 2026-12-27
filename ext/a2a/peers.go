@@ -378,6 +378,14 @@ type peer struct {
 	// (peers_watch.go).
 	unopened map[string]string
 	cursors  map[string]*agentturn.MemoryCursors
+	// entry is the peer as an agent of its loop's set, tasks the tasks its
+	// executor named to the loop, with the context of each, and working how many
+	// messages of agent_send it is at work on (peers_ids.go).
+	// recorded are the labels of the conversations its loop's record has.
+	entry    *entry
+	tasks    map[string]string
+	recorded map[string]bool
+	working  int
 	// tools are the peer's conversations, by label: one tools/a2a tool
 	// each, bound to the conversation's context ID once it is known;
 	// contexts are those IDs.
@@ -415,7 +423,7 @@ func (c *peerSet) newPeer(name string) *peer {
 	stop, end := context.WithCancel(context.Background())
 	return &peer{c: c, name: name, holder: &extension.Holder{},
 		unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{},
-		tools: map[string]agenttool.Tool{}, contexts: map[string]string{},
+		tools: map[string]agenttool.Tool{}, contexts: map[string]string{}, tasks: map[string]string{}, recorded: map[string]bool{},
 		turns: map[string]chan struct{}{}, since: map[string]time.Time{},
 		flights: map[string]*flight{}, flown: map[string]chan struct{}{},
 		stop: stop, endRuns: end}
@@ -866,7 +874,6 @@ func (c *peerSet) instance(ctx context.Context, kit *agentkit.Kit, d Definition)
 	if err != nil {
 		return nil, err
 	}
-	p.where, p.detail = "yours, given to you, in this session", ""
 	if d.Workspace != "" {
 		c.env.Workspaces().Occupy(d.Workspace, "a peer of a peer", p.atWork)
 	}
@@ -983,6 +990,13 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	if d.Workdir != "" {
 		p.detail += "; working directory " + d.Workdir
 	}
+	if d.given {
+		// Of one it was given, a peer is not told what it was established with.
+		p.where, p.detail = "yours, given to you, in this session", ""
+	}
+	if p.entry, err = p.join(ctx, d); err != nil {
+		return nil, fmt.Errorf("serving %s: %w", d.Name, err)
+	}
 	return p, nil
 }
 
@@ -1061,7 +1075,7 @@ func (c *peerSet) serve(ctx context.Context, kit *agentkit.Kit, d Definition, cf
 		fronta2a.WithHoldForWatches(),
 		// A conversation is read from its child session when nothing in
 		// memory holds it, which is the case after a resume.
-		fronta2a.WithConversationStore(&recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, c: c}),
+		fronta2a.WithConversationStore(&recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, p: p}),
 		// Escalation needs a principal for each request. The handler is
 		// reachable from this process alone, through the client below,
 		// so every request is the session's: no scheme, no token.
@@ -1112,14 +1126,31 @@ func peerConsent(consent func(context.Context, agentturn.ConsentCall) string) fu
 // waits on are the MemoryStore's and are in memory alone.
 type recordedConversations struct {
 	*fronta2a.MemoryStore
-	c *peerSet
+	p *peer
 
 	mu   sync.Mutex
 	read map[string]bool
 }
 
-// Load is the conversation in memory, else the one on the record.
+// errNotServed is what a peer says of a context that is not one of its own: no
+// more than of one there is none of.
+var errNotServed = fmt.Errorf("%w: there is no such conversation here", a2a.ErrTaskNotFound)
+
+// serves says whether contextID is of a conversation of this peer's, of its name
+// and its generation. It is the executor's own check, whatever let the ID
+// through: a context ID is a spawn ID of the record, which links other peers'
+// sessions, a closed one's of the same name, and the memory pass's.
+func (p *peer) serves(contextID string) bool {
+	name, gen, _, ok := ParseSpawnID(contextID)
+	return ok && name == p.name && gen == p.gen
+}
+
+// Load is the conversation in memory, else the one on the record, and
+// errNotServed for one the peer does not serve.
 func (s *recordedConversations) Load(ctx context.Context, contextID string) (agentturn.Transcript, error) {
+	if !s.p.serves(contextID) {
+		return nil, errNotServed
+	}
 	t, err := s.MemoryStore.Load(ctx, contextID)
 	if err != nil || t != nil {
 		return t, err
@@ -1164,6 +1195,7 @@ func (s *recordedConversations) Owner(ctx context.Context, key string) (string, 
 	if !isContext {
 		return "", false, nil
 	}
+	// Load refuses one the peer does not serve.
 	if t, err := s.Load(ctx, id); err != nil || len(t) == 0 {
 		return "", false, err
 	}
@@ -1177,7 +1209,7 @@ func (s *recordedConversations) Owner(ctx context.Context, key string) (string, 
 // ID (a conversation of a branch the session left), or the child has no
 // session yet.
 func (s *recordedConversations) recorded(ctx context.Context, contextID string) (agentturn.Transcript, error) {
-	rec, sid := s.c.where(ctx)
+	rec, sid := s.p.c.where(ctx)
 	if rec == nil {
 		return nil, nil
 	}
@@ -1354,7 +1386,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		// The call's context is kept until the message is answered and no
 		// task of the conversation is left, which is when the turn is given
 		// back.
-		rest, turnDone := p.startedBy(ctx, label), done
+		rest, turnDone := p.startedBy(ctx, p.choose(label)), done
 		done = func() {
 			rest()
 			turnDone()
@@ -1396,7 +1428,7 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			<-res.Task.Done()
 			p.land(label)
 			c.forget(m)
-			p.landed(label, res.Task)
+			p.landed(p.choose(label), res.Task)
 			done()
 		}()
 		return res, nil

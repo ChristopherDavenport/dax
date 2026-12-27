@@ -208,11 +208,6 @@ func (c *hub) close() {
 	case <-ctx.Done():
 		c.env.Log("created peers: runs still going %v after the session's close asked them to end", closeWait)
 	}
-	// The runs over, so their aborts have reached the agents: the loops' ways
-	// to them close, which cancels nothing there.
-	for _, set := range sets {
-		set.closeAgents()
-	}
 	for _, m := range mirrors {
 		select {
 		case <-m.task.Done():
@@ -223,6 +218,12 @@ func (c *hub) close() {
 			c.env.Log("peer %s: recording the end of the task %s: %v", m.peer, m.task.ID(), err)
 		}
 		c.tellClosed(m)
+	}
+	// The runs over, so their aborts have reached the agents, and the ends of
+	// what was cancelled heard, for which the link is needed: the loops' ways to
+	// the agents close, which cancels nothing there.
+	for _, set := range sets {
+		set.closeAgents()
 	}
 }
 
@@ -267,10 +268,15 @@ func (c *hub) tellClosed(m *mirror) {
 	// The header is outside the markers: the call's ID is a model's and the
 	// task's may be a remote agent's, so each is quoted, and cut so that
 	// the header's own cut keeps what it says.
+	header := fmt.Sprintf("The task of the conversation %s of the peer %s (call %s, task %s) ended when the session closed, and its answer was not delivered. %s.",
+		m.label, m.peer, quotedID(m.call), quotedID(m.task.ID()), kept)
+	if m.link != nil {
+		header = fmt.Sprintf("The task of the agent %s in the context %s (call %s) ended when the session closed, and its answer was not delivered. The context is kept: go on with it by %s.",
+			m.peer, quotedID(m.label), quotedID(m.call), AgentSendTool)
+	}
 	err := c.env.Deliver(extension.Delivery{
 		Trigger: agentturn.CalleeTrigger(m.call, m.task.ID()),
-		Header: fmt.Sprintf("The task of the conversation %s of the peer %s (call %s, task %s) ended when the session closed, and its answer was not delivered. %s.",
-			m.label, m.peer, quotedID(m.call), quotedID(m.task.ID()), kept),
+		Header:  header,
 		Payload: "cancelled: " + agentturn.CancelReasonSessionClosed,
 	})
 	if err != nil {
@@ -296,8 +302,12 @@ func quotedID(id string) string {
 // with an agent of its own seeded from the executor's conversation
 // store, continues it. A session that records nothing runs the peer
 // unrecorded. The run is counted and its context ends with the session
-// (close).
+// (close). A conversation the peer does not serve is refused before the record
+// is asked for it (serves).
 func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent) (context.Context, func(), error) {
+	if !p.serves(contextID) {
+		return nil, nil, errNotServed
+	}
 	kit := p.c.env.Kit()
 	if kit == nil {
 		return nil, nil, errors.New("the session is not built")

@@ -288,7 +288,7 @@ func (p *peer) talking() bool {
 			return true
 		}
 	}
-	return len(p.flights) > 0 || len(p.since) > 0
+	return len(p.flights) > 0 || len(p.since) > 0 || p.working > 0
 }
 
 // beginClose marks the peer closing, which no send gets past, unless it is working and
@@ -377,11 +377,17 @@ func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 	return true
 }
 
-// finishClose ends what is left of a peer that is out of the set: its executor, the
+// finishClose ends what is left of a peer that is out of the set, whose work is over:
+// its place among the loop's agents, its executor, the
 // loops its conversations were, and its record, which says it was closed.
 func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer cancel()
+	c.agentsMu.Lock()
+	if c.link != nil {
+		c.link.leave(p.entry)
+	}
+	c.agentsMu.Unlock()
 	p.mu.Lock()
 	labels := make([]string, 0, len(p.contexts))
 	for l := range p.contexts {

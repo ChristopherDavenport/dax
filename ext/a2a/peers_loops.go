@@ -107,7 +107,7 @@ type hub struct {
 	// watches is the count of the watching peers' runs (peers_watch.go).
 	watches watchCount
 
-	remotes []remotePeer
+	remotes []*entry
 
 	// origins are the contexts of the calls that last sent to each
 	// created peer's conversation, by the owner its runs carry
@@ -314,7 +314,7 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 	// The configured agents' names are taken: no created peer has one. A
 	// caller's loop reaches none of them, and may.
 	for _, a := range c.configuredFor() {
-		c.reserved[a.r.Name] = true
+		c.reserved[a.name] = true
 	}
 	// The peers the loop was given, their names taken; one the config names
 	// by now is the configured one's.
@@ -449,17 +449,17 @@ func (h *hub) waiting(owners []string) bool {
 	return slices.ContainsFunc(owners, func(o string) bool { return h.originWaits[o] })
 }
 
-// landed runs when the conversation label of p's task, t, ended: a task
+// landed runs when the task of p's conversation contextID, t, ended: a task
 // cancelled ends the loop the conversation was, with the peers it
 // created.
-func (p *peer) landed(label string, t agenttool.Task) {
+func (p *peer) landed(contextID string, t agenttool.Task) {
 	if t == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
-		p.c.endLoop(ctx, p.c.ownerOf(p.choose(label)))
+		p.c.endLoop(ctx, p.c.ownerOf(contextID))
 	}
 }
 
@@ -512,20 +512,23 @@ func (h *hub) resumeCall(ctx context.Context, started agenttool.Background) (age
 }
 
 // startedBy notes the context of the call that sends to the
-// conversation label, without its cancellation, for the run the message
+// conversation contextID, without its cancellation, for the run the message
 // starts (originOf) and for the questions the peer's calls put up
-// (asking). rest gives up the send's hold on it, once the message is
-// answered and no task of the conversation is left (originHolds,
-// originWaits).
-func (p *peer) startedBy(ctx context.Context, label string) (rest func()) {
+// (asking). Work that goes on in the conversation is the call's that began it,
+// and stays that call's: a later one changes nothing. rest gives up the send's
+// hold on it, once the message is answered and no task of the conversation is
+// left (originHolds, originWaits).
+func (p *peer) startedBy(ctx context.Context, contextID string) (rest func()) {
 	o := context.WithoutCancel(ctx)
-	owner := p.c.ownerOf(p.choose(label))
+	owner := p.c.ownerOf(contextID)
 	p.c.originMu.Lock()
 	defer p.c.originMu.Unlock()
 	if p.c.origins == nil {
 		p.c.origins = map[string]context.Context{}
 	}
-	p.c.origins[owner] = o
+	if p.c.originHolds[owner] == 0 {
+		p.c.origins[owner] = o
+	}
 	p.c.holdLocked(owner)
 	return func() { p.c.restOrigin(owner) }
 }

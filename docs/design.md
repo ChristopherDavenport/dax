@@ -951,8 +951,9 @@ no part in:
   to the server in memory, so nothing recorded holds the bytes;
 - an approval: `Options.Approve` asks through the elicitor of the loop, on the
   context of the `agent_send` call whose task it is, marked as a held task's so
-  that it waits for somebody. *Away* is not *unable*: under `-p`, where nobody
-  will come, it is cancelled by policy at once;
+  that it waits for somebody. *Away* is not *unable*: where nobody will come (`-p`, a
+  caller's conversation with no view) the agent is sent a refusal at once, and
+  goes on without the call;
 - events: the loop polls its server while a task of its is open, and gives each
   event to the inbox of the call whose task it is of. The task ends for the loop
   after one more poll, since a2a-mcp's result does not repeat an artifact it

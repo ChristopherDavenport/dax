@@ -211,13 +211,21 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 	}
 }
 
+// viaAgent is viaPeer with agent_send.
+func viaAgent() [][2]string {
+	return [][2]string{viaPeer()[0], {"agent_send", `{"agent":"scout","input":"look"}`}}
+}
+
 func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		set  string
+		via  [][2]string
 	}{
-		{"bash under /mode bypassPermissions", policy.ModeBypass},
-		{"bash under /mode acceptEdits", policy.ModeAcceptEdits},
+		{"bash under /mode bypassPermissions", policy.ModeBypass, viaPeer()},
+		{"bash under /mode acceptEdits", policy.ModeAcceptEdits, viaPeer()},
+		{"by agent_send, bash under /mode bypassPermissions", policy.ModeBypass, viaAgent()},
+		{"by agent_send, bash under /mode acceptEdits", policy.ModeAcceptEdits, viaAgent()},
 	} {
 		for _, view := range []bool{true, false} {
 			name := tc.name + ", no view"
@@ -225,7 +233,7 @@ func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 				name = tc.name + ", a view declines"
 			}
 			t.Run(name, func(t *testing.T) {
-				m := &steps{parent: viaPeer(), child: [][2]string{{"bash", `{"command":"touch PEER"}`}}}
+				m := &steps{parent: tc.via, child: [][2]string{{"bash", `{"command":"touch PEER"}`}}}
 				rig := startRig(t, m, peerRules, nil, nil, false)
 				if _, err := rig.sess.SetMode(t.Context(), tc.set); err != nil {
 					t.Fatal(err)
@@ -244,6 +252,10 @@ func TestAnA2ACallersPeerIsNotUnderTheUsersMode(t *testing.T) {
 				}
 				if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
 					t.Errorf("PEER was made: the caller's peer's call ran under the person's mode")
+				}
+				// Refused with nobody to ask, the agent goes on and reads so.
+				if got := m.sawInChild(); tc.via[1][0] == "agent_send" && !view && !strings.Contains(got, "nobody can be asked to allow this call") {
+					t.Errorf("the caller's agent read %q", got)
 				}
 				if asked := v.questions(); view && len(asked) != 1 {
 					t.Errorf("the view was asked %q, want the call", asked)

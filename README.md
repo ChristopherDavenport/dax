@@ -748,8 +748,8 @@ does not know the answer.
   `--a2a-escalate` does) is put to you, naming the agent and saying which
   words are its own ([Questions and approvals](#questions-and-approvals)).
   "Always" is not offered: its tools are not yours. With nobody there it
-  waits for you, and under `-p` the call ends saying that the task waits
-  for an approval. No tool gives one, so the way out is `agent_cancel`.
+  waits for you. Under `-p`, where nobody will come, it is refused at once,
+  and the agent goes on without the call.
 - **Interrupting a run** cancels at the agent the tasks that run began, and
   no earlier run's. **Closing the session** cancels nothing there: a task
   goes on, one that waits on a question or an approval is left waiting, and
@@ -3706,9 +3706,8 @@ dax serve --a2a --listen 127.0.0.1:7878
   the turn refuses the calls held beside it. A dax calling with dax-a2a answers such a call: you are asked
   about the remote's call, naming the call, the remote's reason and the
   agent, and your approval, or your refusal with its note, goes back on
-  the same task; with nobody there to answer it waits, or under `-p` its
-  call ends saying that the task waits for an approval, and nothing is
-  refused in your place.
+  the same task; with nobody there to answer it waits, or under `-p`,
+  where nobody will come, the call is refused and the task goes on.
 
 To call it from another dax, name it in `peers` of that dax's config,
 with the A2A token in a variable:

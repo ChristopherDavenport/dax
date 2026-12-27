@@ -409,28 +409,31 @@ func (forger) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q even
 func (forger) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
 
 // A held permission, an agent's or a created peer's two levels down, with
-// nobody to answer it: where nobody will come (-p) it is cancelled by the
-// harness at once, the call does not run and the work ends saying that it waits;
-// where somebody may (nobody answers yet) it waits.
+// nobody to answer it: where nobody will come (-p) it is refused at once, by
+// policy, and the work goes on without the call; where somebody may (nobody
+// answers yet) it waits. peer_send still leaves the task waiting under -p.
 func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		oneShot bool
 		peers   bool
+		send    func(name, input string) [2]string
 		says    string
 	}{
-		{"an agent's, -p", true, false, "It waits for an approval or a sign-in."},
-		{"an agent's, nobody yet", false, false, ""},
-		{"a peer's peer's, -p", true, true, "[waiting on: bash "},
-		{"a peer's peer's, nobody yet", false, true, ""},
+		{"an agent's, -p", true, false, nil, "nobody can be asked to allow this call, so it was not allowed"},
+		{"an agent's, nobody yet", false, false, nil, ""},
+		{"a peer's peer's, -p", true, true, sendCall, "[waiting on: bash "},
+		{"a peer's peer's, nobody yet", false, true, sendCall, ""},
+		{"a made agent's made agent's, -p", true, true, sendAgent, "nobody can be asked to allow this call, so it was not allowed"},
+		{"a made agent's made agent's, nobody yet", false, true, sendAgent, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newAsker(t, "paint")
 			model := &onceScript{calls: map[string][][2]string{"main": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}}
 			if tc.peers {
 				model.calls = map[string][][2]string{
-					"main": {made("ay", "A", `,"tools":["peer_create","peer_send","bash"]`), sendCall("ay", "go")},
-					"A":    {made("bee", "B", `,"tools":["bash"]`), sendCall("bee", "go")},
+					"main": {made("ay", "A", `,"tools":["peer_create","peer_send","agent_send","bash"]`), tc.send("ay", "go")},
+					"A":    {made("bee", "B", `,"tools":["bash"]`), tc.send("bee", "go")},
 					"B":    {{"bash", `{"command":"touch x"}`}},
 				}
 			}
