@@ -31,6 +31,8 @@ type giving struct {
 	sent string
 	// answer has painter answer, and fail has ay's model fail once.
 	answer, fail chan struct{}
+	// lingers is how long ay's own painter takes to stop once it is cancelled.
+	lingers time.Duration
 }
 
 // givesOn makes one, configured or made, and waits until ay's record says that the work
@@ -65,6 +67,7 @@ func givesOn(t *testing.T, configured bool, edit ...func(*agent.Options)) *givin
 			select {
 			case <-g.answer:
 			case <-ctx.Done():
+				time.Sleep(g.lingers)
 				return ctx.Err()
 			}
 		case role == "A" && len(outs) > 0 && strings.Contains(outs[len(outs)-1], handedBack) && !over:
@@ -117,6 +120,21 @@ func (g *giving) end(t *testing.T, how string) string {
 	}
 	rest(t, g.s)
 	return lateOf(g.s, g.sent)
+}
+
+// The end of work that takes a while to stop is on the record of the agent that gave it:
+// the way to the agent that works is not closed before it has ended.
+func TestTheEndOfWorkThatStopsSlowlyIsOnTheRecord(t *testing.T) {
+	t.Parallel()
+	g := givesOn(t, false)
+	g.lingers = 500 * time.Millisecond
+	g.end(t, "cancel")
+	if ay := g.ay(t); !strings.Contains(ay, `"reason":"cancelled: the task of the agent that began it ended"`) {
+		t.Errorf("ay's record does not say why the work it gave ended:\n%s", ay)
+	}
+	if got := g.painted(t); got != "interrupted" {
+		t.Errorf("the painter's run is %q, want it interrupted", got)
+	}
 }
 
 // painted is the state of the one task of ay's own painter, read on its record.
