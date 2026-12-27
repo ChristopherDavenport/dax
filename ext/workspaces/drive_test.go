@@ -8,6 +8,7 @@ package workspaces_test
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,13 @@ import (
 
 // sentTo is in the output of an agent_send that handed its message to a task.
 const sentTo = "The answer follows when the task ends or waits."
+
+// making and closing begin what a call that makes or closes a workspace returns,
+// in the place of its result, which follows as a message's answer does.
+const (
+	making  = "Making the workspace "
+	closing = "Closing the workspace "
+)
 
 // lateSend is an agent_send's late result as its frame words it: the call, and
 // what it holds.
@@ -59,9 +67,10 @@ func sentInput(req openresponses.Request) (openresponses.Items, error) {
 	return out, nil
 }
 
-// answered waits until every message s sent to a peer has its answer and s is
-// idle, approving by r what a run an answer started stopped on.
-func answered(t *testing.T, ctx context.Context, s *agent.Session, r agent.Rules) {
+// answered waits until every call of s whose output holds one of going, sentTo's
+// or a workspace's, has its late result and s is idle, approving by r what a run a
+// late result started stopped on.
+func answered(t *testing.T, ctx context.Context, s *agent.Session, r agent.Rules, going ...string) {
 	t.Helper()
 	for {
 		if err := s.Agent().WaitForIdle(ctx); err != nil {
@@ -75,7 +84,7 @@ func answered(t *testing.T, ctx context.Context, s *agent.Session, r agent.Rules
 			}
 			if _, late := openresponses.ItemLate(o); late {
 				delete(out, o.CallID)
-			} else if strings.Contains(o.Output.Text, sentTo) {
+			} else if slices.ContainsFunc(going, func(g string) bool { return strings.Contains(o.Output.Text, g) }) {
 				out[o.CallID] = true
 			}
 		}
