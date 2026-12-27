@@ -11,8 +11,10 @@ package dax
 import (
 	"context"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,12 +40,13 @@ func TestSSHLive(t *testing.T) {
 	host := liveSetting(t, "DAX_SSH_HOST")
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	// The far side's home is this user's: sshd says which, not $HOME.
-	remoteHome, err := os.UserHomeDir()
+	// The far side's home is this user's: sshd says which, not $HOME, which is
+	// the tests' own (ownHome).
+	far, err := user.LookupId(strconv.Itoa(os.Getuid()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := filepath.Join(remoteHome, ".cache", "workspace-mcp")
+	cache := filepath.Join(far.HomeDir, ".cache", "workspace-mcp")
 	copies := func() []string {
 		found, err := filepath.Glob(filepath.Join(cache, "dax-*"))
 		if err != nil {
