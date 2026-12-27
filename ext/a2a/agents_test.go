@@ -692,6 +692,12 @@ func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 	}
 	noCancel("after a close with the task found again")
 	last := resume()
+	// What finds it knows not when it began, so its end says no duration.
+	for _, task := range last.Agent().Tasks() {
+		if st, err := task.State(ctx); err != nil || !st.Created.IsZero() {
+			t.Errorf("the task found again began %v, %v, want no time", st.Created, err)
+		}
+	}
 	// The task found again is followed, so a message to it returns while the
 	// agent still works.
 	end, err := agent.Drive(ctx, last, agent.Rules{}, openresponses.UserText("well?"))

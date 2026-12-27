@@ -131,7 +131,9 @@ func (agentCallRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool
 	if c.Output = r.said; r.said == "" {
 		c.Output = r.rest
 		if c.Late != nil && r.rest != "" {
-			// Nothing of the agent's to draw as its answer: what is said of it.
+			// The client draws a late answer itself, through Answer, so lateBody
+			// draws none. Here is no answer, only what a2a-mcp says of the task,
+			// which is drawn as an ordinary call's output is.
 			c.Late = nil
 		}
 	}

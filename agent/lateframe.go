@@ -22,8 +22,8 @@ import (
 )
 
 // frameLateResult is agentkit.WithLateResultFrame's function: one header
-// naming the call, the tool, the task, how it ended and, while the process
-// that saw it end lives, after how long, then what the
+// naming the call, the tool, the task, how it ended and, where that is known,
+// after how long, then what the
 // task produced between deliveryFrame's markers, cut as a delivery is.
 // The output is the task's own, raw: the late output the record holds.
 // Parts other than text, an image a tool returned, follow the frame.
@@ -96,8 +96,8 @@ func quoted(s string) string {
 	return q
 }
 
-// after is how long the task took, "" when it is not known (after a restart)
-// or was less than a second.
+// after is how long the task took, "" when it is not known (after a restart,
+// and for a task found again after one) or was less than a second.
 func after(st agenttool.TaskState) string {
 	took := st.Updated.Sub(st.Created).Round(time.Second)
 	if st.Created.IsZero() || took <= 0 {

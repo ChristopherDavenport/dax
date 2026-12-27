@@ -548,7 +548,7 @@ func (h *hub) agentResume(ctx context.Context, started agenttool.Background) (ag
 		return nil, err
 	}
 	// Found, it takes its place with no room asked.
-	return c.agentTask(ctx, e, work{agent: name, over: func(agenttool.Task) {}}, task, false), nil
+	return c.agentTask(ctx, e, work{agent: name, found: true, over: func(agenttool.Task) {}}, task, false), nil
 }
 
 // made says whether the loop made or was given an agent called name, built or
@@ -580,7 +580,7 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 	if l == nil { // closed since the call
 		l = &agentLink{}
 	}
-	h := &heardTask{Task: t, done: make(chan struct{})}
+	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found}
 	m := &mirror{agent: e.name, context: w.context, owner: w.owner, loop: c.key, kept: e.kept, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
 	c.track(m, placed)
 	l.begin(c)
@@ -623,6 +623,9 @@ type heardTask struct {
 	// left is what the result says after the agent's (leftBy), set before done
 	// is closed.
 	left string
+	// found says the task was found again after a restart: when it began is not
+	// known, and what found it says that it was then.
+	found bool
 }
 
 // Done implements agenttool.Task.
@@ -631,6 +634,9 @@ func (t *heardTask) Done() <-chan struct{} { return t.done }
 // State implements agenttool.Task.
 func (t *heardTask) State(ctx context.Context) (agenttool.TaskState, error) {
 	st, err := t.Task.State(ctx)
+	if t.found {
+		st.Created = time.Time{}
+	}
 	select {
 	case <-t.done:
 		if t.left != "" && st.Result != nil {

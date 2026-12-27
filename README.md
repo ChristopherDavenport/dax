@@ -324,26 +324,26 @@ in two calls:
 1. `peer_create` makes the peer: a `name` and a `description`, and,
    when wanted, its `instructions`, `model` and `tools` (see
    [Created peers](#created-peers)). It runs nothing yet.
-2. `peer_send` sends it the work. The peer sees only what it is sent,
+2. `agent_send` sends it the work. The peer sees only what it is sent,
    so the message must be a complete brief. The call returns once the
    peer has it, and the report comes back by itself when it is done.
 
-The model may write both calls in one response, the create first. A
-send written before its create fails, since there is no peer yet. The
-order is held for the peer's default conversation. Several such pairs
-in one response run side by side.
+The model may write both calls in one response, the create first: calls
+about one agent run in the order they are written. Several such pairs in
+one response run side by side.
 
 - **What comes back.** The report is the peer's last message. It arrives
   as the call's late result, which wakes the agent, so the agent goes on
   with other work or ends its turn. What the peer says before that, with
   a message of its own or an answer it gives while other work of its
   still runs, arrives as it says it. A peer that stopped with no answer,
-  at its turn limit say, is reported as failed, with why. So is one that
-  waited on a call nobody could approve, naming the call.
-- **Following up.** A later `peer_send` goes on in the same
-  conversation, so a correction or the next revision reaches the peer
-  that has the context, in the middle of its work when it is working. An
-  idle peer costs nothing.
+  at its turn limit say, is reported as an error, with why and what it
+  had got to.
+- **Following up.** Every result names the conversation, its `context`.
+  An `agent_send` with that id goes on in it, so a correction or the next
+  revision reaches the peer that has read the code. With the id of a
+  working `task` the message joins the work. With neither, the peer starts
+  fresh. An idle peer costs nothing.
 - **Cancelling.** `task_cancel` stops the work on a message. Interrupting
   a run stops the work on the messages that run sent, and not that of an
   earlier run's. `tasks` lists what is being worked on. The limits are in
@@ -359,7 +359,8 @@ in one response run side by side.
 A peer's run is bounded at 100 turns. As its last turn
 starts it is told so, to call no tool and to answer with what it has and
 what is unfinished, so its work reaches the main agent. One that calls a
-tool all the same stops, and its call fails with `stopped (max_turns)`.
+tool all the same stops, and its result is an error that names the cause,
+`max_turns`, and says what it had got to.
 
 **Why there is no `task` or `fork` tool.** dax had both. A `task` tool,
 until v0.0.80, ran a sub-agent for one message, and `fork` continued
@@ -420,7 +421,7 @@ it is done with it. A task of `dax serve --a2a` stays working the same
 way, until its caller cancels it, which ends the work too (see
 [Serving peers](#serving-peers-dax-serve---a2a)).
 
-**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header and the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, in its tool's own way (a background process's end as command output with its exit status, a sub-agent's or peer's answer as markdown), an event as a row of its own, and a collapsed "sent to the model" line, opened with its own key, ctrl+s,, for what the model was sent in its place. A result marked as an error (a background process that exited non-zero or was killed, a sub-agent or peer message that failed) is drawn as failed ("completed with an error"), and the model is told "completed, with an error"; the interim receipt is hidden once the late result is there. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for peers (a peer message's answer), recorded forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
+**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header, which says how the task ended and after how long (but not under a second, nor for a task found again after a restart), and up to 64 KiB of the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, in its tool's own way (a background process's end as command output with its exit status, a sub-agent's or peer's answer as markdown), an event as a row of its own, and a collapsed "sent to the model" line, opened with its own key, ctrl+s,, for what the model was sent in its place. A result marked as an error (a background process that exited non-zero or was killed, a sub-agent or peer message that failed) is drawn as failed ("completed with an error"), and the model is told "completed, with an error"; the interim receipt is hidden once the late result is there. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for peers (a peer message's answer), recorded forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
 
 The sub-agent model is the session's, as the main model is. A created
 peer naming no model runs it. `subagent_model` (or `--subagent-model`)
@@ -470,12 +471,12 @@ refused, and the peer does that part itself.
 `"agents": false` turns it off, and so does having no sub-agent default
 (no `subagent_model` and none of the provider's own, or with `models` no
 `subagent_default`). With either, a resumed session runs no peer it
-created earlier: `peer_send` to one is refused, saying why, and `peers`
+created earlier: a message to one is refused, saying why, and `agents`
 lists it as not run. Configured agents are sent to as before.
 `peer_create` goes by what dax was started with: a sub-agent model that
 only a resumed session's record names lets its recorded peers run, and
-`/model subagent` change it, but offers no `peer_create`. The peer tools
-are `dax-a2a`'s. It ships an allow rule for them, since what a peer then
+`/model subagent` change it, but offers no `peer_create`. dax ships an
+allow rule for it and the tools that reach a peer, since what a peer then
 does is decided call by call by the same policy.
 
 ## Memory
@@ -670,64 +671,23 @@ every mode, plan mode and a deny of `workspace_close` included.
 
 ## Peers: other agents over A2A
 
-A peer is an agent the main agent creates and converses with: each sends
-the other messages while both go on with their work, and the peer keeps
-the conversation between them. An agent that runs elsewhere, which your
-config names, is reached with tools of its own
-([Configured agents](#configured-agents)).
+The main agent works with other agents over [A2A](https://a2a-protocol.org).
+A **peer** is one it makes itself with `peer_create`
+([Created peers](#created-peers)). A **configured agent** runs elsewhere,
+and your config names it ([Configured agents](#configured-agents)). Both
+are reached by the same four tools, which every session has:
 
-- `peer_send` sends a message (`input`) to a peer by name (`peer`). The
-  call returns once the peer has the message. What the peer says comes
-  back by itself and wakes the agent: its answer as the call's late
-  result, and what it says before that as an event. `conversation` names the conversation by a label
-  (lowercase letters, digits and hyphens); left out, it is the peer's
-  `main` one. A later message to a label continues that conversation; a
-  new label starts another, which sees nothing of the others. The peer
-  sees the earlier messages of the conversation and its own answers,
-  never the main agent's conversation. Two messages to one conversation
-  in one response are delivered in the order the model wrote them;
-  messages to other peers and conversations run alongside.
-- `peer_create` establishes a peer of the main agent's own (below).
-- `peers` lists them, with what each is for, where it runs and its
-  conversations.
-
-**Files.** `files` of `peer_send` and `agent_send` sends up to 10 files the sender's `read`
-reaches in its workspace: text up to 1 MiB each, images up to 5 MiB (1 MiB
-through a box, `--executor`, ssh or a made workspace), 8 MiB in all. A
-peer in the same workspace is better given the path. Refused: a file
-outside the workspace, one reached through a link (but not one that leads
-into a directory of your `follow_links`, which goes under the link's
-name), and in a made workspace an absolute path; then nothing is sent.
-`read`'s ask and deny rules hold each file, and to a configured agent each
-also asks, apart from messages:
-`peer_files(reviewer:docs/design.md)` allows one file,
-`peer_files(reviewer:*)` every file. The record and the question to you
-hold the paths, never the bytes. An empty file cannot go to a configured
-agent.
-
-### Configured agents
-
-An agent that serves [A2A](https://a2a-protocol.org) is one of yours by a
-name you give it in your own config:
-
-```json
-{
-  "peers": {
-    "reviewer": { "url": "https://reviewer.example", "token_env": "REVIEWER_TOKEN" },
-    "builder": { "url": "http://localhost:9000" }
-  },
-  "allow": ["peer(reviewer)"]
-}
-```
-
-With one configured, the model has four tools:
-
-- `agents` lists them, with what each card says.
+- `agents` lists them, with what each is for. Of a peer it says whether it
+  is working, which events wake it and the last contexts to go on with; of
+  an agent that cannot be reached, why.
 - `agent_send` gives one work or a message: `{"agent": "reviewer", "input":
   "...", "files": [...]}`. It returns once the agent has answered or named a
-  *task*, its piece of work. `context`, an id a result gave, goes on with
-  that conversation; without it the agent starts fresh. `task` answers what
-  that task asks, or adds to its work.
+  *task*, its piece of work. Without an id the message is new work, and the
+  agent starts fresh. `context`, an id a result gave, goes on with that
+  conversation: the agent sees its earlier messages and its own answers,
+  never the main agent's conversation. `task` answers what that task asks,
+  or adds to its work. A peer refuses new work in a context it is working
+  in: name the task instead.
 - `agent_read` shows a task as it stands, with all it made, also after it
   ended.
 - `agent_cancel` asks the agent to stop one.
@@ -740,23 +700,55 @@ task, counted again each time the model sends to it, the last saying that
 an event's data. The model takes a question itself, and asks you when it
 does not know the answer.
 
+Up to v0.0.111 a peer was reached with `peer_send` and `peers`. A rule that
+names one holds for `agent_send` or `agents`, and a resumed peer whose
+tools named one has the new one. A hook's `matcher` does not carry over:
+name `agent_send` there, whose arguments call the agent `agent`.
+
+**Files.** `files` of `agent_send` sends up to 10 files the sender's `read`
+reaches in its workspace: text up to 1 MiB each, images up to 5 MiB (1 MiB
+through a box, `--executor`, ssh or a made workspace), 8 MiB in all. A
+peer in the same workspace is better given the path. Refused: a file
+outside the workspace, one reached through a link (but not one that leads
+into a directory of your `follow_links`, which goes under the link's
+name), and in a made workspace an absolute path; then nothing is sent.
+`read`'s ask and deny rules hold each file, and to a configured agent each
+also asks, apart from messages:
+`peer_files(reviewer:docs/design.md)` allows one file,
+`peer_files(reviewer:*)` every file. The record and the question to you
+hold the paths, never the bytes. An empty file cannot be sent.
+
+### Configured agents
+
+An agent that serves A2A is one of yours by a name you give it in your own
+config:
+
+```json
+{
+  "peers": {
+    "reviewer": { "url": "https://reviewer.example", "token_env": "REVIEWER_TOKEN" },
+    "builder": { "url": "http://localhost:9000" }
+  },
+  "allow": ["peer(reviewer)"]
+}
+```
+
 - **Every message asks, and so does `agent_cancel`,** unless your config
   allows that agent: `"allow": ["peer(reviewer)"]`, or `peer(*)` for all of
-  them (a glob over the name). Listing and reading ask nothing. The card is
-  the remote agent's text, worth reading before you allow it.
+  them (a glob over the name). A peer's message to it asks as well. Listing
+  and reading ask nothing. The card is the remote agent's text, worth
+  reading before you allow it.
 - **A call the agent asks to be allowed** (as a dax served with
   `--a2a-escalate` does) is put to you, naming the agent and saying which
   words are its own ([Questions and approvals](#questions-and-approvals)).
-  "Always" is not offered: its tools are not yours. With nobody there it
-  waits for you. Under `-p`, where nobody will come, it is refused at once,
-  and the agent goes on without the call.
+  "Always" is not offered: its tools are not yours.
 - **Interrupting a run** cancels at the agent the tasks that run began, and
   no earlier run's. **Closing the session** cancels nothing there: a task
   goes on, one that waits on a question or an approval is left waiting, and
   a resumed session finds each again.
-- **A created peer** reaches your agents only when `peer_create`'s `tools`
-  names `agent_send`. Each conversation has its own tasks and events, and is
-  asked for its own.
+- **A peer** reaches one only when it is [handed on](#handing-an-agent-on)
+  to it. Each conversation has its own tasks and events, and is asked for
+  its own.
 - **An agent that is not a dax** may do less. One that waits for an approval
   or a sign-in in A2A's own way (`auth-required`) cannot be given it from
   here: the task's end says that it waits, and `agent_cancel` is the way
@@ -842,7 +834,8 @@ until it is sent a message, and lasts for the session.
   they may be any of the creating conversation's: fewer, to hold it to
   less; an MCP server's tool, which may be one of a deferred server's
   and is then given without being loaded into the main conversation;
-  `skill`; or the peer tools. Having a tool decides nothing: each call
+  `skill`; or `peer_create`, `peer_close` and the four agent tools
+  ([Who may use them](#who-may-use-them)). Having a tool decides nothing: each call
   the peer makes is decided by your policy, so an MCP tool that asks you
   in the main conversation asks you there. A peer hands on no more than
   it has. Not to be given: `skill_manage`, `tool_search`,
@@ -852,17 +845,17 @@ until it is sent a message, and lasts for the session.
 - `events`: event types that are to wake the peer, each `server/type`
   ([Peers that watch](#peers-that-watch)). Offered only in a session that
   takes [MCP Events](#config).
-- `peers`: names of peers the creator made, that the new one may talk
-  to ([Handing a peer on](#handing-a-peer-on)).
+- `peers`: names of agents the creator reaches, that the new one may talk
+  to ([Handing an agent on](#handing-an-agent-on)).
 
 A created peer runs in this process: dax serves it as `dax serve --a2a`
 serves an agent and calls it over A2A, joined in memory with no socket.
-A question it ends its turn on is its answer, and the model's next
-`peer_send` to that conversation the reply.
+A question it ends its turn on is its answer, and the model replies with a
+message in the same `context`.
 It is tied to the session:
 
 - Each of its conversations is a subsession in the session's record,
-  linked by the conversation's id (`peer_<name>_<label>`).
+  linked by its context's id (`peer_<name>_...`).
 - Each call it makes is decided by the session's policy, as a
   sub-agent's is; a message to it asks nothing more.
 - It acts in the session's workspace, or the one it was made for, and has `tasks`, `task_output` and
@@ -890,65 +883,63 @@ configured agent cannot be closed.
 
 A conversation may create at most 256 (that of a caller from outside at most 16).
 
-### Handing a peer on
+### Handing an agent on
 
-`peers: ["reviewer"]` on `peer_create` lets the new peer talk to a
-reviewer itself. It is given `peer_send` and `peers` for that, not
-`peer_create` or `peer_close`. Your configured agents it reaches only
-with `agent_send`, which `tools` gives it. Its instructions say which peers it was given. It
-reaches a peer like `reviewer` **of its own**, built when it first sends
-to it, with the original's instructions, model, tools and workspace (not
-its `events`). The conversations are the holder's: yours with `reviewer`
-stay yours, closing yours does not end its own, and its own ends with the
-holder. It may not create or close a peer of that name, and what was
-handed on is kept in your record, so it cannot widen it: a resumed
-session drops a tool you no longer hold, and does not run one whose
-workspace you had made. Only peers you created can be
-handed on, by a creator that holds `peer_send` itself: not a configured
-agent, not one that was itself
-given peers, not one with a copy of the box, and not past
-`max_subagent_depth`.
+`peers: ["reviewer"]` on `peer_create` lets the new peer talk to an agent
+its creator reaches. It is given the four agent tools for that, and not
+`peer_create` or `peer_close`, and its instructions name the agents.
+`agent_send` in `tools` alone brings no agent.
+
+A configured agent is the same one for it, and each message to it asks as
+yours does. Of a peer it gets one like it **of its own**, built when it
+first sends to it, with the original's instructions, model, tools and
+workspace (not its `events`). The conversations are the holder's: yours
+with `reviewer` stay yours, closing yours does not end its own, and its own
+ends with the holder. It may not create or close a peer of that name.
+
+What was handed on is kept in your record, so the holder cannot widen it: a
+resumed session drops a tool you no longer hold, and does not run a peer
+whose workspace you had made. A creator hands on only when it holds
+`agent_send` itself. It cannot hand on a peer it was given, one that was
+itself given agents, or one past `max_subagent_depth`.
 
 ### Messages, working peers and restarts
 
-- The work on a message is a task of the conversation that sent it.
-  `peer_send` returns the task's id once the peer has the message, and
-  `tasks` lists it beside the background commands. The model goes on, or
-  ends its turn, and the answer wakes it.
+- The work on a message is a task of the conversation that sent it, and
+  `tasks` lists it beside the background commands.
 - Each conversation has at most `max_subagents` (default 8) messages
   being worked on at once, and the session at most four times that: the
   main conversation's and its peers' together, and as many again for all
   the conversations of callers from outside. Tasks of configured agents
   count too. One past that is refused. A
-  message into work that is going on counts as no other.
+  message that joins a task counts as no other.
 - A peer that answers but leaves work running in the background keeps
   its task working, as a served dax does (see
   [Serving peers](#serving-peers-dax-serve---a2a)). The answer reaches
-  the model at once, as a message naming the peer and its task that wakes
-  it (a report, whole up to 16 KiB). What was not reported comes when the
-  work has ended, as the call's late result. A peer's report reaches a
-  peer that sent it the message the same way.
+  the model at once, as an event naming the peer and its task that wakes
+  it (whole up to 16 KiB). The rest comes when the work has ended, as the
+  call's late result. A peer that sent the message is told the same way.
 - `--max-cost` and `--max-tokens` bound what the runs a configured agent
   wakes spend here, not what the agent spends on its own server.
-- A created peer that stops on a question nobody answered is kept, with
-  the work it left running, for up to an hour, or until the session
-  closes.
-- A message to a conversation whose task is working is delivered into
-  that work, as a message you type into a running session is.
-- `task_cancel` on a peer's task, or an abort of the run that made the
-  call, stops it. The tasks of earlier runs go on.
-- A created peer's task does not outlive the session: after a restart it is
-  told to the model as lost, naming the peer and the conversation, which is
-  kept. A task the session closed on is told at the resumed session's first
-  run.
-- A command a peer left running is not stopped when a message to it fails
-  or its task is cancelled, and nobody is told of its end. The message's
-  failure says so, and `tasks` lists the command.
+- A peer whose call waits for your approval keeps the work it left running
+  for up to an hour, or until the session closes. The question goes on
+  waiting after that.
+- A message that names a working task reaches the peer in the middle of its
+  work, as a message you type into a running session does.
+- `task_cancel` or `agent_cancel` on a peer's task, or an interrupt of the
+  run that made the call, stops it. The tasks of earlier runs go on.
+- A peer's task does not outlive the session: after a restart it is told to
+  the model as lost, and its context is kept to go on with. So is one on
+  the record of an earlier dax. A task the session closed on is told at the
+  resumed session's first run.
+- A command a peer left running is not stopped when its work fails or is
+  cancelled, and nobody is told of its end. The result of failed work says
+  so, and `tasks` lists the command.
 
 ### Telling the sender
 
 An agent that was sent a message can say something to whoever sent it
-while it goes on working: `peer_send` to the peer `sender`. A created
+while it goes on working: `agent_send` to the agent `sender`. A created
 peer is told to use it for a finding that cannot wait, or when it goes
 another way than asked, and to say what matters in its final answer too,
 which reaches the sender by itself: over A2A such a message is not sure to
@@ -956,10 +947,10 @@ arrive.
 
 - What it says arrives at once, headed as a message the peer sent while
   it goes on working, and wakes an idle agent.
-- Every created peer has it. One that was not given `peer_send` for other
-  peers reaches `sender` alone.
-- It takes the message alone, no `files` and no `conversation`, and asks
-  you nothing: the sender reads whatever the peer says as it is.
+- Every created peer has it. One that was not given `agent_send` for other
+  agents reaches `sender` alone.
+- It takes the message alone, no `files`, `context` or `task`, and asks you
+  nothing: the sender reads whatever the peer says as it is.
 - One message's work may tell its sender at most 32 things.
 - Under `dax serve --a2a` the served conversation reaches its caller the
   same way, as a message on the working task. In your own conversation
@@ -970,7 +961,7 @@ arrive.
 
 In a session that takes [MCP Events](#config) (`mcp_servers.<name>.events`,
 not `-p`), `peer_create`'s `events` names types, as `server/type`, that
-are to wake the peer. `peers` ends with the types the reader may give: the
+are to wake the peer. `agents` ends with the types the reader may give: the
 main agent all your config names, a created peer that may create peers
 those it was given, and the conversation of a caller from outside none. A server's entries of one type, with
 other arguments, are one name.
@@ -978,20 +969,20 @@ other arguments, are one name.
 The same events still wake the main agent, which watches what your config
 names: a type given to a peer wakes both.
 
-- The watching begins with the first message to a conversation, and its
+- The watching begins with the first message in a context, and its
   task stays open. The peer's first answer, and what it answers to an
-  event, reach its creator as reports, and a later message is delivered into the open
-  task.
+  event, reach its creator as events, and a later message is to name the
+  open task.
 - It ends with the task: cancelled, at the end of the session, after a
   run that fails, or when a source ends or fails for good (no peer's
   watch is tried again, as the main agent's is). A watching peer is still
   working to `peer_close`: cancel its task first. The next message
-  to the conversation watches again, and reads what arrived since the last
+  in the context watches again, and reads what arrived since the last
   event it took.
 - **The limit:** 32 runs for each time you write, all watching peers
   together, nested ones too. Every run of a watching peer's task after its
   first counts, whatever started it: an event, a message into the task,
-  the end of background work, a report of a peer of its own. The 32nd
+  the end of background work, what a peer of its own says. The 32nd
   ends every watch, with a line that says so, and each task ends once its
   work has; what was already queued may still run. Until you write again a
   message to a watching peer runs as for any peer, watching nothing, and
@@ -1014,13 +1005,13 @@ cannot be opened.
 
 ### Questions and approvals
 
-A call a peer's policy asks about is put to you, naming the peer and
-the call: the peer's task waits for input, escalated over A2A, and your
-approval, or your refusal with its note, goes back on the same task. A
-created peer's calls are decided by this session's policy and asked
-this way; a configured agent's are when it asks its caller, as a served
-dax does under `--a2a-escalate`. One it withdraws, its task ended or
-cancelled there, goes away.
+A call an agent's policy asks about is put to you, naming the agent and
+the call, whatever the main agent is doing by then. Its task waits, and
+your approval, or your refusal with its note, goes back on the same task. A
+peer's calls are decided by this session's policy and asked this way; a
+configured agent's are when it asks its caller, as a served dax does under
+`--a2a-escalate`. One it withdraws, its task ended or cancelled there, goes
+away.
 
 A question about a created peer's call reads `the <name> sub-agent
 asks:` and why, over the call and its arguments. It has no `about:`
@@ -1029,15 +1020,12 @@ What you say with your answer, a refusal's reason or an approval's note,
 reaches the peer as its caller's words (`The caller session said: …`),
 not as your own message.
 
-A permission is put to you when the peer asks it, whatever the main
-agent is doing by then, and your answer goes on the peer's task.
-
-A peer's permission with nobody there to answer waits until somebody
-is. Two do not wait, and nothing runs in your place. Under `-p`, which
-asks until the last peer is done, one asked at the end of its input is
-refused. Under `dax serve --a2a` so is one of a caller's peer with no view
-attached, since the caller cannot see what its task waits for. The work
-on the message then ends, and its result names the call that waited.
+With nobody there to answer, a permission waits until somebody is. Where
+nobody can answer, the call is refused at once and the agent goes on
+without it, and is told to say so in its answer. That is so under `-p` once
+its input has ended, and under `dax serve --a2a` for an agent of a caller's
+with no view attached, since the caller cannot see what its task waits for.
+Nothing is allowed in your place.
 
 A question for information is not an approval and is never put to you.
 A created peer that wants to know something ends its turn asking, and
@@ -1048,16 +1036,17 @@ reaches you as a permission does, naming the peer.
 
 ### Who may use them
 
-The main agent has the three tools. A created peer may be given
-`peer_create`, `peer_send` and `peers` by naming them in `tools` (none is
-in the default set), and then creates and uses peers of its own. Without
-them it can still send to [`sender`](#telling-the-sender). Only
-the main agent and a peer that holds them can hand them on.
+The main agent has `peer_create`, `peer_close` and the four agent tools. A
+peer may be given any of them by naming them in `tools` (none is in the
+default set). With `peer_create` and `agent_send` it makes and uses peers
+of its own. Without them it can still send to
+[`sender`](#telling-the-sender). Only the main agent and a peer that holds
+them can hand them on.
 
 The conversation of a caller from outside (`dax serve --a2a`) creates peers of its
 own too, in a set apart from yours and without your configured agents.
-Its peers have the default tools or fewer, cannot be given the peer
-tools, and are created and sent to without asking you; a model you did
+Its peers have the default tools or fewer, so none makes peers, and are
+created and sent to without asking you; a model you did
 not configure still asks, and each call they make is decided as the
 caller's. It creates at most 16, and at most 64 callers' conversations
 keep their peers in memory: past that, the one used least recently with
@@ -1150,7 +1139,7 @@ names the file and the field.
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
 | `max_subagent_depth` | how many levels of created peers may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
-| `max_subagents` | how many messages to peers one conversation may have being worked on at once (a peer that was created but is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its peers together may have four times this, and so may the conversations of callers from outside between them. A project's file may set it only lower than yours |
+| `max_subagents` | how many messages to agents one conversation may have being worked on at once (a peer that was created but is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its peers together may have four times this, and so may the conversations of callers from outside between them. A project's file may set it only lower than yours |
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
@@ -2493,11 +2482,12 @@ dax ships this default, as the rules of its extensions (a verdict names
 the one whose rule decided it: `extension:dax-coding`, say):
 
 - **runs without asking**: `read`, `glob`, `grep`, `ls` and the read-only
-  bash commands listed below (dax-coding's), the peer tools (dax-a2a's),
+  bash commands listed below (dax-coding's), `peer_create`, `peer_close`
+  of an idle peer and the four agent tools (dax-a2a's),
   `skill` (dax-skills') and `memory_search`,
   `memory_read` and `conversation_search` (dax-memory's);
 - **asks**: `write`, `edit`, every other command, memory writes (`memory_insert` too), every
-  message to a configured agent and `agent_cancel` (dax-a2a's), every MCP tool, and a
+  message to a configured agent and cancel of its task (dax-a2a's), every MCP tool, and a
   created peer on a model you did not configure (`peer_model`,
   dax-a2a's; see [Created peers](#created-peers)). `go test`, `go build`, `go vet` and `go list` ask: they run the
   repository's code (a `TestMain`, cgo, a vet tool), so a hostile
@@ -3029,6 +3019,7 @@ short body under it:
 | `read` | the path and the lines it read (`a.go:120-199`), those asked for until it has, and the path alone for a whole file | what it read, numbered, when that is a part of the file of at most 20 lines; otherwise how many lines, with `whole file` when it read all of it | the output |
 | `grep`, `glob`, `ls` | the pattern or directory, where and how | the matches and files, the files or the entries counted | the output |
 | `fork`, `task` and `explore`, as older records hold them | the brief's first line, the `tools` a task was given (the first four), `main model` or `model <id>` when set (and `fork` on a task recorded before v0.0.68 that gave `context`), and the count of calls the sub-agent made | the report, drawn as markdown, its first lines; while it runs, its newest calls | the whole report, then the sub-agent's calls |
+| `agent_send`, `agent_read`, `agent_cancel` | the agent, the message's first line or the task, how many files go with it | the task it runs as, or the start of the answer, the question or the error | the output |
 
 The code in a diff, in what a write wrote and in a short read is drawn in
 its language's colors, which the file's name says.
@@ -3076,13 +3067,10 @@ questions while the run goes, ahead of any permission:
   the call's result, and the reason in place of it ("declined when
   asked: …; the user said: …"); a peer reads either as its caller's
   words ("the caller session said: …"). A call held only beside the one
-  asked about follows your answer. With nobody to ask (a caller of
-  `dax serve` with no view attached, `-p` at the end of its input), the call is not
-  run: the sub-agent stops, and the late result of the message to it
-  names the call that waited, so the main agent's model reads that
-  rather than making the call itself under the conversation's grants.
-  In a session of your own with no view attached the call waits instead,
-  until somebody attaches.
+  asked about follows your answer. With nobody to ask it waits, or is
+  refused and the peer goes on without it
+  ([Questions and approvals](#questions-and-approvals)).
+
 **A question is the model's to answer; you are asked for permission, and
 to open a page.** A question from an MCP server or a peer is the result of
 the model's call, and the model answers it by calling again; when it does
@@ -3511,8 +3499,8 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
   path, is shown in the view that asked.
 - **Peers and sub-agents.** ctrl+x in an attached view lists them,
   those running first; Enter watches one's conversation live, read only,
-  and Esc goes back. A configured remote peer, which publishes no
-  session, cannot be opened.
+  and Esc goes back. A configured agent, which publishes no session,
+  cannot be opened.
 
 ### Serving peers: `dax serve --a2a`
 
@@ -3542,7 +3530,7 @@ dax serve --a2a --listen 127.0.0.1:7878
   machine) and reads every session in the store. The A2A token
   (`<id>.a2a.token` beside it, only you can read it, or
   `$DAX_SERVE_A2A_TOKEN`, which must differ) reaches `/a2a` and the card
-  and nothing else; it is what you give a peer. Neither works in the
+  and nothing else; it is what you give a caller. Neither works in the
   other's place: 401. A2A calls are made under the principal `a2a`.
 - **The card is behind the token.** It names the bearer scheme, the
   endpoint, the agent's name and description and its tools as they are
@@ -3589,11 +3577,11 @@ dax serve --a2a --listen 127.0.0.1:7878
   [Who may use them](#who-may-use-them).
 - **A task waits for what it set going.** A task stays working while
   the work its runs started is in motion: a command started with
-  `background`, or a message to a peer. The end of each
+  `background`, or a message to an agent. The end of each
   comes to the model as the call's late result and starts a run of the same task, as
   under `-p` and an editor's prompt. An answer given while other work is
-  still running is sent on as it is given (a dax calling it reads it as a
-  report), and the task's result is what has not been sent on. When the
+  still running is sent on as it is given (a dax calling it reads it as an
+  event), and the task's result is what has not been sent on. When the
   task ends, by an answer, a cancel or a failure, whatever is still
   running is cancelled with it: the next message is another task. A
   question put to the caller ends nothing: the task waits for the answer
@@ -3611,12 +3599,12 @@ dax serve --a2a --listen 127.0.0.1:7878
   names a task still working, one held by its background work say, is
   delivered into that task's run, as a message you type into a running
   session is, and the task's answer is the run's. A dax calling it
-  sends a message to a working conversation that way.
+  sends one with `task`.
 - **A run that stops with no answer says so.** A run that stopped
   short, at its turn limit say, completes its task with the cause on
-  its status, so a caller can tell no answer from an empty one; a dax
-  calling it fails the call, `agent "<name>" stopped (max_turns) without
-  a final answer`.
+  its status, so a caller can tell no answer from an empty one; to a dax
+  calling it the result is an error that names the cause and says what the
+  agent had got to.
 - **Never looser than `default`.** A conversation's calls, and its
   sub-agents', are decided by the stricter of the `default`
   [permission mode](#permission-modes) and yours: under `acceptEdits`,
@@ -3724,7 +3712,7 @@ dax-a2a holds the card's endpoint to the configured `url`'s origin, so
 the `url` is the one dax serve printed or, from another machine, the
 tunnel's end, the name the certificate is for, or `--a2a-url` behind a
 proxy. With `--a2a-url` every caller, one on this machine too, is given
-that URL on the card, so configure the peer with it. Set
+that URL on the card, so give it as the `url`. Set
 `DAX_SERVE_A2A_TOKEN` on the serving side to keep one A2A token across
 restarts.
 
@@ -4051,10 +4039,11 @@ dax's own extensions are built the same way, from the same fields:
 | `dax-coding` | `ext/coding` | read, write, edit, glob, grep, ls and bash; the allow list, the secret-path asks, the matchers and the aliases (`Bash`, `Read`, `Edit`, `Write`) for them; the stamp that holds an auto-allowed bash call to the plan and the facts the policy approved |
 | `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
 | `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for created peers; `conversation_search`, scoped by `Env.SearchScope` |
-| `dax-a2a` | `ext/a2a` | `peer_create`, `peer_send`, `peer_close` and `peers`, over the peers the main agent creates, and `agents`, `agent_send`, `agent_read` and `agent_cancel` over your configured agents; the rules that allow them and ask about a configured agent and a peer's model |
+| `dax-a2a` | `ext/a2a` | `agents`, `agent_send`, `agent_read` and `agent_cancel`, over your configured agents and the peers an agent makes with `peer_create` and ends with `peer_close`; the rules that allow them and ask about a configured agent and a peer's model |
 
 `dax-coding` and `dax-a2a` are always on (`dax-a2a` offers
-`peer_create` only with `agents` on and a sub-agent default); the others
+`peer_create` and `peer_close` only with `agents` on and a sub-agent
+default); the others
 follow `skills` and `memory` in the settings. `WithoutExtension` leaves
 one of the four out whatever the settings say (any other name is an
 error, except `dax-agents`, an extension dax had, which leaves nothing
@@ -4068,7 +4057,7 @@ out), and `WithExtension` adds the program's after them.
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
 | `SubagentTools` | tools among those it owns that the sub-agents take too (`Env.SubagentTools`), built before any `Kit`: read-only control tools, such as dax-memory's `memory_search`; one it does not own, or one not annotated read-only, is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
-| `Aliases` | names a rule may use for several of its tools: `Read` for read, grep, glob and ls |
+| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls, `peer_send` for the `agent_send` that took its place |
 | `Policy` | the allow, ask and deny rules it ships for its tools |
 | `Lifts` | its tools whose asks a user's allow rule with a specifier lifts: `read(.env)` |
 | `HeldTo` | its tools whose calls are held to another extension's tools' ask and deny rules (never their allows), by what the tool's facts claim names: dax-skills holds `skill` to `read` |

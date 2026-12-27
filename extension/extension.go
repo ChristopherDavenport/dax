@@ -107,7 +107,7 @@ type Extension struct {
 	// starts tasks (agenttool.RunAsTask) must stop their work in Close:
 	// the server ends a session's tasks with the session, and a task's work
 	// the tool leaves running would outlive it. Tools an
-	// extension adds through Kit (memory, the peer tools, skill) are
+	// extension adds through Kit (memory, dax-a2a's, skill) are
 	// control: they run where the session does, and never go to the
 	// executor.
 	Tools func(ToolEnv) []agenttool.Tool
@@ -151,10 +151,10 @@ type Extension struct {
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task, explore, fork, peer_send and peers. A call of
-	// one is answered as an unknown tool's and nobody is asked about it,
-	// whether the model makes it now or a resumed session holds it for
-	// approval. A name the session has a tool for today, this
+	// and that no longer exist: dax-a2a's task, explore, fork, peer_send
+	// and peers. A call of one is answered as an unknown tool's and nobody
+	// is asked about it, whether the model makes it now or a resumed
+	// session holds it for approval. A name the session has a tool for today, this
 	// extension's or another's, is not retired. It is for a tool that is
 	// gone, not for one an option of the session leaves out, whose held
 	// call is still the person's to decide.
@@ -193,8 +193,9 @@ type Extension struct {
 	// whose matcher gives them is an error at start. They are built over
 	// the session's ToolEnv, as the tools are.
 	Matchers func(ToolEnv) map[string]agentpolicy.ToolMatcher
-	// Aliases are names a rule may use for several of the extension's
-	// tools: dax-coding's Read stands for read, grep, glob and ls.
+	// Aliases are names a rule may use for the extension's
+	// tools: dax-coding's Read stands for read, grep, glob and ls, and
+	// dax-a2a's peer_send for agent_send, which took its place.
 	Aliases map[string][]string
 	// Policy are the rules the extension ships. They are trusted and
 	// rank with every extension's, below the user's config: an
@@ -345,13 +346,13 @@ type Extension struct {
 	// they may start a run of an idle agent, as those of a call a rule
 	// of the user's own allowed may. Without it a shipped rule gives no
 	// such consent. It is for tools that reach only what the user's
-	// config or the session itself set up, as dax-a2a's peers, and it
+	// config or the session itself set up, as dax-a2a's agents, and it
 	// reaches this extension's tools alone, since its rules name no
 	// other's.
 	EventConsent bool
 
 	// Secrets name the environment variables the extension reads
-	// credentials from: dax-a2a's peers' token variables, say. The
+	// credentials from: dax-a2a's configured agents' tokens, say. The
 	// session takes them out of the environment its tools and MCP
 	// servers get, whatever their names, unless the user's pass_env
 	// names one, and always out of the environment of the command that
@@ -585,7 +586,7 @@ type ownerKey struct{}
 // WithOwner marks ctx as the run of an agent that is not the session's
 // main conversation and has tools and work of its own: owner names it
 // (dax-a2a gives a created peer's conversation, by its spawn ID, and
-// reads it to tell which conversation a peer call is made in).
+// reads it to tell which conversation a call of its tools is made in).
 func WithOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
 }
@@ -771,7 +772,7 @@ type Env interface {
 	// children can start children counts the levels and refuses a call
 	// past it.
 	SubagentDepth() int
-	// MaxSubagents is how many messages to peers one conversation may have
+	// MaxSubagents is how many messages to agents one conversation may have
 	// being worked on at once, the user's max_subagents: 1 or more. An
 	// extension that runs children of its own refuses one past it.
 	MaxSubagents() int

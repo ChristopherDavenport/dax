@@ -129,8 +129,10 @@ func (e *entry) allows(args json.RawMessage) error {
 
 // work is one message to an agent: what it names, the owner its runs carry, and
 // over, which is called once the work is over, with its task when there was one.
+// found says it is a task found again after a restart, and not a message.
 type work struct {
 	agent, context, task, owner string
+	found                       bool
 	over                        func(agenttool.Task)
 }
 
