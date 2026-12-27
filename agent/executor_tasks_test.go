@@ -75,7 +75,7 @@ func TestAServedBackgroundTaskIsListedAndCancelledThroughTheExecutor(t *testing.
 	ex, _ := box.dial(t)
 	model := &byOutputs{steps: []func([]string) [2]string{
 		func([]string) [2]string {
-			return [2]string{"background", `{"action":"start","command":"sleep 30"}`}
+			return [2]string{"background", `{"action":"start","command":"sleep 300"}`}
 		},
 		func([]string) [2]string { return [2]string{"tasks", `{}`} },
 		func(outs []string) [2]string {

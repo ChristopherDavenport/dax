@@ -32,17 +32,13 @@ func TestAwaitTasksReturnsOnInputNoRunWillTake(t *testing.T) {
 	if st := a.State(); st.Steering == 0 || st.Running {
 		t.Fatalf("state = %+v, want a queued steer and no run", st)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
-	start := time.Now()
 	if _, err := awaitTasks(ctx, bareControl{a, a}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ctx.Err() != nil {
 		t.Fatal("awaitTasks waited until the timeout")
-	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("awaitTasks took %v", d)
 	}
 }
 

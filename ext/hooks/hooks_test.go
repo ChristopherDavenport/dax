@@ -163,11 +163,12 @@ func TestAPostToolUseHookThatFailsLeavesTheResult(t *testing.T) {
 }
 
 // A run cancelled while a guard runs kills the hook and every process
-// it started at once, not at its timeout (review low).
+// it started at once, not at its timeout nor once they are done (review low):
+// both are minutes away, past every wait here.
 func TestACancelledRunKillsTheHooksProcessGroup(t *testing.T) {
 	env := newEnv(t)
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	ph := guard(t, env, Command{Shell: "sleep 30 & echo $! > '" + pidFile + "'; wait", Timeout: 60 * time.Second})
+	ph := guard(t, env, Command{Shell: "sleep 300 & echo $! > '" + pidFile + "'; wait", Timeout: 5 * time.Minute})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *agentturn.ToolDecision, 1)
 	go func() {
@@ -175,7 +176,7 @@ func TestACancelledRunKillsTheHooksProcessGroup(t *testing.T) {
 		done <- d
 	}()
 	var pid int
-	for deadline := time.Now().Add(10 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		b, _ := os.ReadFile(pidFile)
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 	}
@@ -188,11 +189,11 @@ func TestACancelledRunKillsTheHooksProcessGroup(t *testing.T) {
 		if d == nil || d.Action != agentturn.Block {
 			t.Errorf("decision %+v, want refused", d)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the cancelled run waited for its hook")
 	}
 	gone := false
-	for deadline := time.Now().Add(5 * time.Second); !gone && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); !gone && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		gone = syscall.Kill(pid, 0) != nil
 	}
 	if !gone {

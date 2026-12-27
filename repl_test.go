@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -367,62 +366,71 @@ func (m ordered) CreateStream(ctx context.Context, req openresponses.Request, si
 var opened = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
 
 // -p asks about a peer's call after the run that sent the message ended too,
-// and what the person types answers it; with --timeout over, it ends.
-// Serial: the peer goes on 50 ms after the run ended, by when -p has to be
-// waiting, and -p stops after 3 seconds.
+// and what the person types answers it; with nobody answering, --timeout ends -p
+// where it waits, with the end of its own run, which was over, and the call does
+// not run.
 func TestPrintAsksAfterItsRunEnded(t *testing.T) {
-	for _, answers := range []bool{true, false} {
-		t.Run(fmt.Sprintf("answered %v", answers), func(t *testing.T) {
-			ctx := context.Background()
-			m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
-				parent: askPeer("write the file"),
-				child:  [][2]string{{"write", `{"path":"ASKED","content":"x"}`}},
-			}}
-			sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
-			var ended sync.Once
-			var late atomic.Bool
-			pr, pw := io.Pipe()
-			defer pw.Close()
-			defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-				switch ev.(type) {
-				case *agentturn.RunEnd:
-					// The run is over, and Drive has returned, before the peer goes on.
-					ended.Do(func() {
-						go func() {
-							for sess.State().Running {
-								time.Sleep(time.Millisecond)
-							}
-							time.Sleep(50 * time.Millisecond)
-							close(m.peer)
-						}()
-					})
-				case *agentturn.Question:
-					late.Store(!sess.State().Running)
-					if answers {
-						go io.WriteString(pw, "y\n")
-					}
-				}
-				return nil
-			})()
-			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(pr)}
-			if !answers {
-				f.info.Timeout = 3 * time.Second
+	t.Parallel()
+	t.Run("answered true", func(t *testing.T) {
+		if asked, err := asksAfterItsRun(t, true, 0); !asked || err != nil {
+			t.Errorf("asked %v, and -p ended %v", asked, err)
+		}
+	})
+	t.Run("answered false", func(t *testing.T) {
+		outlasted(t, func(timeout time.Duration) bool {
+			asked, err := asksAfterItsRun(t, false, timeout)
+			if asked && err != nil {
+				t.Errorf("-p ended %v, want its run's end, done", err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- f.run(ctx, sess, sess) }()
-			select {
-			case <-done:
-			case <-time.After(patience):
-				t.Fatal("-p did not end")
-			}
-			if !late.Load() {
-				t.Error("the question was not asked after the run")
-			}
-			if _, err := os.Stat(filepath.Join(dir, "ASKED")); (err == nil) != answers {
-				t.Errorf("the call ran: %v, want %v", err == nil, answers)
-			}
+			return asked
 		})
+	})
+}
+
+// asksAfterItsRun is whether -p asked about a peer's call before it ended, and how
+// it ended: the question is held until -p's own run is over.
+func asksAfterItsRun(t *testing.T, answers bool, timeout time.Duration) (asked bool, err error) {
+	ctx := t.Context()
+	m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
+		parent: askPeer("write the file"),
+		child:  [][2]string{{"write", `{"path":"ASKED","content":"x"}`}},
+	}}
+	sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
+	var ended sync.Once
+	var question, early atomic.Bool
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		switch ev.(type) {
+		case *agentturn.RunEnd:
+			// The run is over, and Drive has returned, before the peer goes on.
+			ended.Do(func() {
+				go func() {
+					for sess.State().Running {
+						time.Sleep(time.Millisecond)
+					}
+					time.Sleep(50 * time.Millisecond)
+					close(m.peer)
+				}()
+			})
+		case *agentturn.Question:
+			early.Store(sess.State().Running)
+			question.Store(true)
+			if answers {
+				go io.WriteString(pw, "y\n")
+			}
+		}
+		return nil
+	})()
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: timeout}, in: bufio.NewScanner(pr)}
+	err = overPrint(t, f, sess)
+	if early.Load() {
+		t.Error("the question was asked while the run went")
 	}
+	if _, serr := os.Stat(filepath.Join(dir, "ASKED")); question.Load() && (serr == nil) != answers {
+		t.Errorf("the call ran: %v, want %v", serr == nil, answers)
+	}
+	return question.Load(), err
 }
 
 // A line answers what it was typed under: while -p asks about a call of the

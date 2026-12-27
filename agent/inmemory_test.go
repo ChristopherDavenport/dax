@@ -154,7 +154,7 @@ func gone(t *testing.T, what string, pid int) {
 
 // withChild is a command that says its own process ID and its child's, and
 // waits for the child.
-const withChild = `echo $$ > parent; sleep 60 & echo $! > child; wait`
+const withChild = `echo $$ > parent; sleep 300 & echo $! > child; wait`
 
 // Esc on a running command kills it and what it started.
 func TestAnAbortKillsARunningCommandAndItsChildren(t *testing.T) {
@@ -194,7 +194,7 @@ func TestAnAbortCancelsTheRunsOwnBackgroundCommand(t *testing.T) {
 		ready string
 	}{
 		{"before the call answers", [][2]string{start}, "child"},
-		{"once the task is handed back", [][2]string{start, {"bash", `{"command":"echo $$ > later; sleep 60"}`}}, "later"},
+		{"once the task is handed back", [][2]string{start, {"bash", `{"command":"echo $$ > later; sleep 300"}`}}, "later"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -230,7 +230,7 @@ func TestAResumeAfterAKillRecordsTheCommandLostAndLeavesItRunning(t *testing.T) 
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"echo $$ > pid; exec sleep 60"}`}}})
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"echo $$ > pid; exec sleep 300"}`}}})
 	s, err := New(ctx, o)
 	must(t, err)
 	defer s.Close()
@@ -268,7 +268,7 @@ func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 60"}`}}})
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 300"}`}}})
 	s, err := New(ctx, o)
 	must(t, err)
 	defer s.Close()
