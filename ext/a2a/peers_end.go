@@ -11,6 +11,7 @@ package a2a
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -228,6 +229,34 @@ func (c *hub) endsWith(k agentturn.KeptTask) bool {
 		}
 	}
 	return true
+}
+
+// endedWithAgent is why a task ended that an agent dax made had going as its own task
+// ended.
+const endedWithAgent = "the task of the agent that began it ended"
+
+// endedWith is record, a made agent's agentturn.Config.ToolRecorder, but that a task
+// cancelled as the agent's own task ended is recorded as that. front/a2a closes the
+// tasks of an agent whose task ends as agentturn closes a session's, whose reason then
+// says that the session closed. While the session does close, it is so.
+func (c *hub) endedWith(record agenttool.RecordFunc) agenttool.RecordFunc {
+	if record == nil {
+		return nil
+	}
+	closed := string(agenttool.TaskCancelled) + ": " + agentturn.CancelReasonSessionClosed
+	return func(ctx context.Context, rec *agenttool.Record) error {
+		var b agenttool.Background
+		if rec == nil || rec.NS != agenttool.BackgroundNS || json.Unmarshal(rec.Data, &b) != nil ||
+			b.Phase != agenttool.BackgroundEnded || b.Kind != agenttool.BackgroundKindTask || b.Reason != closed || c.ended() != nil {
+			return record(ctx, rec)
+		}
+		b.Reason = string(agenttool.TaskCancelled) + ": " + endedWithAgent
+		said, err := agenttool.RecordOf(b)
+		if err != nil {
+			return err
+		}
+		return record(ctx, said)
+	}
 }
 
 // outlived notes that the work m was still going when the task of the agent that gave it

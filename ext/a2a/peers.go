@@ -814,6 +814,7 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 	// (Env.ChildPolicy): what an agent it sends to says while its task works
 	// wakes this peer as one wakes the main agent.
 	cfg.Consent = peerConsent(c.env.ChildConsent())
+	cfg.ToolRecorder = c.endedWith(cfg.ToolRecorder)
 	cfg = withMade(cfg, c.env, p.holder)
 	// The session says who decided an approval (WithChosenBy), and the peer and
 	// its tasks end with the session.

@@ -170,6 +170,15 @@ func TestWhatEndsWithTheAgentThatGaveIt(t *testing.T) {
 			if !strings.Contains(entriesOf(t, main), tc.told) || !strings.Contains(strings.Join(g.model.of("main").everRead, "\n"), tc.told) {
 				t.Errorf("%q is not on the main agent's record, or was in no request", tc.told)
 			}
+			// Nothing closed the session. What goes on, or was cancelled at a configured
+			// agent, has no end on the record of the agent that gave it.
+			reason := `"reason":"cancelled: the task of the agent that began it ended"`
+			waitUntil(t, "ay's record to say why its work ended", func() bool {
+				return strings.Contains(g.ay(t), reason) == (!tc.configured && tc.told != "")
+			})
+			if strings.Contains(g.ay(t), "session closed") {
+				t.Error("ay's record says that the session closed")
+			}
 			if !tc.configured {
 				waitUntil(t, "the made painter's run to end "+tc.painted, func() bool { return g.painted(t) == tc.painted })
 				if n := g.up.sent() + g.up.count("tasks/cancel"); n != 0 {
