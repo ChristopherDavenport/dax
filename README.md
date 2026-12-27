@@ -1894,9 +1894,8 @@ deny rule of yours for them still holds):
 - `service_restart` ends a service and starts it again **empty**: services keep
   everything in memory, so a database's rows are gone.
 
-A `place: shared` peer acts on its parent's services (the same place), and a
-`clone` peer on instances of its own. The services are in the system
-prompt only when the session has them. What is not there: a session in a local
+A peer works in the same place, so it acts on the same services. The services
+are in the system prompt only when the session has them. What is not there: a session in a local
 directory or over `--workspace ssh://` starts none, since the maker is the
 box's.
 
