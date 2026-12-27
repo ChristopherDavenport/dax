@@ -1,5 +1,3 @@
-//go:build oldroute
-
 package a2a_test
 
 import (
@@ -101,11 +99,11 @@ func (s *fileScript) CreateStream(ctx context.Context, req openresponses.Request
 			return err
 		}
 		args := calls[len(outs)][1]
-		if len(outs) > 0 { // $TASK and $CONTEXT are what the first output names
-			if found := taskID.FindStringSubmatch(outs[0]); found != nil {
+		if all := strings.Join(outs, "\n"); len(outs) > 0 { // $TASK and $CONTEXT are the first an output names
+			if found := taskID.FindStringSubmatch(all); found != nil {
 				args = strings.ReplaceAll(args, "$TASK", found[1])
 			}
-			if found := contextID.FindStringSubmatch(outs[0]); found != nil {
+			if found := contextID.FindStringSubmatch(all); found != nil {
 				args = strings.ReplaceAll(args, "$CONTEXT", found[1])
 			}
 		}
@@ -165,6 +163,9 @@ func filesDir(t *testing.T, files map[string][]byte) string {
 // drive runs one message; given a func, the person runs it when asked and says yes.
 func filesSession(t *testing.T, model openresponses.Streamer, dir string, user policy.Rules, remotes ...daxa2a.Remote) (drive func(yes ...func()), asked *[]string) {
 	t.Helper()
+	if s, ok := model.(*fileScript); !ok || s.release == nil {
+		model = waiting{Streamer: model} // it reads an answer before it goes on
+	}
 	o := agent.Options{
 		Model: "scripted", Streamer: model, Dir: dir, UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 		Policy:      &policy.Settings{Builtin: true, Fallback: "ask", User: user},
@@ -194,12 +195,7 @@ func filesSession(t *testing.T, model openresponses.Streamer, dir string, user p
 	}, asked
 }
 
-func sendFiles(peer, input string, files ...string) [2]string {
-	a, _ := json.Marshal(map[string]any{"peer": peer, "input": input, "files": files})
-	return [2]string{daxa2a.SendTool, string(a)}
-}
-
-// agentFiles is sendFiles to an agent.
+// agentFiles is a message to the agent, with files.
 func agentFiles(name, input string, files ...string) [2]string {
 	a, _ := json.Marshal(map[string]any{"agent": name, "input": input, "files": files})
 	return [2]string{daxa2a.AgentSendTool, string(a)}
@@ -213,8 +209,8 @@ func TestAFileReachesACreatedPeer(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "p.png": png(12)})
 	s := &fileScript{calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
-		sendFiles("r", "look", "a.go", "p.png"),
-		{daxa2a.SendTool, `{"peer":"r","input":"again"}`},
+		agentFiles("r", "look", "a.go", "p.png"),
+		goOn("r", "again"),
 	}}}
 	drive, asked := filesSession(t, s, dir, policy.Rules{})
 	drive()
@@ -230,18 +226,16 @@ func TestFilesGoIntoAWorkingTask(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "b.go": []byte("package b\n")})
 	s := &fileScript{release: make(chan struct{}), after: 3, calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
-		{daxa2a.SendTool, `{"peer":"r","input":"one","files":["a.go"]}`},
-		sendFiles("r", "two", "b.go"),
+		agentFiles("r", "one", "a.go"),
+		{daxa2a.AgentSendTool, `{"agent":"r","input":"two","files":["b.go"],"task":"$TASK"}`},
 	}}}
 	drive, _ := filesSession(t, s, dir, policy.Rules{})
 	drive()
 	var got []string
-	for range 1000 {
-		if got, _ = s.read("R"); slices.Contains(got, "two") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	eventually(t, "the second message to be read", func() bool {
+		got, _ = s.read("R")
+		return slices.Contains(got, "two")
+	})
 	_, outs := s.read("main")
 	if len(got) != 4 || got[0] != "one" || got[1] != goFile || got[2] != "two" || !strings.Contains(got[3], "end of file \"b.go\"") {
 		t.Errorf("the peer read %q; the calls answered %q", got, outs)
@@ -295,9 +289,9 @@ func TestAFileThatIsNotSent(t *testing.T) {
 	}
 	calls := [][2]string{made("r", "R", "")}
 	for _, c := range cases {
-		calls = append(calls, sendFiles("r", "look", c.files...))
+		calls = append(calls, agentFiles("r", "look", c.files...))
 	}
-	calls = append(calls, [2]string{daxa2a.SendTool, `{"peer":"r","input":"look","Files":["a.go"]}`})
+	calls = append(calls, [2]string{daxa2a.AgentSendTool, `{"agent":"r","input":"look","Files":["a.go"]}`})
 	s := &fileScript{calls: map[string][][2]string{"main": calls}}
 	drive, asked := filesSession(t, s, dir, policy.Rules{Deny: []string{"read(secret.txt)"}})
 	drive()
@@ -347,17 +341,17 @@ func TestAPeerSendsItsOwnFiles(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package main\n"), "sub/a.go": []byte("package sub\n"), "sub/secret.txt": []byte("s\n")})
 	s := &fileScript{calls: map[string][][2]string{
 		"main": {
-			made("w", "W", `,"workdir":"sub","tools":["read","peer_create","peer_send","peers"]`),
-			{daxa2a.SendTool, `{"peer":"w","input":"go"}`},
-			made("n", "N", `,"tools":["peer_create","peer_send","peers"]`),
-			{daxa2a.SendTool, `{"peer":"n","input":"go"}`},
+			made("w", "W", `,"workdir":"sub","tools":["read","peer_create","agent_send","agents"]`),
+			sendAgent("w", "go"),
+			made("n", "N", `,"tools":["peer_create","agent_send","agents"]`),
+			sendAgent("n", "go"),
 			made("s", "S", ""),
 			made("h", "H", `,"peers":["s"]`),
-			{daxa2a.SendTool, `{"peer":"h","input":"go"}`},
+			sendAgent("h", "go"),
 		},
-		"W": {made("r", "R", ""), sendFiles("r", "mine", "a.go"), sendFiles("r", "more", "secret.txt")},
-		"N": {made("r", "Q", ""), sendFiles("r", "mine", "a.go")},
-		"H": {sendFiles("s", "handed", "a.go")},
+		"W": {made("r", "R", ""), agentFiles("r", "mine", "a.go"), agentFiles("r", "more", "secret.txt")},
+		"N": {makesWith("r", "Q", daxa2a.AgentsTool), agentFiles("r", "mine", "a.go")},
+		"H": {agentFiles("s", "handed", "a.go")},
 	}}
 	drive, asked := filesSession(t, s, dir, policy.Rules{Deny: []string{"read(sub/secret.txt)"}})
 	drive()
@@ -380,13 +374,36 @@ func TestAPeerSendsItsOwnFiles(t *testing.T) {
 	}
 }
 
+// The file sent is the one the policy judged: an agent's paths are of its working
+// directory when they are read as when they are claimed, whether it has agent_send
+// from its tools or with the agents it was handed. A denied file of the same name
+// above it is not sent in its place.
+func TestTheFileSentIsTheOneThatWasJudged(t *testing.T) {
+	for name, tools := range map[string]string{"agent_send from tools": `["read","agent_send"]`, "agent_send from peers": `["read"]`} {
+		t.Run(name, func(t *testing.T) {
+			dir := filesDir(t, map[string][]byte{"a.txt": []byte("DENIED\n"), "sub/a.txt": []byte("its own\n")})
+			s := &fileScript{calls: map[string][][2]string{
+				"main": {made("s", "S", ""), made("w", "W", `,"workdir":"sub","tools":`+tools+`,"peers":["s"]`), sendAgent("w", "go")},
+				"W":    {agentFiles("s", "see", "a.txt")},
+			}}
+			drive, asked := filesSession(t, s, dir, policy.Rules{Deny: []string{"read(a.txt)"}})
+			drive()
+			got, _ := s.read("S")
+			_, outs := s.read("W")
+			if all := strings.Join(got, "\n"); strings.Contains(all, "DENIED") || !strings.Contains(all, "its own") || len(*asked) != 0 {
+				t.Errorf("the agent read %q, want sub/a.txt; asked %q; the message came to %q", got, *asked, outs)
+			}
+		})
+	}
+}
+
 // An A2A caller's conversation sends the session's files, held to read's rules.
 func TestAnOutsideCallerSendsFiles(t *testing.T) {
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "secret.txt": []byte("s\n")})
 	s := &fileScript{calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
-		sendFiles("r", "see", "a.go"),
-		sendFiles("r", "more", "secret.txt"),
+		agentFiles("r", "see", "a.go"),
+		agentFiles("r", "more", "secret.txt"),
 	}}}
 	o := peerOptions(s, agentsession.NewMemoryStore(), dir, t.TempDir())
 	o.Streamer = s // the caller goes on while its message is worked on
@@ -397,10 +414,11 @@ func TestAnOutsideCallerSendsFiles(t *testing.T) {
 	}
 	t.Cleanup(func() { sess.Close() })
 	callerRuns(t, sess, "go")
-	got, _ := s.read("R")
-	for end := time.Now().Add(10 * time.Second); len(got) < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	var got []string
+	eventually(t, "the file to be read", func() bool {
 		got, _ = s.read("R")
-	}
+		return len(got) == 2
+	})
 	_, outs := s.read("main")
 	if want := []string{"see", goFile}; !slices.Equal(got, want) || len(outs) != 3 || !strings.Contains(outs[2], "read(secret.txt)") {
 		t.Errorf("the peer read %q, want %q; the caller's calls %q", got, want, outs)
@@ -499,8 +517,8 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 	model := &onceScript{calls: map[string][][2]string{
 		"main": {
 			agentFiles("painter", "mine", "a.txt"),
-			made("w", "W", `,"workdir":"sub","tools":["read","agent_send"]`),
-			{daxa2a.SendTool, `{"peer":"w","input":"go"}`},
+			made("w", "W", `,"workdir":"sub","tools":["read","agent_send"],"peers":["painter"]`),
+			sendAgent("w", "go"),
 		},
 		"W": {agentFiles("painter", "its own", "a.txt")},
 	}}
@@ -539,8 +557,9 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 	if len(asked) != 2 || !strings.Contains(asked[0], `with the files ["a.txt"]`) || !strings.Contains(asked[1], `"files":["a.txt"]`) {
 		t.Errorf("asked %q", asked)
 	}
+	outs := outputs(endOf(s))
 	held := map[string]string{"the questions": strings.Join(asked, "\n"), "the models' requests": strings.Join(model.sent, "\n")}
-	for _, id := range []string{s.ID(), agentsession.SpawnedSessionID(s.ID(), daxa2a.SpawnIDGen("w", 0, "main"))} {
+	for _, id := range []string{s.ID(), agentsession.SpawnedSessionID(s.ID(), contextOf(t, outs[2]))} {
 		sess, err := store.Open(ctx, id)
 		if err != nil {
 			t.Fatal(err)
@@ -569,7 +588,7 @@ func TestAFileThatIsNotSentToAnAgent(t *testing.T) {
 	for _, tc := range []struct{ name, args, want string }{
 		{"no such file", `{"agent":"painter","input":"x","files":["none.txt"]}`, "none.txt"},
 		{"out of the workspace", `{"agent":"painter","input":"x","files":["../a.txt"]}`, "files: "},
-		{"an empty file, which a2a-mcp refuses", `{"agent":"painter","input":"x","files":["empty.txt"]}`, "file 1 has no data; nothing was sent"},
+		{"an empty file, which a2a-mcp refuses", `{"agent":"painter","input":"x","files":["empty.txt"]}`, `file 1 ("empty.txt") is empty; send the message without it. Nothing was sent`},
 		{"bytes in place of a path", `{"agent":"painter","input":"x","files":[{"name":"a","data":"eA=="}]}`, "files: want a list of paths"},
 		{"the key in another case", `{"agent":"painter","input":"x","Files":["a.txt"]}`, `argument "Files" is "files" in another case`},
 		{"an agent there is none of", `{"agent":"nobody","input":"x","files":["a.txt"]}`, `there is no agent "nobody"`},

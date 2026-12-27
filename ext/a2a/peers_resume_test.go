@@ -1,202 +1,101 @@
-//go:build oldroute
-
 package a2a_test
 
-// A created peer after the session
-// is closed and resumed.
+// An agent a session made is the session's, not the process's.
 
 import (
 	"context"
 	"encoding/json"
-	"github.com/ChristopherDavenport/agenttool"
-	"github.com/ChristopherDavenport/dax/ext/tasks"
-	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/policy"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
-	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// A created peer is the session's, not the process's: a session resumed
-// from its record sends to a peer an earlier process created, which has
-// the instructions and tools it was created with and the conversation
-// as the record holds it, and the conversation goes on in the one child
-// session under the one link.
+// A session resumed from its record goes on with an agent an earlier process made,
+// which has the instructions and tools it was made with and the conversation as the
+// record holds it, and the conversation goes on in the one child session under the
+// one link.
 func TestACreatedPeerSurvivesAResume(t *testing.T) {
-	store := agentsession.NewMemoryStore()
-	dir, userDir := t.TempDir(), t.TempDir()
-	create := [2]string{daxa2a.CreateTool, `{"name":"reviewer","description":"reviews","instructions":"You are the ` + peerMarker + ` reviewer.","tools":["read"]}`}
-	one := [2]string{daxa2a.SendTool, `{"peer":"reviewer","input":"one"}`}
-	two := [2]string{daxa2a.SendTool, `{"peer":"reviewer","input":"two"}`}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-
-	first, err := agent.New(t.Context(), peerOptions(&peerScript{calls: [][2]string{create, one}}, store, dir, userDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		first.Close()
-		t.Fatalf("the first session's run: %+v, %v", end, err)
-	}
-	for i, o := range outputs(end) {
-		t.Logf("first session output %d: %q", i, o)
-	}
-	mainID := first.ID()
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// The resumed main agent's requests hold the first session's two
-	// outputs, so its script goes on at the third call: a message to
-	// the peer with no peer_create before it, then a peer_create of the
-	// name the record holds.
-	model := &peerScript{calls: [][2]string{create, one, two, create}}
-	resumed, err := agent.Resume(t.Context(), peerOptions(model, store, dir, userDir), mainID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { resumed.Close() })
-	end, err = driven(t, ctx, resumed, agent.Rules{}, openresponses.UserText("go on"))
-	if err != nil || end.Reason != agentturn.ReasonDone {
-		t.Fatalf("the resumed session's run: %+v, %v", end, err)
-	}
-	out := outputs(end)
-	for i, o := range out {
-		t.Logf("resumed session output %d: %q", i, o)
-	}
+	create := makesWith("reviewer", "R", "read")
+	model := script(map[string][][2]string{"main": {create, sendAgent("reviewer", "one")}})
+	readsAll("R", model)
+	s, o, _ := rolesSession(t, model)
+	at := contextOf(t, answered(t, s, agent.Rules{})[1])
+	before := model.of("R")
+	model.then(map[string][][2]string{"main": {goOn("reviewer", "two"), create}})
+	resumed := reopened(t, s, o, model)
+	out := answered(t, resumed, agent.Rules{})
 	if len(out) != 2 {
-		t.Fatalf("the resumed run has %d call outputs, want 2", len(out))
+		t.Fatalf("the resumed run has %d call outputs, want 2: %q", len(out), out)
 	}
-	if !strings.Contains(out[0], "peer saw 2 user messages: [one | two]; items: [user assistant user]") {
-		t.Errorf("the resumed peer_send's answer = %q, want the peer to have seen one, its answer and two", out[0])
+	if !strings.Contains(out[0], "R read one | two.") || contextOf(t, out[0]) != at {
+		t.Errorf("the message after the resume = %q, want the agent to have read one and two in %s", out[0], at)
 	}
 	if !strings.Contains(out[1], "a peer named reviewer exists") {
 		t.Errorf("peer_create of the recorded name = %q, want it refused as taken", out[1])
 	}
-	model.mu.Lock()
-	tools, instr := slices.Clone(model.peerTools), slices.Clone(model.peerInstr)
-	model.mu.Unlock()
-	t.Logf("the resumed peer's requests offered the tools %v", tools)
-	// Gap two: the task tools come with being a peer, beside its grant.
-	if len(tools) != 1 || !slices.Equal(tools[0], []string{"read", "tasks", "task_output", "task_cancel", "peer_send"}) {
-		t.Errorf("the resumed peer's requests offered %v, want one request with read and the peer's own tools", tools)
+	after := model.of("R")
+	// The task tools and agent_send come with being an agent, beside its grant.
+	if want := []string{"read", "tasks", "task_output", "task_cancel", daxa2a.AgentSendTool}; !slices.Equal(after.tools, want) || !slices.Equal(before.tools, want) {
+		t.Errorf("the agent was offered %v, and %v after the resume, want %v", before.tools, after.tools, want)
 	}
-	if len(instr) != 1 || !strings.Contains(instr[0], "You are the "+peerMarker+" reviewer.") {
-		t.Errorf("the resumed peer's instructions = %q, want the ones it was created with", instr)
+	if after.instructions != before.instructions || !strings.Contains(after.instructions, "You are ROLE-R.") {
+		t.Errorf("the resumed agent's instructions = %q, want those it was made with, %q", after.instructions, before.instructions)
 	}
 
-	main, err := store.Open(ctx, mainID)
+	main, err := o.Store.Open(t.Context(), resumed.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
-	spawn := daxa2a.SpawnIDGen("reviewer", 0, "main")
-	spawns, defs := 0, 0
-	for _, e := range main.Path(main.Leaf()) {
-		switch e := e.(type) {
-		case *agentsession.LinkEntry:
-			t.Logf("main link: rel=%q session=%q call_id=%q spawn_id=%q url=%q task=%q context=%q", e.Rel, e.Session, e.CallID, e.SpawnID, e.URL, e.Task, e.Context)
-			if e.Rel == agentsession.RelSubsession && e.SpawnID == spawn {
-				spawns++
-			}
-		case *agentsession.CustomEntry:
-			if e.NS == daxa2a.PeerNS {
-				defs++
-				b, err := agentsession.MarshalEntry(e)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Logf("main definition entry: %s", b)
-			}
-		}
+	if ids := spawnIDsOf(t, resumed); !slices.Equal(ids, []string{at}) {
+		t.Errorf("the main session links %q, want %s once", ids, at)
 	}
-	if spawns != 1 {
-		t.Errorf("the main session has %d subsession links with spawn_id %s, want 1", spawns, spawn)
+	if defs := definitionsOf(t, main); !slices.Equal(defs, []string{"reviewer"}) {
+		t.Errorf("the main session defines %q, want reviewer once", defs)
 	}
-	if defs != 1 {
-		t.Errorf("the main session's path has %d definitions of a peer, want 1", defs)
-	}
-	if n := verified(t, "main", main, store); n != 0 {
-		t.Errorf("the main session: %d verifier findings", n)
-	}
-	child, err := store.Open(ctx, agentsession.SpawnedSessionID(mainID, spawn))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dump(t, "child "+spawn, child)
+	child := childOf(t, o.Store, resumed.ID(), at)
+	verifies(t, "main", main, o.Store)
+	verifies(t, "child", child, o.Store)
 	if r, l := len(child.Roots()), len(child.Leaves()); r != 1 || l != 1 {
 		t.Errorf("the child session has %d roots and %d leaves, want one chain", r, l)
 	}
-	var users []string
-	all := 0
-	for _, e := range child.Path(child.Leaf()) {
-		if it, ok := e.(*agentsession.ItemEntry); ok {
-			if m, ok := it.Item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
-				users = append(users, m.Text())
+	users := func(entries []agentsession.Entry) (out []string) {
+		for _, e := range entries {
+			if it, ok := e.(*agentsession.ItemEntry); ok {
+				if m, ok := it.Item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+					out = append(out, m.Text())
+				}
 			}
 		}
+		return out
 	}
-	for _, e := range child.Entries() {
-		if it, ok := e.(*agentsession.ItemEntry); ok {
-			if m, ok := it.Item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
-				all++
-			}
-		}
-	}
-	if strings.Join(users, ",") != "one,two" || all != 2 {
-		t.Errorf("the child's user messages on the leaf's path = %q, %d in the whole session; want one and two, each once", users, all)
-	}
-	if n := verified(t, "child "+spawn, child, store); n != 0 {
-		t.Errorf("the child session: %d verifier findings", n)
+	if want := []string{"one", "two"}; !slices.Equal(users(child.Path(child.Leaf())), want) || !slices.Equal(users(child.Entries()), want) {
+		t.Errorf("the child's user messages = %q, want each once", users(child.Entries()))
 	}
 }
 
-// A peer that an earlier dax gave a copy of the session's place is refused with the
+// An agent that an earlier dax gave a copy of the session's place is refused with the
 // reason, keeps its name until it is closed, which does not build it, and is gone from
 // the session once it is.
 func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
-	store := agentsession.NewMemoryStore()
-	dir, userDir := t.TempDir(), t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	drive := func(s *agent.Session, text string) []string {
-		t.Helper()
-		end, err := driven(t, ctx, s, agent.Rules{}, openresponses.UserText(text))
-		if err != nil || end.Reason != agentturn.ReasonDone {
-			t.Fatalf("the run: %+v, %v", end, err)
-		}
-		return outputs(end)
-	}
-	first, err := agent.New(t.Context(), peerOptions(&peerScript{}, store, dir, userDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	drive(first, "go")
+	model := script(map[string][][2]string{})
+	s, o, _ := rolesSession(t, model)
+	answered(t, s, agent.Rules{})
 	// The definition as v0.0.105 wrote it.
-	if _, err := first.Kit.Recorder().Annotate(ctx, daxa2a.PeerNS, json.RawMessage(`{"name":"old","description":"copies","model":"","resolved_model":"echo","place":"clone","place_handle":"0123456789ab"}`)); err != nil {
+	if _, err := s.Kit.Recorder().Annotate(t.Context(), daxa2a.PeerNS, json.RawMessage(`{"name":"old","description":"copies","model":"","resolved_model":"echo","place":"clone","place_handle":"0123456789ab"}`)); err != nil {
 		t.Fatal(err)
 	}
-	id := first.ID()
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	create := [2]string{daxa2a.CreateTool, `{"name":"old","description":"anew"}`}
-	calls := [][2]string{{daxa2a.SendTool, `{"peer":"old","input":"one"}`}, create, {daxa2a.CloseTool, `{"name":"old"}`}}
-	resumed, err := agent.Resume(t.Context(), peerOptions(&peerScript{calls: calls}, store, dir, userDir), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := drive(resumed, "go on")
+	model.then(map[string][][2]string{"main": {sendAgent("old", "one"), made("old", "O", ""), closeCall("old")}})
+	resumed := reopened(t, s, o, model)
+	out := answered(t, resumed, agent.Rules{})
 	if len(out) != 3 {
 		t.Fatalf("outputs %q", out)
 	}
@@ -205,27 +104,16 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}
 	}
-	if err := resumed.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	calls = append(calls, [2]string{daxa2a.ListTool, `{}`}, create)
-	again, err := agent.Resume(t.Context(), peerOptions(&peerScript{calls: calls}, store, dir, userDir), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { again.Close() })
-	out = drive(again, "and again")
+	model.then(map[string][][2]string{"main": {listThem, made("old", "O", "")}})
+	out = answered(t, reopened(t, resumed, o, model), agent.Rules{})
 	if len(out) != 2 || strings.Contains(out[0], "old") || !strings.Contains(out[1], "Created the peer old") {
 		t.Errorf("after a second resume: %q", out)
 	}
 }
 
-// A peer's conversation cut in a tool call goes on when it is read from the record, also
-// where the peer no longer has that tool: a resume with a changed tool set.
+// An agent's conversation cut in a tool call goes on when it is read from the record,
+// also where the agent no longer has that tool: a resume with a changed tool set.
 func TestACutCallOnTheRecordDoesNotStopTheConversation(t *testing.T) {
-	store := agentsession.NewMemoryStore()
-	dir, userDir := t.TempDir(), t.TempDir()
 	started := make(chan struct{}, 1)
 	hold := extension.Extension{Name: "hold", Policy: policy.Rules{Allow: []string{"hold"}},
 		Tools: func(extension.ToolEnv) []agenttool.Tool {
@@ -235,43 +123,17 @@ func TestACutCallOnTheRecordDoesNotStopTheConversation(t *testing.T) {
 				return agenttool.Result{}, ctx.Err()
 			})}
 		}}
-	model := &teamScript{}
-	options := func(more ...extension.Extension) agent.Options {
-		o := peerOptions(model, store, dir, userDir)
-		o.Policy.User.Allow = append(o.Policy.User.Allow, "task_cancel")
-		o.Extensions = append(append(o.Extensions, tasks.New()), more...)
-		return o
-	}
-	first, err := agent.New(t.Context(), options(hold))
-	if err != nil {
-		t.Fatal(err)
-	}
-	model.add("main", daxa2a.CreateTool, createPeer("reader", "AAA-MARKER", ""))
-	model.add("main", daxa2a.SendTool, `{"peer":"reader","input":"wait"}`)
-	model.add("AAA", "hold", `{}`)
-	// The peer hangs in its call, so the message is not waited for.
-	out := startMain(t, first, "go")
-	_, task, ok := strings.Cut(out[len(out)-1], "running as task ")
-	if !ok || len(task) < 32 {
-		t.Fatalf("the send answered %q", out)
-	}
-	select {
-	case <-started:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the peer's call never began")
-	}
-	mainCall(t, first, model, "task_cancel", `{"id":"`+task[:32]+`"}`)
-	id := first.ID()
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	resumed, err := agent.Resume(t.Context(), options(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { resumed.Close() })
-	if got := mainCall(t, resumed, model, daxa2a.SendTool, `{"peer":"reader","input":"again"}`); got != "ok" {
-		t.Errorf("the resumed peer's next message answered %q", got)
+	model := script(map[string][][2]string{
+		"main": {made("reader", "A", ""), sendAgent("reader", "wait")},
+		"A":    {{"hold", `{}`}},
+	})
+	s, o, _ := rolesSession(t, model, func(o *agent.Options) { o.Extensions = append(o.Extensions, hold) })
+	begun(t, s)
+	next(t, started, "call of the agent's")
+	model.then(map[string][][2]string{"main": {{daxa2a.AgentCancelTool, `{"agent":"reader","task":"$TASK"}`}}, "A": {}})
+	answered(t, s, agent.Rules{})
+	model.then(map[string][][2]string{"main": {goOn("reader", "again")}})
+	if out := answered(t, reopened(t, s, o, model), agent.Rules{}); len(out) != 1 || !strings.Contains(out[0], "A says:") {
+		t.Errorf("the resumed agent's next message answered %q", out)
 	}
 }
