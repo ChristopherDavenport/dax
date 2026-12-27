@@ -255,7 +255,9 @@ func TestAnAskForWantOfARuleIsJudgedAndARulesAskIsNot(t *testing.T) {
 // and not by the brief the main agent wrote.
 func TestAMadeAgentsCallIsJudgedByThePersonsWords(t *testing.T) {
 	t.Parallel()
-	m := &judges{steps: &steps{parent: askPeer("BRIEF do it"), child: [][2]string{shellCall("touch made")}}}
+	// The policy's verdicts say of each part of an agent's call what allowed it, as
+	// of the main agent's: the first is a rule's whole, the second in part.
+	m := &judges{steps: &steps{parent: askPeer("BRIEF do it"), child: [][2]string{shellCall("git status"), shellCall("cd . && touch made")}}}
 	r := startRig(t, m.steps, peerRules, judging(m, "allow"), nil, false)
 	if _, err := driveAnswered(t, typed(t), r.sess, agent.Rules{}, openresponses.UserText("PERSON says tidy up")); err != nil {
 		t.Fatal(err)
