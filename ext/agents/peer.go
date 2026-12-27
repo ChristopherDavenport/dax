@@ -104,6 +104,8 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 		names[i] = t.Name()
 	}
 	cfg.Instructions = env.WithWorkspaces(cfg.Instructions, names)
+	// Before the working directory is put on the tools, so that each reads a path
+	// from where the policy decided on it. grant has left no ToolProvider.
 	for _, n := range p.Beside {
 		if slices.Contains(names, n) {
 			continue
