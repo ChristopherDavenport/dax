@@ -364,6 +364,18 @@ func (s *Settings) resolveModels(models map[string]ModelEntry, src map[string]st
 		}
 		*pm.v = e.Model
 	}
+	if s.Shadow != nil {
+		for _, sm := range []struct {
+			field string
+			v     *string
+		}{{"shadow.quick", &s.Shadow.Quick}, {"shadow.reason", &s.Shadow.Reason}} {
+			e, ok := s.Models[*sm.v]
+			if !ok {
+				return fmt.Errorf("%s %q: not an entry of models; name one of %s", sm.field, *sm.v, list)
+			}
+			*sm.v = e.Model
+		}
+	}
 	if f.SubagentModel != nil && *f.SubagentModel != "" {
 		// --subagent-model names the sub-agents' entry for the run.
 		subagentDefault = *f.SubagentModel

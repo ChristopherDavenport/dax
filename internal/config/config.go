@@ -321,6 +321,35 @@ type Config struct {
 	// renders. The user's alone: a project cannot turn on writes to the
 	// user's memory nobody is asked about.
 	Memory *Memory `json:"memory,omitempty"`
+	// Shadow has two models judge the agent's calls beside the policy, which
+	// changes nothing. The user's alone, since it sends the conversation to
+	// them and spends the user's quota.
+	Shadow *Shadow `json:"shadow,omitempty"`
+}
+
+// Shadow is dax-shadow's judges. All of it is required: there is no default
+// model and no default cap.
+type Shadow struct {
+	// Quick is asked for one letter about every call judged, and Reason
+	// about those Quick does not let through. Each is named as model is: the
+	// provider's model, or beside models an entry of it, on any connection.
+	Quick  string `json:"quick"`
+	Reason string `json:"reason"`
+	// MaxTokens is what the judges of one session take in all, cached
+	// tokens among them.
+	MaxTokens int `json:"max_tokens"`
+}
+
+func (s *Shadow) check() error {
+	switch {
+	case s.Quick == "":
+		return errors.New("shadow.quick is required: the model asked about every call judged")
+	case s.Reason == "":
+		return errors.New("shadow.reason is required: the model that judges what shadow.quick does not let through")
+	case s.MaxTokens <= 0:
+		return fmt.Errorf("shadow.max_tokens %d: want the most tokens a session's judges may take, 1 or more", s.MaxTokens)
+	}
+	return nil
 }
 
 // Memory is dax-memory's background pass after a run (#160), and the
@@ -1306,7 +1335,7 @@ func (l *Layer) validate() error {
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""}, {"workspace_name", c.WorkspaceName != ""}, {"workspaces", c.Workspaces != nil},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
-			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil},
+			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil}, {"shadow", c.Shadow != nil},
 		} {
 			if f.set {
 				return fmt.Errorf("%s: a project file may only tighten the policy; put %s in your own config (%s)", f.name, f.name, Path())
@@ -1430,6 +1459,11 @@ func (l *Layer) validate() error {
 	}
 	if c.Memory != nil {
 		if err := c.Memory.check(); err != nil {
+			return err
+		}
+	}
+	if c.Shadow != nil {
+		if err := c.Shadow.check(); err != nil {
 			return err
 		}
 	}
@@ -2640,6 +2674,10 @@ type Settings struct {
 	// BackgroundTrivialTokens 500, no index scope. The last user layer
 	// that names index_scopes holds, [] included.
 	Memory Memory
+	// Shadow is the last user layer's, its models as the provider's ids; nil
+	// for none. Without models it is one set beside another provider, whose
+	// models this session cannot ask.
+	Shadow *Shadow
 	// Sources says which layer set each of provider, model, base_url,
 	// api_key_env, api_key_command, api_key_login, session_header,
 	// client_header, cache_ttl and subagent_cache_ttl: "default", the
@@ -2766,6 +2804,10 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 			if m.IndexScopes != nil {
 				s.Memory.IndexScopes = slices.Clone(m.IndexScopes)
 			}
+		}
+		if l.Shadow != nil && !l.Project {
+			sh := *l.Shadow
+			s.Shadow, setFor["shadow"] = &sh, s.Provider
 		}
 		if l.Hooks != nil && !l.Project {
 			h := *l.Hooks
@@ -3028,6 +3070,8 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 			s.PlanModel = ""
 		case "act_model":
 			s.ActModel = ""
+		case "shadow":
+			s.Shadow = &Shadow{}
 		case "base_url":
 			s.BaseURL = ""
 		case "api_key_env":
