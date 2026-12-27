@@ -8,6 +8,7 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Added: a session's record says where an agent's words came from. A call to an agent is linked to it, by its address, task and context. For an agent dax made, what it answers and says while it works also names the entry of its own session that wrote it, and each message it was sent names the call that sent it. An agent of your config is told nothing of this.
+- Security: an MCP server of your config could put on the record that a call of its had reached an agent of its choosing, or write any other record there. dax takes no record from such a server now, only from its own.
 - Added: `dax sessions trace <id> [entry]` follows a session's last answer, or an entry, back to every agent and session whose words it was made from, and says where the trail stops and why.
 - Changed: every agent is reached by the same four tools: `agents`, `agent_send`, `agent_read` and `agent_cancel`, for the agents your config names in `peers` and for those dax makes. They take the place of `peer_send` and `peers`.
 - Changed: dax calls an agent it makes an agent, no longer a peer. `peer_create` is `agent_create`, whose argument `peers` is `agents`, and `peer_close` is `agent_close`. Your config stays as it is: the key is still `peers`, and `peer(<name>)`, `peer_files(<name>:<path>)` and `peer_model(<model>)` rules hold.

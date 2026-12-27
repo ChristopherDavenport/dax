@@ -447,7 +447,8 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 			},
 			came: []string{"main: output of agent_send: WORD-painter", "main: output of agent_read: WORD-painter"},
 			// a2a-mcp puts a record beside a read's words only when the agent
-			// gave their origin, so nothing says whose they are.
+			// gave their origin, which one elsewhere does not, so nothing but the
+			// call's own arguments says whose they are.
 			broken: []string{"main: output of agent_read: WORD-painter: nothing names where it was written"},
 		},
 		{

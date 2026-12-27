@@ -26,7 +26,8 @@ func (saysReached) RecordNS() string { return "a2a-mcp:reached" }
 
 // TestALinkIsWrittenOnTheWordOfAnExtensionsToolAlone: a tool an extension adds
 // runs in this process, and its word for the agent it reached is a link of the
-// call; an MCP server may send the same record, and gets none.
+// call; an MCP server of the user's may send the same record, and nothing of it
+// is on the record, since no such server is asked for any.
 func TestALinkIsWrittenOnTheWordOfAnExtensionsToolAlone(t *testing.T) {
 	t.Parallel()
 	reaches := func(at string) agenttool.Tool {
@@ -62,8 +63,13 @@ func TestALinkIsWrittenOnTheWordOfAnExtensionsToolAlone(t *testing.T) {
 	}
 	var links []string
 	for _, e := range s.Kit.Session().Entries() {
-		if l, ok := e.(*agentsession.LinkEntry); ok {
-			links = append(links, l.URL)
+		switch e := e.(type) {
+		case *agentsession.LinkEntry:
+			links = append(links, e.URL)
+		case *agentsession.CustomEntry:
+			if e.NS == (saysReached{}).RecordNS() {
+				t.Errorf("a record of the server's is kept: %s", e.Data)
+			}
 		}
 	}
 	if len(links) != 1 || links[0] != "https://own.example" {

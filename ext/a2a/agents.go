@@ -317,7 +317,9 @@ func (c *peerSet) connectAgents() (*agentLink, error) {
 	if l.server, err = server.Connect(ctx, st, nil); err != nil {
 		return nil, err
 	}
-	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents()); err != nil {
+	// Of all servers this one alone is asked which agent a call reached: the
+	// recorder takes the answer for the session's own word (agent's linkedTools).
+	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents(), mcpclient.WithRecords(a2amcp.ReachedNS)); err != nil {
 		_ = l.server.Close()
 		return nil, err
 	}
@@ -755,7 +757,7 @@ func (l *agentLink) hear(c *peerSet) (heard bool) {
 			p.Cursor, more = res.Cursor, res.HasMore
 			heard = heard || len(res.Events) > 0
 			for _, ev := range res.Events {
-				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data, Record: ev.Record()}, until: time.Now().Add(callWait)}
+				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data, Record: ev.Record}, until: time.Now().Add(callWait)}
 				if json.Unmarshal(ev.Data, &u.d) == nil {
 					l.unheard = append(l.unheard, u)
 				}
