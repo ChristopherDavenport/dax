@@ -7,6 +7,12 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: sessions are written in format 0.28, and an earlier dax refuses a session this one has written to, with an error that names the format. Close every dax that still runs before you use this one, and update dax on each machine that shares the session store.
+- Changed: Ctrl-X lists all that runs, agents and background work together. An agent's row says what it was asked, how long it has gone and what it is at: that it waits for your answer (these come first), the call it makes, that it is quiet, or what it said last. Enter on an agent that waits goes to its question, on background work to its call. The agents that rest are under a heading of their own.
+- Fixed: a key pressed just before a question or a permission was drawn could answer it, and `A` with Enter could save a rule whose confirmation you had not seen. A key answers now only what is on the screen, and after a short pause.
+- Fixed: a reason or note you were typing went to the next question, or to the agent as a prompt, when the question it was for went away. It goes with that question now, and a line says it was not sent.
+- Fixed: in a small window the choices of a question could be under the last line and take keys all the same. They are drawn wherever they fit, with the text cut above them and Up and Down to read it. A window too small for them says so and takes no answer.
+- Fixed: what an agent or a command wrote could look like the columns of a row, such as one that waits for your answer.
 - Added: `shadow` in your config has two models judge the agent's calls beside the policy, and changes nothing: no verdict reaches the agent, the policy or the session's record. It is to see how good a judge would be. It is off without the block, which names both models and a token cap. The judges are sent what you type, the `AGENTS.md` files and the calls, and what they said is kept beside the session store, in `~/.dax/sessions-shadow`. Writes and edits are not judged. The judges spend your account's limits; `/session` and a line at the end say what they took.
 - Added: `dax sessions shadow [id]` shows each judged call of a session, which judge said what and why, with the counts, the tokens and why the judging stopped; without an id, the sessions that were judged.
 - Added: `dax sessions gc sweep` also removes what the shadow judges were sent of sessions that are gone, and says so for each session, with what it kept and why; `--dry-run` only says it. `gc` packs or sweeps their store too.
