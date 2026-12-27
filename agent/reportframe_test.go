@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
@@ -20,11 +21,24 @@ import (
 )
 
 func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
-	s := &Session{frames: map[string]eventFramer{daxa2a.SendTool: daxa2a.New(daxa2a.Options{}).FrameEvent}}
+	frame := daxa2a.New(daxa2a.Options{}).FrameEvent
+	s := &Session{frames: map[string]eventFramer{daxa2a.SendTool: frame, daxa2a.AgentSendTool: frame}}
 	const uuid = "0192f1c4-7b2e-7c9a-9d51-3f6a2b8e4c10"
-	const last = "; this call's last report: later answers come only with the task's result, and cancelling the task loses them"
-	const cut = "; its text is cut to 16384 of 40000 bytes"
 	const message = "; a message it sent while it goes on working"
+	// A further answer and a message, and the name both had in sessions of
+	// before they had kinds. An earlier dax marked a peer's last, of a task that
+	// is over since: nothing is said of it.
+	routes := []struct{ tool, event, who, about, last, cut string }{
+		{daxa2a.SendTool, a2atool.ArtifactEvent, "peer", "", "", "; its text is cut to 16384 of 40000 bytes"},
+		{daxa2a.SendTool, a2atool.MessageEvent, "peer", message, "", "; its text is cut to 16384 of 40000 bytes"},
+		{daxa2a.SendTool, "agent.report", "peer", "", "", "; its text is cut to 16384 of 40000 bytes"},
+		{daxa2a.AgentSendTool, a2amcp.ArtifactEvent, "agent", `; its task ""`,
+			"; the last you are told until you send to the task again: agent_read shows what it makes after this",
+			`; the artifact "", 40000 bytes, is too large for here: agent_read shows it`},
+		{daxa2a.AgentSendTool, a2amcp.MessageEvent, "agent", `; its task ""` + message,
+			"; the last you are told until you send to the task again: agent_read shows what it makes after this",
+			"; what it said, 40000 bytes, is too large for here: the task's result has it"},
+	}
 	long := strings.Repeat("é", 500)
 	for _, c := range []struct {
 		name, agent, task string
@@ -38,12 +52,12 @@ func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
 		{"long ones", long, long, true, true},
 		{"a long hostile name", strings.Repeat("\x1b\"\n", 100), uuid, true, true},
 	} {
-		// A further answer, a message, and the name both had in sessions of
-		// before they had kinds.
-		for _, name := range []string{a2atool.ArtifactEvent, a2atool.MessageEvent, "agent.report"} {
-			t.Run(name+", "+c.name, func(t *testing.T) {
-				report := map[string]any{"agent": c.agent, "task": c.task, "text": "x", "last": c.last}
-				if c.cut {
+		for _, r := range routes {
+			t.Run(r.tool+" "+r.event+", "+c.name, func(t *testing.T) {
+				report := map[string]any{"agent": c.agent, "task": c.task, "artifact": c.task, "text": "x", "last": c.last}
+				if c.cut && r.tool == daxa2a.AgentSendTool {
+					report["text"], report["omitted_bytes"] = "", 40000
+				} else if c.cut {
 					report["text_cut"] = map[string]int{"shown_bytes": 16384, "of_bytes": 40000}
 				}
 				data, err := json.Marshal(report)
@@ -51,10 +65,10 @@ func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
 					t.Fatal(err)
 				}
 				item, err := s.frameEvent(agentturn.DeliveredEvent{
-					Origin: agentturn.EventOrigin{Tool: daxa2a.SendTool, CallID: "c1", TaskID: c.task},
-					Event: agenttool.EventOccurrence{ID: c.task + "/report/1", Name: name, Cause: "c1",
+					Origin: agentturn.EventOrigin{Tool: r.tool, CallID: "c1", TaskID: c.task},
+					Event: agenttool.EventOccurrence{ID: c.task + "/report/1", Name: r.event, Cause: "c1",
 						Time: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC), Data: data},
-					Trigger: agentturn.Trigger{Kind: agentturn.TriggerToolEvent, Source: "tool:" + daxa2a.SendTool, Ref: "c1"},
+					Trigger: agentturn.Trigger{Kind: agentturn.TriggerToolEvent, Source: "tool:" + r.tool, Ref: "c1"},
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -62,15 +76,12 @@ func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
 				read, _ := agentturn.Unhide(item)
 				text := read.(*openresponses.Message).Text()
 				header, _, _ := strings.Cut(text, "\n")
-				want := `[Event from the peer "", task "", at 2026-11-25T10:00:00Z`
-				if name == a2atool.MessageEvent {
-					want += message
-				}
+				want := "[Event from the " + r.who + ` "", task "", at 2026-11-25T10:00:00Z` + r.about
 				if c.last {
-					want += last
+					want += r.last
 				}
 				if c.cut {
-					want += cut
+					want += r.cut
 				}
 				want += "]"
 				// Nothing was cut from it, and no quote is left open.
@@ -80,15 +91,15 @@ func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
 				if c.task == uuid && !strings.Contains(header, `task "`+uuid+`"`) {
 					t.Errorf("the header does not name the task: %s", header)
 				}
-				named, _, _ := strings.Cut(strings.TrimPrefix(header, "[Event from the peer "), ", task ")
+				named, _, _ := strings.Cut(strings.TrimPrefix(header, "[Event from the "+r.who+" "), ", task ")
 				// The frame puts a space in a marker, so spaces do not count.
 				unspaced := func(s string) string { return strings.ReplaceAll(s, " ", "") }
 				v, err := strconv.Unquote(named)
 				if err != nil || v == "" || len(unspaced(v)) > 64 || !strings.HasPrefix(unspaced(c.agent), unspaced(v)) || !utf8.ValidString(v) {
 					t.Errorf("name %q (%v)", v, err)
 				}
-				if c.agent == "builder" && !strings.HasPrefix(header, `[Event from the peer "builder", task "`) {
-					t.Errorf("the header does not name the peer: %s", header)
+				if c.agent == "builder" && !strings.HasPrefix(header, "[Event from the "+r.who+` "builder", task "`) {
+					t.Errorf("the header does not name the "+r.who+": %s", header)
 				}
 				if n := strings.Count(text, eventOpen) + strings.Count(text, eventClose); n != 2 {
 					t.Errorf("%d markers, want the frame's two:\n%s", n, text)

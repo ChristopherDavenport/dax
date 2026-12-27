@@ -44,7 +44,7 @@ const unknownSource = "an origin dax no longer knows"
 
 // eventAboutBytes is the most of an extension's words in an event's
 // header.
-const eventAboutBytes = 256
+const eventAboutBytes = 384
 
 // eventHeader is the first line of an event's frame: where it came from,
 // its type, its ID and what else is known of it. source is the words for

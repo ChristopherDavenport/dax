@@ -265,7 +265,7 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	if ev.Name == a2atool.MessageEvent || ev.Name == a2amcp.MessageEvent {
 		about = append(about, "a message it sent while it goes on working")
 	}
-	// An earlier dax marked so what an agent said to peer_send; its task is over.
+	// An earlier dax marked a peer's last so too; its task is over.
 	if d.Last && tool == AgentSendTool {
 		about = append(about, lastReport)
 	}
