@@ -24,7 +24,6 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/front/control"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
@@ -1699,7 +1698,9 @@ func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if _, err := a2atool.Steer(ctx, c, a2atool.TaskInfo{TaskID: task.ID, ContextID: task.ContextID}, a2a.TextPart{Text: "also PINEAPPLE"}); err != nil {
+	steer := a2a.NewMessageForTask(a2a.MessageRoleUser, task, a2a.TextPart{Text: "also PINEAPPLE"})
+	steer.Metadata = map[string]any{fronta2a.MetaSteer: true}
+	if _, err := c.SendMessage(ctx, &a2a.MessageSendParams{Message: steer, Config: &a2a.MessageSendConfig{Blocking: new(bool)}}); err != nil {
 		t.Fatalf("a message naming the working task: %v", err)
 	}
 	for {

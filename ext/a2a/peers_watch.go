@@ -11,6 +11,7 @@ package a2a
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,6 +50,16 @@ func (c *peerSet) eventTypes() []string {
 	}
 	return c.env.EventTypes()
 }
+
+// wakes are the event types that wake a peer d defines: those of d the loop
+// holds.
+func (c *peerSet) wakes(d Definition) []string {
+	held := c.eventTypes()
+	return slices.DeleteFunc(slices.Clone(d.Events), func(n string) bool { return !slices.Contains(held, n) })
+}
+
+// wokenBy begins what agents says of a peer's events.
+const wokenBy = "woken while a task of it is open by "
 
 // spend counts n more runs of watching peers' tasks, and reports whether
 // they have reached maxWatchRuns since the person last wrote, ending every

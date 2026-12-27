@@ -124,14 +124,14 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	model.then(map[string][][2]string{"main": {closeCall("builder"), dropping("builder"), makesWith("builder", "A", "background")}})
-	out := answered(t, s, agent.Rules{Permit: func(*openresponses.FunctionCall, string) agent.PermitAnswer {
+	answered(t, s, agent.Rules{Permit: func(*openresponses.FunctionCall, string) agent.PermitAnswer {
 		return agent.PermitAnswer{Allow: true}
 	}})
 	outs := outputs(endOf(s))
 	if len(outs) != 5 {
 		t.Fatalf("outputs %q", outs)
 	}
-	out = outs[2:]
+	out := outs[2:]
 	for i, want := range []string{"the peer builder is still working: wait for it or cancel its task", "Closed the peer builder.", "Created the peer builder"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)

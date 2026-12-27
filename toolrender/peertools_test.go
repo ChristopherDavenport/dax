@@ -5,15 +5,15 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
+	"github.com/ChristopherDavenport/agentsession"
 
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
-// dax-a2a's peer tools drawn from what the record holds. ext/a2a
+// dax-a2a's tools drawn from what the record holds. ext/a2a
 // imports this package, so its tools cannot run here: the outputs are
-// spelled as ext/a2a writes them (peers.go, peers_list.go, and
-// taskguide's Started for a background message), and ext/a2a's tests
-// hold those formats.
+// spelled as ext/a2a and a2a-mcp write them, and those of peer_send and peers
+// as ext/a2a did. ext/a2a's TestTheAgentToolsAreDrawn draws real ones.
 func TestThePeerToolsDrawWhatTheRecordHolds(t *testing.T) {
 	rs := Peers()
 	ended := func(name, args, output string) view.Call {
@@ -95,6 +95,43 @@ func TestThePeerToolsDrawWhatTheRecordHolds(t *testing.T) {
 			call: ended(peerListTool, `{}`, "reviewer: created, on flash\n  Reviews each revision.\n  conversation main: idle\npainter: https://paint.example/a2a\n  Paints.\n  no conversation yet"),
 			head: "2 peers",
 			body: []string{"reviewer: created, on flash", "  Reviews each revision.", "  conversation main: idle", "painter: https://paint.example/a2a", "  Paints.", "  no conversation yet"}},
+		{name: "agent_send whose work goes on",
+			call: ended(agentSendTool, `{"agent":"reviewer","input":"Review these.\nAll.","files":["main.go","docs/a.png"],"context":"peer_reviewer_c1"}`,
+				"agent \"reviewer\"; task \"7c1d\" working; context \"peer_reviewer_c1\"\nThe answer follows when the task ends or waits.\n"+taskguide.Started("The work of agent_send", `"reviewer/7c1d/X"`)),
+			head: "reviewer: Review these. + 2 files", body: []string{`↗ running as task "7c1d"`}},
+		{name: "agent_send into a working task",
+			call: ended(agentSendTool, `{"agent":"reviewer","input":"Also check tests.","task":"7c1d"}`,
+				"agent \"reviewer\"; task \"7c1d\" working; context \"c1\"\nSent. The answer comes with the task already running."),
+			head: "reviewer: Also check tests.", body: []string{"delivered into its working task"}},
+		{name: "agent_send answered at once",
+			call: ended(agentSendTool, `{"agent":"reviewer","input":"Look.","files":["a.go"]}`,
+				"agent \"reviewer\"; task \"7c1d\" completed; context \"c1\"\nWhile working it said:\n  | on it\nartifact \"a1\"\n  | Two defects.\n  | \n  | main.go:3 shadows err.\n  | main.go:9 leaks a file."),
+			head: "reviewer: Look. + 1 file", body: []string{"Two defects.", "main.go:3 shadows err.", "… 1 more line (ctrl+o)"}},
+		{name: "agent_send whose agent asks",
+			call: ended(agentSendTool, `{"agent":"painter","input":"paint"}`,
+				"agent \"painter\"; task \"t\" input-required; context \"c1\"\nIt asks, and waits for an answer (agent_send with this task):\n  | Which colour?\n  | White or green."),
+			head: "painter: paint", body: []string{"asks: Which colour?", "… 1 more line (ctrl+o)"}, expanded: []string{"asks: Which colour?", "White or green."}},
+		{name: "agent_send that was refused",
+			call: ended(agentSendTool, `{"agent":"painter","input":"paint"}`,
+				"agent \"painter\"; task none refused; context none\nThe message was not taken.\n  | busy"),
+			head: "painter: paint", body: []string{"The message was not taken."}, expanded: []string{"The message was not taken.", "busy"}},
+		{name: "agent_send to nobody",
+			call: ended(agentSendTool, `{"agent":"painter","input":"paint"}`, `Error: there is no agent "painter"`),
+			head: "painter: paint", body: []string{`there is no agent "painter"`}},
+		{name: "agent_read of a task that waits for an approval",
+			call: ended(agentReadTool, `{"agent":"painter","task":"t-1"}`,
+				"agent \"painter\"; task \"t-1\" auth-required; context \"c1\"\nIt waits for an approval or a sign-in. These tools do not give one."),
+			head: "painter task t-1", body: []string{"It waits for an approval or a sign-in. These tools do not give one."}},
+		{name: "agent_cancel",
+			call: ended(agentCancelTool, `{"agent":"painter","task":"t-1"}`,
+				"agent \"painter\"; task \"t-1\" canceled; context \"c1\"\nThe agent took the cancel; the state is what it says."),
+			head: "painter task t-1", body: []string{"The agent took the cancel; the state is what it says."}},
+		{name: "agents",
+			call: ended(agentListTool, `{}`, "agent \"painter\"\n  | Paints: walls.\nagent \"scout\"\n  | looks\n\nscout: idle; no context yet\n\nold: created, in this session\n  works\n\nEvent types you may give a peer: ci/deploy"),
+			head: "3 agents",
+			body: []string{"agent painter", "  | Paints: walls.", "agent scout", "  | looks", "", "scout: idle; no context yet", "", "old: created, in this session", "… 3 more lines (ctrl+o)"}},
+		{name: "agents with one", call: ended(agentListTool, `{}`, "agent \"painter\"\n  | Paints."), head: "1 agent", body: []string{"agent painter", "  | Paints."}},
+		{name: "agents with none", call: ended(agentListTool, `{}`, "There are no agents."), head: "(declined)", body: []string{"There are no agents."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := rs[c.call.Name]
@@ -111,8 +148,43 @@ func TestThePeerToolsDrawWhatTheRecordHolds(t *testing.T) {
 			}
 		})
 	}
-	running := view.Call{Name: peerSendTool, Args: `{"peer":"reviewer","input":"x"}`, State: view.CallRunning}
-	if got := drawn(rs[peerSendTool].Body(running, false)); got != nil {
-		t.Errorf("a running send has a body: %q", got)
+	for name, args := range map[string]string{peerSendTool: `{"peer":"reviewer","input":"x"}`, agentSendTool: `{"agent":"reviewer","input":"x"}`} {
+		if got := drawn(rs[name].Body(view.Call{Name: name, Args: args, State: view.CallRunning}, false)); got != nil {
+			t.Errorf("a running %s has a body: %q", name, got)
+		}
+	}
+}
+
+// The late result of agent_send: the agent's answer alone as markdown, and what
+// is no answer drawn as what it is.
+func TestTheLateResultOfAnAgentSend(t *testing.T) {
+	r := Peers()[agentSendTool]
+	of := func(state, rest string) string {
+		return "agent \"scout\"; task \"t\" " + state + "; context \"c1\"" + rest
+	}
+	for _, tc := range []struct {
+		name, status, out string
+		failed            bool
+		answer            string
+		body              []string
+	}{
+		{name: "an answer", status: agentsession.LateCompleted, out: of("completed", "\nWhile working it said:\n  | so far\nartifact \"a\"\n  | ## Found\n  | \n  | - it"), answer: "## Found\n\n- it"},
+		{name: "a question", status: agentsession.LateCompleted, out: of("input-required", "\nIt asks, and waits for an answer (agent_send with this task):\n  | which?"), body: []string{"asks: which?"}},
+		{name: "an answer that came as an event", status: agentsession.LateCompleted, out: of("completed", "\nartifact \"a\": its answer comes in an a2a.artifact event; agent_read shows it."),
+			body: []string{`artifact "a": its answer comes in an a2a.artifact event; agent_read shows it.`}},
+		{name: "a failure", status: agentsession.LateCompleted, failed: true, out: of("failed", "\nIt says:\n  | the model is down\n\nA command it left running goes on"), body: []string{"It says:"}},
+		{name: "lost", status: agentsession.LateCompleted, out: of("lost", "\nThe agent no longer knows the task."), body: []string{"The agent no longer knows the task."}},
+		{name: "cancelled", status: agentsession.LateCancelled, out: of("canceled", ""), body: []string{"cancelled"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := lateCall(agentSendTool, `{"agent":"scout","input":"x"}`, tc.status, tc.out)
+			c.Failed = tc.failed
+			if got, ok := answerOf(r, c); got != tc.answer || ok != (tc.answer != "") {
+				t.Errorf("answer %q, %v; want %q", got, ok, tc.answer)
+			}
+			if got := drawn(r.Body(c, false)); !slices.Equal(got, tc.body) {
+				t.Errorf("body %q, want %q", got, tc.body)
+			}
+		})
 	}
 }

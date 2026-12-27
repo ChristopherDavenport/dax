@@ -799,7 +799,7 @@ func (a *acpSession) items(ctx context.Context, blocks []acp.ContentBlock) (item
 // toolKind is the kind of call an editor shows for a tool.
 func toolKind(name string) string {
 	switch name {
-	case "read", "ls", "read_output", "skill":
+	case "read", "ls", "read_output", "skill", "agent_read":
 		return "read"
 	case "glob", "grep", "memory_search", "conversation_search":
 		return "search"

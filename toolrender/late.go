@@ -17,7 +17,7 @@ import (
 // it as the tool's ordinary result would be drawn.
 
 // waitingOn begins the output of a sub-agent or peer that stopped on
-// a call nobody could approve (ext/agents' LateResult).
+// a call nobody could approve, as dax wrote it until v0.0.111.
 const waitingOn = "[waiting on:"
 
 // lateAnswer is a completed late output as the markdown answer of a

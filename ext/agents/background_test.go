@@ -286,7 +286,7 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 			text = v.Text()
 		}
 	}
-	for _, want := range []string{"The late result of your call ", `("agent_send"), task "worker/`, `": completed.]`, "not a message from the user", "<<<delivered-data\n", "\ndelivered-data>>>"} {
+	for _, want := range []string{"The late result of your call ", `("agent_send"), task "worker/`, `": completed`, "not a message from the user", "<<<delivered-data\n", "\ndelivered-data>>>"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame lacks %q:\n%s", want, text)
 		}

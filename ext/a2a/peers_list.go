@@ -82,7 +82,7 @@ func (c *peerSet) listed(ctx context.Context) (there []*entry, more []string, er
 	unbuilt = slices.AppendSeq(unbuilt, maps.Values(c.defs))
 	slices.SortFunc(unbuilt, func(a, b Definition) int { return cmp.Or(b.order-a.order, strings.Compare(a.Name, b.Name)) })
 	for _, d := range unbuilt[:min(len(unbuilt), maxListed)] {
-		more = append(more, d.state(c.off(), d.contexts(c.spawned)))
+		more = append(more, d.state(c.off(), c.wakes(d), d.contexts(c.spawned)))
 	}
 	if rest := unbuilt[min(len(unbuilt), maxListed):]; len(rest) > 0 {
 		more = append(more, fmt.Sprintf("%d more, created before those and not built in this process: %s", len(rest), handedNames(rest)))
@@ -138,9 +138,9 @@ func (p *peer) state() string {
 }
 
 // state is what agents says of a peer the loop was given or the record
-// defines, which this process has not built, with the contexts it has there;
-// with off, why the session runs none, it will not be.
-func (d Definition) state(off string, contexts []string) string {
+// defines, which this process has not built, with the events that will wake it and
+// the contexts it has there; with off, why the session runs none, it will not be.
+func (d Definition) state(off string, events, contexts []string) string {
 	how, state := "created, in this session", "not built in this process; a message to it builds it"
 	if d.given {
 		how = "yours, given to you"
@@ -148,6 +148,9 @@ func (d Definition) state(off string, contexts []string) string {
 		tools := "the default tools"
 		if len(d.Tools) > 0 {
 			tools = strings.Join(d.Tools, ", ")
+		}
+		if len(events) > 0 {
+			tools += "; " + wokenBy + strings.Join(events, ", ")
 		}
 		state = fmt.Sprintf("model %s; tools %s\n  %s", cmp.Or(d.ResolvedModel, d.Model), tools, state)
 	}

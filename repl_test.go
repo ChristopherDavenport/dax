@@ -24,6 +24,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/coding"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -553,7 +554,7 @@ func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
 	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 		switch e := ev.(type) {
 		case *agentturn.ToolStart:
-			if e.Name == "peer_send" {
+			if e.Name == daxa2a.AgentSendTool {
 				busy.Do(func() { go pw.Write([]byte("!sleep 1\n")) })
 			}
 		case *agentturn.Question:

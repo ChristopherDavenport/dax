@@ -14,7 +14,8 @@ import (
 
 // childLabel is dax's name for the child session l links
 // (console.WithChildLabel), shared by the local client and dax attach: a
-// created peer's conversation by its peer and label, and the memory
+// created peer's conversation by its peer and what is its own of the context
+// ID, and the memory
 // pass. "" leaves the name to the client, which names any other child,
 // such as a recorded fork's, by the call that made it. A configured
 // remote peer publishes no session, and its link says no name. It runs

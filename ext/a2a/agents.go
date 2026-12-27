@@ -580,18 +580,34 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 	if l == nil { // closed since the call
 		l = &agentLink{}
 	}
-	h := heardTask{t, make(chan struct{})}
+	h := &heardTask{Task: t, done: make(chan struct{})}
 	m := &mirror{agent: e.name, context: w.context, owner: w.owner, loop: c.key, kept: e.kept, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
 	c.track(m, placed)
 	l.begin(c)
 	go func() {
 		<-t.Done()
+		h.left = c.leftBy(m.rec, e, t)
 		l.end(c)
 		c.forget(m)
 		w.over(t)
 		close(h.done)
 	}()
 	return h
+}
+
+// leftBy is what is said of the commands that a made agent whose work t ended
+// in an error left running (leftNote), "" for any other end. The session's
+// close ends them.
+func (c *peerSet) leftBy(ctx context.Context, e *entry, t agenttool.Task) string {
+	if e.mine == nil || c.hub.ended() != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, closeWait)
+	defer cancel()
+	if st, err := t.State(ctx); err != nil || st.Result == nil || !st.Result.IsError {
+		return ""
+	}
+	return c.leftNote(ctx, e.name)
 }
 
 // heardTask is an agent's task that ends, for the loop, once all the agent
@@ -604,10 +620,29 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 type heardTask struct {
 	agenttool.Task
 	done chan struct{}
+	// left is what the result says after the agent's (leftBy), set before done
+	// is closed.
+	left string
 }
 
 // Done implements agenttool.Task.
-func (t heardTask) Done() <-chan struct{} { return t.done }
+func (t *heardTask) Done() <-chan struct{} { return t.done }
+
+// State implements agenttool.Task.
+func (t *heardTask) State(ctx context.Context) (agenttool.TaskState, error) {
+	st, err := t.Task.State(ctx)
+	select {
+	case <-t.done:
+		if t.left != "" && st.Result != nil {
+			res := *st.Result
+			res.Output.Parts = slices.Clone(res.Output.Parts)
+			appendText(&res, t.left)
+			st.Result = &res
+		}
+	default:
+	}
+	return st, err
+}
 
 // unheard is an event of a task the loop does not have yet, its agent_send
 // still returning, kept until then.

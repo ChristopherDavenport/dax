@@ -769,8 +769,7 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
 	}
-	held := c.eventTypes()
-	p.events = slices.DeleteFunc(slices.Clone(d.Events), func(n string) bool { return !slices.Contains(held, n) })
+	p.events = c.wakes(d)
 	// The tools the peer is given, before what serving adds of its own.
 	p.given = toolNames(cfg.ResolveTools(ctx))
 	for _, n := range p.given {
@@ -853,7 +852,7 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 	detail := ""
 	if !d.given {
 		detail = fmt.Sprintf("model %s; tools %s", cfg.ModelName, strings.Join(toolNames(cfg.ResolveTools(ctx)), ", "))
-		for _, of := range [][2]string{{"working directory ", d.Workdir}, {"may talk to ", handedNames(d.Handed)}, {"woken while a task of it is open by ", strings.Join(p.events, ", ")}} {
+		for _, of := range [][2]string{{"working directory ", d.Workdir}, {"may talk to ", handedNames(d.Handed)}, {wokenBy, strings.Join(p.events, ", ")}} {
 			if of[1] != "" {
 				detail += "; " + of[0] + of[1]
 			}

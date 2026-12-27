@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentsession"
+
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
@@ -48,5 +50,35 @@ func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
 	}
 	if !strings.Contains(out[3], lost) || strings.Count(out[3], "not built in this process") != 4 {
 		t.Errorf("agents after = %q, want gone lost and 4 others not built", out[3])
+	}
+}
+
+// agents says which events wake a made agent, the same whether this process has built
+// it or not.
+func TestAgentsSaysWhichEventsWakeAnAgent(t *testing.T) {
+	es := newDeployServer(t)
+	store, dir, userDir := agentsession.NewMemoryStore(), t.TempDir(), t.TempDir()
+	opts := func() agent.Options { return watchOptions(t, &waking{}, es, store, dir, userDir) }
+	s, err := agent.New(t.Context(), opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	beginMain(t, s, daxa2a.CreateTool, makes("w", "A", watchingW))
+	beginMain(t, s, daxa2a.CreateTool, makes("plain", "B", ""))
+	built := beginMain(t, s, daxa2a.AgentsTool, `{}`)
+	id := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := agent.Resume(t.Context(), opts(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { again.Close() })
+	for at, list := range map[string]string{"built": built, "not built": beginMain(t, again, daxa2a.AgentsTool, `{}`)} {
+		if n := strings.Count(list, "; woken while a task of it is open by ci/deploy\n"); n != 1 {
+			t.Errorf("%s: agents says it of %d agents, want w alone: %q", at, n, list)
+		}
 	}
 }

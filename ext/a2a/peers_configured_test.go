@@ -1,17 +1,12 @@
 package a2a_test
 
 import (
-	"context"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/a2aproject/a2a-go/a2a"
-	"github.com/a2aproject/a2a-go/a2asrv"
-	"github.com/a2aproject/a2a-go/a2asrv/eventqueue"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
@@ -19,31 +14,6 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
-
-// remembering completes each task with every message its context has
-// had, this one last: an agent that keeps its conversations by the
-// context ID it assigned.
-type remembering struct {
-	mu   sync.Mutex
-	seen map[string][]string
-}
-
-func (r *remembering) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
-	r.mu.Lock()
-	if r.seen == nil {
-		r.seen = map[string][]string{}
-	}
-	r.seen[reqCtx.ContextID] = append(r.seen[reqCtx.ContextID], text(reqCtx.Message))
-	said := strings.Join(r.seen[reqCtx.ContextID], " | ")
-	r.mu.Unlock()
-	ev := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateCompleted, a2a.NewMessageForTask(a2a.MessageRoleAgent, reqCtx, a2a.TextPart{Text: "remote saw: " + said}))
-	ev.Final = true
-	return q.Write(ctx, ev)
-}
-
-func (*remembering) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error {
-	return nil
-}
 
 // The policy of a message. A message to an agent leaves the session, so it
 // claims the peer (peer, by name) and asks unless the user allowed that
