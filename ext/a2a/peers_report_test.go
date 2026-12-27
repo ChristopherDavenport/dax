@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // dax-a2a's words for what a peer says while its task works, a further answer

@@ -18,7 +18,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 )
 
-func TestAPeersConsentIsForThePeerToolsAlone(t *testing.T) {
+func TestAPeersConsentIsForAgentSendAlone(t *testing.T) {
 	if peerConsent(nil) != nil {
 		t.Error("a session with no consent gives its peers one")
 	}
@@ -30,13 +30,11 @@ func TestAPeersConsentIsForThePeerToolsAlone(t *testing.T) {
 	if got := consent(t.Context(), agentturn.ConsentCall{CallID: "1", Tool: "bash"}); got != "" {
 		t.Errorf("bash has the consent %q, want none", got)
 	}
-	for _, tool := range []string{SendTool, AgentSendTool} {
-		if got := consent(t.Context(), agentturn.ConsentCall{CallID: "2", Tool: tool}); got != "yes" {
-			t.Errorf("%s has the consent %q, want yes", tool, got)
-		}
+	if got := consent(t.Context(), agentturn.ConsentCall{CallID: "2", Tool: AgentSendTool}); got != "yes" {
+		t.Errorf("%s has the consent %q, want yes", AgentSendTool, got)
 	}
 	// The inner func forgets what it kept of a call only when asked.
-	if want := []string{"bash", SendTool, AgentSendTool}; !slices.Equal(asked, want) {
+	if want := []string{"bash", AgentSendTool}; !slices.Equal(asked, want) {
 		t.Errorf("asked about %q, want %q", asked, want)
 	}
 }
@@ -77,7 +75,7 @@ func TestWhatACallIsToldOfItsTask(t *testing.T) {
 		t.Error("an event of a task the loop does not have was told")
 	}
 	sink := &toldSink{bound: 256 << 10}
-	m := &mirror{peer: "painter", task: goingTask{}, rec: t.Context(), link: l, inbox: sink}
+	m := &mirror{agent: "painter", task: goingTask{}, rec: t.Context(), link: l, inbox: sink}
 	h.track(m, false)
 	if tell("other", "t2", "x") || len(sink.events) != 0 {
 		t.Error("another task's event was told")

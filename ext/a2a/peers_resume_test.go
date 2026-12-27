@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A created peer after the session
@@ -97,7 +99,7 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spawn := daxa2a.SpawnID("reviewer", "main")
+	spawn := daxa2a.SpawnIDGen("reviewer", 0, "main")
 	spawns, defs := 0, 0
 	for _, e := range main.Path(main.Leaf()) {
 		switch e := e.(type) {

@@ -733,7 +733,7 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}
-			s := startA2A(t, m, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, tc.escalate)
+			s := startA2A(t, m, policy.Rules{Allow: []string{"peer_create", "agent_send"}}, tc.escalate)
 			v := &answeringView{}
 			if tc.view {
 				v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -784,7 +784,7 @@ func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
 				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}}
-			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"peer_create", "peer_send"}}, func(o *agent.Options) {
+			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"peer_create", "agent_send"}}, func(o *agent.Options) {
 				o.Streamer, o.ViewGrace = m, 200*time.Millisecond
 			}, nil, false)
 			s := serveA2A(t, rig, escalate, t.TempDir())
@@ -817,11 +817,11 @@ func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
 			if asked := v.questions(); len(asked) != 1 || !strings.Contains(asked[0], "the worker sub-agent asks") {
 				t.Errorf("the view was asked %q", asked)
 			}
-			if out := callerOutputs(s, "c1"); len(out) != 2 || !strings.Contains(out[1], "[waiting on: write ") {
-				t.Errorf("the conversation's calls answered %q, want the message ended naming the call", out)
+			if out := callerOutputs(s, "c1"); len(out) != 2 || !strings.HasSuffix(out[1], "| all done") {
+				t.Errorf("the conversation's calls answered %q, want the peer gone on without the call", out)
 			}
-			if got := m.text(); !strings.Contains(got, "it needs approval for a call, and nobody answered") {
-				t.Errorf("the caller's model read %q, want the message stopped, needing an approval nobody gave", got)
+			if got := m.Streamer.(*steps).sawInChild(); !strings.Contains(got, "nobody can be asked to allow this call") {
+				t.Errorf("the peer's call answered %q, want it refused with nobody to ask", got)
 			}
 		})
 	}

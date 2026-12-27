@@ -28,9 +28,9 @@ func TestAPeerServesNoContextButItsOwn(t *testing.T) {
 		return createCall(`{"name":"` + name + `","description":"d","instructions":"You are the ` + peerMarker + ` ` + name + `.","tools":["read"]}`)
 	}
 	model := &peerScript{calls: [][2]string{
-		create("scout"), sendCall("scout", "the older generation's words"), closeCall("scout"),
-		create("scout"), sendCall("scout", "its own words"),
-		create("other"), sendCall("other", "the other peer's words"),
+		create("scout"), sendAgent("scout", "the older generation's words"), closeCall("scout"),
+		create("scout"), sendAgent("scout", "its own words"),
+		create("other"), sendAgent("other", "the other peer's words"),
 	}}
 	store := agentsession.NewMemoryStore()
 	w := &daxa2a.Watch{}
@@ -50,12 +50,16 @@ func TestAPeerServesNoContextButItsOwn(t *testing.T) {
 	if _, err := s.Kit.StartChild(s.RunContext(ctx), memory.PassSpawnID); err != nil {
 		t.Fatal(err)
 	}
-	const mine = "peer_scoutG1_main"
-	for _, id := range []string{"peer_scout_main", mine, "peer_other_main", memory.PassSpawnID} {
-		if !slices.Contains(spawnIDsOf(t, s), id) {
-			t.Fatalf("the record links no %s, so the test proves nothing of it: %q", id, spawnIDsOf(t, s))
+	linked := func(prefix string) string {
+		ids := spawnIDsOf(t, s)
+		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(id, prefix) })
+		if i < 0 {
+			t.Fatalf("the record links no %s, so the test proves nothing of it: %q", prefix, ids)
 		}
+		return ids[i]
 	}
+	mine, older, other := linked("peer_scoutG1_"), linked("peer_scout_"), linked("peer_other_")
+	linked(memory.PassSpawnID)
 	entries := func() int {
 		t.Helper()
 		sess, err := store.Open(ctx, s.ID())
@@ -71,21 +75,21 @@ func TestAPeerServesNoContextButItsOwn(t *testing.T) {
 	}
 	wall := w.Wall("scout")
 	for _, tc := range []struct{ name, id string }{
-		{"another peer's", "peer_other_main"},
-		{"the older generation's", "peer_scout_main"},
-		{"a generation there is none of", "peer_scoutG2_main"},
+		{"another peer's", other},
+		{"the older generation's", older},
+		{"a generation there is none of", strings.Replace(mine, "G1", "G2", 1)},
 		{"the memory pass's", memory.PassSpawnID},
 		{"the main session's", s.ID()},
 		{"a child session's id", agentsession.SpawnedSessionID(s.ID(), mine)},
-		{"another peer's child session's id", agentsession.SpawnedSessionID(s.ID(), "peer_other_main")},
+		{"another peer's child session's id", agentsession.SpawnedSessionID(s.ID(), other)},
 		{"made up", "0b5c7d0a-made-up"},
 		{"empty", ""},
-		{"its own in another case", "peer_scoutg1_main"},
+		{"its own in another case", strings.Replace(mine, "G1", "g1", 1)},
 		{"its own in capitals", strings.ToUpper(mine)},
 		{"its own after a space", " " + mine},
 		{"its own before a space", mine + " "},
 		{"its own before a newline", mine + "\n"},
-		{"its own with a path", mine + "/../peer_other_main"},
+		{"its own with a path", mine + "/../" + other},
 		{"its own and more", mine + "_x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

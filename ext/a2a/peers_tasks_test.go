@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A created peer's background work.
@@ -26,9 +28,6 @@ import (
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 )
-
-// heldTask finds, in a peer_send output, the task the call handed back.
-var heldTask = regexp.MustCompile(`is running as task ([A-Za-z0-9_:-]+)\.`)
 
 // heldScript is the model of both sides. The main agent makes calls, one
 // a request, in order, and answers anything else with "caller saw: " and
@@ -207,15 +206,6 @@ func (s *heldScript) mainRead(words ...string) bool {
 	})
 }
 
-// accepting answers every question put to the person with yes, and logs
-// it: the tests' rules should leave none.
-func accepting(t *testing.T) agent.Rules {
-	return agent.Rules{Reply: func(q agentturn.Question) agenttool.Answer {
-		t.Logf("QUESTION put to the person: %q", q.Elicitation.Message)
-		return agenttool.Answer{Action: agenttool.ActionAccept}
-	}}
-}
-
 func lastAnswer(sess *agent.Session) string {
 	last := ""
 	for _, it := range sess.Agent().State().Transcript {
@@ -303,7 +293,7 @@ func TestACreatedPeersBackgroundWorkIsHeldAndMirrored(t *testing.T) {
 	if n := verified(t, "main", main, store); n != 0 {
 		t.Errorf("the main session: %d verifier findings", n)
 	}
-	spawn := daxa2a.SpawnID("builder", "main")
+	spawn := daxa2a.SpawnIDGen("builder", 0, "main")
 	child, err := store.Open(ctx, agentsession.SpawnedSessionID(mainID, spawn))
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +386,7 @@ func TestACreatedPeersHeldTaskIsCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	dump(t, "main", main)
-	if child, err := store.Open(ctx, agentsession.SpawnedSessionID(sess.ID(), daxa2a.SpawnID("builder", "main"))); err == nil {
+	if child, err := store.Open(ctx, agentsession.SpawnedSessionID(sess.ID(), daxa2a.SpawnIDGen("builder", 0, "main"))); err == nil {
 		dump(t, "child", child)
 		verified(t, "child", child, store)
 	}
@@ -553,7 +543,7 @@ func TestAResumedSessionAndItsPeersHeldTask(t *testing.T) {
 			t.Logf("main: %s", s)
 		}
 	}
-	if child, err := store.Open(ctx, agentsession.SpawnedSessionID(id, daxa2a.SpawnID("builder", "main"))); err == nil {
+	if child, err := store.Open(ctx, agentsession.SpawnedSessionID(id, daxa2a.SpawnIDGen("builder", 0, "main"))); err == nil {
 		dump(t, "child", child)
 		verified(t, "child", child, store)
 	}

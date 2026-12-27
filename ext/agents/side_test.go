@@ -197,13 +197,13 @@ func withPeers(t *testing.T, model openresponses.Streamer, sub *agents.Options) 
 
 // peerCalls are the two calls that give a peer called name one piece of
 // work: its peer_create, with the arguments in extra beside the name,
-// and the peer_send of input.
+// and the agent_send of input.
 func peerCalls(name, input string, extra map[string]any) [][2]string {
 	create := map[string]any{"name": name, "description": "does the work"}
 	maps.Copy(create, extra)
 	c, _ := json.Marshal(create)
-	m, _ := json.Marshal(map[string]any{"peer": name, "input": input})
-	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.SendTool, string(m)}}
+	m, _ := json.Marshal(map[string]any{"agent": name, "input": input})
+	return [][2]string{{daxa2a.CreateTool, string(c)}, {daxa2a.AgentSendTool, string(m)}}
 }
 
 // sideName is the peer sideCalls creates, which its policy questions
@@ -318,7 +318,7 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 	if strings.Contains(req.Instructions, "greet") {
 		t.Error("the peer's instructions carry the skill catalogue")
 	}
-	if got := requestTools(req); got != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,peer_send" {
+	if got := requestTools(req); got != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the peer's tools %s; want the built-ins, its own task tools and no side units of its own", got)
 	}
 	// The AGENTS.md text the peer is told is the part the kit renders
@@ -328,7 +328,7 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 			t.Errorf("the peer's AGENTS.md text is not the kit's part %q", p.Text)
 		}
 	}
-	// The parent sees the peer's answer as peer_send's output.
+	// The parent sees the peer's answer as agent_send's output.
 	if out := outputs(s); len(out) == 0 || !strings.Contains(out[len(out)-1], "done") {
 		t.Errorf("parent outputs %q", out)
 	}
@@ -417,7 +417,7 @@ func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 	}{
 		{[][2]string{create(`"model":"gpt 9"`)}, `model "gpt 9": want an entry's name or a model id`},
 		{[][2]string{create(`"Model":"gpt-9"`)}, `argument "Model" is "model" in another case`},
-		{[][2]string{{daxa2a.CreateTool, `{"name":"x","description":"d"}`}, {daxa2a.SendTool, `{"peer":"x","input":"  "}`}}, "input is required"},
+		{[][2]string{{daxa2a.CreateTool, `{"name":"x","description":"d"}`}, {daxa2a.AgentSendTool, `{"agent":"x","input":"  "}`}}, "input is required"},
 	} {
 		model := &sideModels{parent: scripted{calls: tc.calls}}
 		o := withPeers(t, model, &agents.Options{})
@@ -612,7 +612,7 @@ func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
 		t.Fatalf("the investigation asked %d times, the other peer %d", len(model.looking), len(model.working))
 	}
 	lk, wk := model.looking[0], model.working[0]
-	if got := requestTools(lk); got != "read,glob,grep,ls,bash,peek,tasks,task_output,task_cancel,peer_send" {
+	if got := requestTools(lk); got != "read,glob,grep,ls,bash,peek,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the investigation's tools %s", got)
 	}
 	tl, ok := s.Kit.LookupTool(daxa2a.CreateTool)
@@ -622,7 +622,7 @@ func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
 	if want := `tools: ["read","glob","grep","ls","bash","peek"].`; !strings.Contains(tl.Description(), want) {
 		t.Errorf("peer_create's description does not name the tools that look, %s:\n%s", want, tl.Description())
 	}
-	if got := requestTools(wk); got != "read,write,edit,glob,grep,ls,bash,background,peek,poke,tasks,task_output,task_cancel,peer_send" {
+	if got := requestTools(wk); got != "read,write,edit,glob,grep,ls,bash,background,peek,poke,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the peer's tools %s", got)
 	}
 	for _, req := range []openresponses.Request{lk, wk} {

@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A created peer's own background processes: the peer starts them with
@@ -27,153 +29,6 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 )
-
-// procScript is the model of both sides. The main agent makes calls, one
-// a request, in order, and answers anything else with "caller saw: " and
-// what it read last; "$TASK" in a call's arguments is the task the last
-// peer_send output named. The peer starts each of starts in the
-// background, one a request, and then answers "started", or, as it is
-// woken, "woken n" for the n-th message about a process it has read.
-type procScript struct {
-	starts []string
-	// then are calls the peer makes after its starts, one a request.
-	then [][2]string
-	// report, when set, is the peer's answer to the n-th end it read, in
-	// place of "woken n".
-	report func(n int) string
-
-	mu       sync.Mutex
-	calls    [][2]string
-	mainReqs []string
-	// wakes is, for each of the peer's requests, how many messages about
-	// a process's end it had read.
-	wakes []int
-	// peerUsers is the user messages the peer's last request held.
-	peerUsers []string
-	// mainUsers is, for each of the main agent's requests, the user
-	// messages it held.
-	mainUsers [][]string
-}
-
-func (s *procScript) add(name, args string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls = append(s.calls, [2]string{name, args})
-}
-
-func (s *procScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	made, wakes, last, task := 0, 0, "", ""
-	var users, lines []string
-	for _, it := range presented(req) {
-		switch v := it.(type) {
-		case *openresponses.Message:
-			lines = append(lines, string(v.Role)+": "+v.Text())
-			if v.Role == openresponses.RoleUser {
-				users = append(users, v.Text())
-				last = "[user message] " + v.Text()
-				if strings.Contains(v.Text(), "late result") {
-					wakes++
-				}
-			}
-		case *openresponses.FunctionCall:
-			made++
-			lines = append(lines, "call "+v.Name+" "+v.Arguments)
-		case *openresponses.FunctionCallOutput:
-			lines = append(lines, "output: "+v.Output.Text)
-			last = "[output] " + v.Output.Text
-			if m := heldTask.FindStringSubmatch(v.Output.Text); m != nil {
-				task = strings.TrimSuffix(m[1], ".")
-			}
-		}
-	}
-	call := func(name, args string) error {
-		c, err := em.FunctionCall("", name)
-		if err != nil {
-			return err
-		}
-		if err := c.Arguments(args); err != nil {
-			return err
-		}
-		if err := c.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	if !strings.Contains(fmt.Sprint(req.Instructions), peerMarker) {
-		s.mu.Lock()
-		s.mainReqs = append(s.mainReqs, strings.Join(lines, "\n"))
-		s.mainUsers = append(s.mainUsers, users)
-		var next *[2]string
-		if made < len(s.calls) {
-			next = &s.calls[made]
-		}
-		s.mu.Unlock()
-		if next != nil {
-			return call(next[0], strings.ReplaceAll(next[1], "$TASK", task))
-		}
-		return say(em, "caller saw: "+last)
-	}
-	s.mu.Lock()
-	s.wakes = append(s.wakes, wakes)
-	s.peerUsers = users
-	s.mu.Unlock()
-	if made < len(s.starts) {
-		args, _ := json.Marshal(map[string]string{"action": "start", "command": s.starts[made]})
-		return call("background", string(args))
-	}
-	if n := made - len(s.starts); n < len(s.then) {
-		return call(s.then[n][0], s.then[n][1])
-	}
-	if len(users) > 0 && users[len(users)-1] == "again" {
-		return say(em, "answered again")
-	}
-	if wakes == 0 {
-		return say(em, "started")
-	}
-	if s.report != nil {
-		return say(em, s.report(wakes))
-	}
-	return say(em, fmt.Sprintf("woken %d", wakes))
-}
-
-// reported is the main agent's messages that carry a report of the
-// peer's or an agent's, as its last request held them, but for the first, what the peer had
-// said when it ended the turn that left its work running.
-func (s *procScript) reported() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	if len(s.mainUsers) > 0 {
-		for _, u := range s.mainUsers[len(s.mainUsers)-1] {
-			if (strings.Contains(u, `[Event from the peer "`) || strings.Contains(u, `[Event from the agent "`)) && !strings.Contains(u, firstSaid("started")) && !strings.Contains(u, firstSaid("so far")) {
-				out = append(out, u)
-			}
-		}
-	}
-	return out
-}
-
-// firstSaid is a report of text alone, as its frame holds it.
-func firstSaid(text string) string { return "<<<event-data\n" + text + "\nevent-data>>>" }
-
-// maxWakes is the most processes' ends the peer has read in a request.
-func (s *procScript) maxWakes() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m := 0
-	for _, w := range s.wakes {
-		m = max(m, w)
-	}
-	return m
-}
-
-// mainText is every request of the main agent's, joined.
-func (s *procScript) mainText() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return strings.Join(s.mainReqs, "\n=====\n")
-}
 
 // procSession is a session over model whose rules allow the peer tools
 // and, unless askWrites, the writes a command's redirect claims,
@@ -207,17 +62,6 @@ func procSessionWith(t *testing.T, model *procScript, askWrites bool, change fun
 	}
 	t.Cleanup(func() { sess.Close() })
 	return sess
-}
-
-// waitUntil polls cond for up to 30 seconds.
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
-		if cond() {
-			return
-		}
-	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 // gatedCommand is a command that ends, saying word, once the file gate

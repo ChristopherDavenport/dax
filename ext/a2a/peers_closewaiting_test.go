@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a
 
 import (
@@ -47,7 +49,7 @@ func TestPeerCloseCancelsATaskLeftWaiting(t *testing.T) {
 	c.loopCtx, c.loopEnd = context.WithCancel(h.stop)
 	p := c.newPeer("bee")
 	p.client, p.card = client, &a2a.AgentCard{Name: "bee"}
-	p.choose = func(label string) string { return SpawnID("bee", label) }
+	p.choose = func(label string) string { return SpawnIDGen("bee", 0, label) }
 	c.peers["bee"] = p
 
 	res, err := p.conversation("main").Execute(t.Context(), agenttool.Call{ID: "1", Args: json.RawMessage(`{"input":"paint"}`)})

@@ -13,7 +13,7 @@ package agent
 //
 // The list takes the tasks of the tools that run through the session's
 // executor, the extensions' sets' and those of a set none claims: a kit
-// tool's task (peer_send's) and an MCP server's stay with the agent that
+// tool's task (agent_send's) and an MCP server's stay with the agent that
 // holds them. It keeps a task's handle and no output, and drops an ended one
 // after keepEndedShared more of the same caller's have ended (and past
 // keepEndedAllShared over all of them), and all of a caller's when the

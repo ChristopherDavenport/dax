@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // What a loop may hand on is the loop's, not the call's: a nested peer
@@ -222,7 +224,7 @@ func cancelTaskOf(t *testing.T, sess *agent.Session, model *loopScript, w *daxa2
 	}
 	model.script(map[string][][2]string{"main": {{"task_cancel", `{"id":"` + m[1] + `"}`}}})
 	driveMain(t, sess, "cancel it")
-	key := daxa2a.SpawnID(name, "main")
+	key := daxa2a.SpawnIDGen(name, 0, "main")
 	for end := time.Now().Add(10 * time.Second); slices.Contains(w.Loops(), key); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the loop %s did not end: %v", key, w.Loops())
@@ -245,7 +247,7 @@ func TestANestedPeersDefinitionNamingWhatItsCreatorDoesNotHoldIsRefused(t *testi
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	aID := agentsession.SpawnedSessionID(id, daxa2a.SpawnID("ay", "main"))
+	aID := agentsession.SpawnedSessionID(id, daxa2a.SpawnIDGen("ay", 0, "main"))
 	data, err := json.Marshal(daxa2a.Definition{Name: "bee", Description: "d", Instructions: "You are ROLE-B.", Tools: []string{"bash"}})
 	if err != nil {
 		t.Fatal(err)

@@ -421,8 +421,7 @@ func TestThePolicyOfAnAgentsCall(t *testing.T) {
 }
 
 // An agent whose card cannot be fetched is named with the plain reason, to
-// the model, by agents and by a call of it, and peer_send sends it to
-// agent_send.
+// the model, by agents and by a call of it.
 func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 	up := serve(t, echoing{})
 	down := httptest.NewServer(http.NotFoundHandler())
@@ -433,9 +432,6 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 			{daxa2a.AgentsTool, `{}`},
 			{daxa2a.AgentSendTool, `{"agent":"gone","input":"x"}`},
 			{daxa2a.AgentReadTool, `{"agent":"gone","task":"t"}`},
-			{daxa2a.SendTool, `{"peer":"painter","input":"x"}`},
-			{daxa2a.SendTool, `{"peer":"gone","input":"x"}`},
-			{daxa2a.ListTool, `{"name":"painter"}`},
 			{daxa2a.CloseTool, `{"name":"painter"}`},
 		}},
 		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "gone", URL: down.URL}},
@@ -446,15 +442,12 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 		asked = append(asked, c.Name)
 		return agent.PermitAnswer{Allow: true}
 	}})
-	if len(got) != 7 {
+	if len(got) != 4 {
 		t.Fatalf("outputs %q", got)
 	}
 	const why = `the peer gone is configured, and could not be connected when the session started: it could not be reached, or its description could not be read`
 	for i, want := range []string{
 		why, why, why,
-		"painter is an agent the user configured, which peer_send does not reach: send to it with agent_send",
-		"gone is an agent the user configured, which peer_send does not reach: send to it with agent_send",
-		"painter: an agent the user configured, which agents lists",
 		"the peer painter is one the user configured",
 	} {
 		if !strings.Contains(got[i], want) {
@@ -517,8 +510,8 @@ func joining(t *testing.T, up *served, said chan<- string) *agent.Session {
 	t.Helper()
 	main := &chaining{calls: [][2]string{
 		{daxa2a.AgentSendTool, `{"agent":"painter","input":"mine"}`},
-		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","tools":["agent_send"]}`},
-		{daxa2a.SendTool, `{"peer":"scout","input":"join $TASK"}`},
+		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","peers":["painter"]}`},
+		{daxa2a.AgentSendTool, `{"agent":"scout","input":"join $TASK"}`},
 	}}
 	var once sync.Once
 	model := modelFunc(func(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {

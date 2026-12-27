@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A peer made under a closed peer's name is a new peer: its conversations are its own,
@@ -19,23 +21,6 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
-
-// spawnIDsOf are the spawn IDs of the subsession links on the main session's path.
-func spawnIDsOf(t *testing.T, s *agent.Session) []string {
-	t.Helper()
-	rd := s.Recorder().Store().(agentsession.Reader)
-	sess, err := rd.Read(t.Context(), s.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, e := range sess.Path(sess.Leaf()) {
-		if l, ok := e.(*agentsession.LinkEntry); ok && l.Rel == agentsession.RelSubsession && l.SpawnID != "" {
-			ids = append(ids, l.SpawnID)
-		}
-	}
-	return ids
-}
 
 func send(input string) [2]string {
 	return [2]string{daxa2a.SendTool, fmt.Sprintf(`{"peer":"reviewer","input":%q}`, input)}

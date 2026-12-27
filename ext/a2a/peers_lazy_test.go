@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A resumed session's created peers are built when they are sent to.

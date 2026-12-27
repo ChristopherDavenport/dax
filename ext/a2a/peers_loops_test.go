@@ -34,14 +34,14 @@ func (loopEnv) Caller(ctx context.Context) (string, bool) {
 }
 
 // A created peer's conversation the hub has no note of is refused by the
-// peer tools: it is never taken for the main conversation.
+// tools: it is never taken for the main conversation.
 func TestAPeersConversationWithNoNoteIsRefused(t *testing.T) {
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	ctx := extension.WithOwner(t.Context(), "peer_nobody_main")
-	_, err := h.listCall(ctx, agenttool.Call{ID: "1", Args: []byte(`{}`)})
+	_, err := h.in((*peerSet).list)(ctx, agenttool.Call{ID: "1", Args: []byte(`{}`)})
 	if err == nil || !strings.Contains(err.Error(), "no note of what this conversation was given") {
-		t.Errorf("peers in a conversation with no note: %v, want it refused", err)
+		t.Errorf("agents in a conversation with no note: %v, want it refused", err)
 	}
 }
 
@@ -128,7 +128,6 @@ func TestACallersMessagesAreNotThePersons(t *testing.T) {
 func TestAMessageBeingSentHasItsPlace(t *testing.T) {
 	h := newHub(mostEnv{most: 2}, agents.Options{})
 	c := h.main()
-	p := &peer{c: c, name: "builder", choose: func(label string) string { return SpawnID("builder", label) }}
 	take := func() error { return c.room() }
 	if err := errors.Join(take(), take()); err != nil {
 		t.Fatal(err)
@@ -140,7 +139,8 @@ func TestAMessageBeingSentHasItsPlace(t *testing.T) {
 	if err := take(); err != nil {
 		t.Fatalf("after one gave its place up: %v", err)
 	}
-	m := c.mirror(t.Context(), p, "main", nil, true) // one has its task
+	m := &mirror{loop: c.key}
+	c.track(m, true) // one has its task
 	if take() == nil {
 		t.Fatal("the task and the message being sent leave no room")
 	}
@@ -239,9 +239,8 @@ func TestACallersPeerWithNoOriginDoesNotRun(t *testing.T) {
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	c := inLoop(t, h, callerCtx(t, "alice"))
-	p := c.newPeer("scout")
-	p.choose = func(label string) string { return SpawnID("scout", label) }
-	_, release, err := p.record(t.Context(), SpawnID("scout", "main"), nil)
+	p := barePeer(c, "scout")
+	_, release, err := p.record(t.Context(), SpawnIDGen("scout", 0, "main"), nil)
 	if err == nil {
 		release()
 		t.Fatal("the run started")
@@ -257,11 +256,10 @@ func TestANestedPeerWithNoOriginDoesNotRun(t *testing.T) {
 	h := newHub(loopEnv{}, agents.Options{})
 	h.main()
 	h.setsMu.Lock()
-	c := h.setLocked(SpawnID("ay", "main"), loopNote{})
+	c := h.setLocked(SpawnIDGen("ay", 0, "main"), loopNote{})
 	h.setsMu.Unlock()
-	p := c.newPeer("scout")
-	p.choose = func(label string) string { return SpawnID("scout", label) }
-	_, release, err := p.record(t.Context(), SpawnID("scout", "main"), nil)
+	p := barePeer(c, "scout")
+	_, release, err := p.record(t.Context(), SpawnIDGen("scout", 0, "main"), nil)
 	if err == nil {
 		release()
 		t.Fatal("the run started")

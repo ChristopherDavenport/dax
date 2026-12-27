@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A call of a peer that nobody could

@@ -420,7 +420,7 @@ func TestPeersCreatedLaterFollowThinkAndModel(t *testing.T) {
 			more["model"] = model
 		}
 		calls := askPeer("x", more)
-		calls[1][1] = `{"peer":"` + name + `","input":"x"}`
+		calls[1][1] = `{"agent":"` + name + `","input":"x"}`
 		return calls
 	}
 	if r := run(peer("first", "")); r.Model != "pro" || r.Reasoning.Effort != "low" {

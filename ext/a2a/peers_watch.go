@@ -123,18 +123,19 @@ func (p *peer) startWatching(ctx context.Context, contextID string, a *agentturn
 	}
 }
 
-// unwatched is what the answer to a message of the conversation label says
-// of what is not watched, "" when all is.
-func (p *peer) unwatched(label string) string {
-	if len(p.events) == 0 {
+// unwatched is what the peer cannot watch in the context's work, for the answer
+// to a message in it: "" for none and for a configured agent.
+func (e *entry) unwatched(contextID string) string {
+	if e == nil || e.mine == nil || len(e.mine.events) == 0 {
 		return ""
 	}
+	p := e.mine
 	if p.c.spend(0) {
 		return fmt.Sprintf("[%s is not watching: %s. A message sent after the person next writes has it watch again.]", p.name, spentReason)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if not := p.unopened[p.contexts[label]]; not != "" {
+	if not := p.unopened[contextID]; not != "" {
 		return fmt.Sprintf("[%s is not watching %s]", p.name, not)
 	}
 	return ""

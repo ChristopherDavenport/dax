@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -711,7 +712,7 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 
 	o.MCP, o.Workspace, o.Dir = nil, offering, ""
 	parent.calls = [][2]string{
-		{"peer_send", `{"peer":"worker","input":"again"}`},
+		{"agent_send", `{"agent":"worker","input":"again"}`},
 		{"peer_create", `{"name":"anew","description":"does the work","tools":["mcp__p__ping"]}`},
 	}
 	r, err := Resume(t.Context(), o, id)
@@ -864,12 +865,12 @@ func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
 	o, ws, _ := firstUseOptions(t)
 	models := &roleModels{
 		parent: scripted{calls: [][2]string{
-			{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","peer_send","mcp__p__ping"]}`},
-			{"peer_send", `{"peer":"outer","input":"go"}`},
+			{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","agent_send","mcp__p__ping"]}`},
+			{"agent_send", `{"agent":"outer","input":"go"}`},
 		}},
 		outer: scripted{calls: [][2]string{
 			{"peer_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`},
-			{"peer_send", `{"peer":"inner","input":"ping"}`},
+			{"agent_send", `{"agent":"inner","input":"ping"}`},
 		}},
 		inner: scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}},
 	}
@@ -905,7 +906,7 @@ func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
 // createOuter creates a peer that may create its own and holds p's ping, and
 // createInner is what it creates.
 var (
-	createOuter = [2]string{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","peer_send","mcp__p__ping"]}`}
+	createOuter = [2]string{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","agent_send","mcp__p__ping"]}`}
 	createInner = [2]string{"peer_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`}
 )
 
@@ -919,8 +920,8 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	o.Workspace, o.Dir = nil, t.TempDir()
 	o.MCP = []MCPServer{{Name: "p", Command: os.Args[0], Host: true, Defer: &yes}}
 	o.Streamer = &roleModels{
-		parent: scripted{calls: [][2]string{createOuter, {"peer_send", `{"peer":"outer","input":"go"}`}}},
-		outer:  scripted{calls: [][2]string{createInner, {"peer_send", `{"peer":"inner","input":"ping"}`}}},
+		parent: scripted{calls: [][2]string{createOuter, {"agent_send", `{"agent":"outer","input":"go"}`}}},
+		outer:  scripted{calls: [][2]string{createInner, {"agent_send", `{"agent":"inner","input":"ping"}`}}},
 	}
 	o = withAgents(o, "")
 	s, err := New(t.Context(), o)
@@ -937,11 +938,15 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	s.Close()
 
 	// The outer peer is refused too, and created anew: its conversation,
-	// found again by its name, holds the inner one's definition.
+	// gone on with by its context, holds the inner one's definition.
+	m := regexp.MustCompile(`context "(peer_outer_\w+)"`).FindStringSubmatch(strings.Join(outputs(s), "\n"))
+	if m == nil {
+		t.Fatalf("no context of the outer peer's: %q", outputs(s))
+	}
 	o.MCP, o.Workspace, o.Dir = nil, offering, ""
 	models := &roleModels{
-		parent: scripted{calls: [][2]string{{"peer_send", `{"peer":"outer","input":"again"}`}, createOuter, {"peer_send", `{"peer":"outer","input":"once more"}`}}},
-		outer:  scripted{calls: [][2]string{{"peer_send", `{"peer":"inner","input":"ping again"}`}}},
+		parent: scripted{calls: [][2]string{{"agent_send", `{"agent":"outer","input":"again"}`}, createOuter, {"agent_send", `{"agent":"outer","input":"once more","context":"` + m[1] + `"}`}}},
+		outer:  scripted{calls: [][2]string{{"agent_send", `{"agent":"inner","input":"ping again"}`}}},
 	}
 	o.Streamer = models
 	r, err := Resume(t.Context(), o, id)

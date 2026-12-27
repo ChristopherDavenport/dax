@@ -73,10 +73,9 @@ func TestAMessageToAnAgentAsks(t *testing.T) {
 		{"the project's rule does not lift it", nil, []string{"peer(staging)"}, [][2]string{send("staging")}, 1, "the peer staging", ""},
 		{"a created peer does not ask", nil, nil, [][2]string{
 			{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout."}`},
-			{daxa2a.SendTool, `{"peer":"scout","input":"hi"}`},
+			{daxa2a.AgentSendTool, agentSend("scout", "hi")},
 		}, 0, "", "peer saw 1 user messages: [hi]"},
 		{"an unknown agent is refused by the tool", nil, nil, [][2]string{send("nobody")}, 0, "", `there is no agent "nobody"`},
-		{"an unknown peer is refused, and no agent is one", nil, nil, [][2]string{{daxa2a.SendTool, `{"peer":"nobody","input":"hi"}`}}, 0, "", `no peer named "nobody": there is none`},
 		{"a created peer may not take an agent's name", nil, nil, [][2]string{{daxa2a.CreateTool, `{"name":"painter","description":"another"}`}}, 0, "", "the name painter is a peer the user configured; send to it with agent_send"},
 		{"agent in another case is refused", []string{"peer(*)"}, nil, [][2]string{{daxa2a.AgentSendTool, `{"Agent":"staging","input":"hi"}`}}, 0, "", "in another case"},
 	} {

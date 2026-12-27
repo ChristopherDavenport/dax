@@ -31,7 +31,7 @@ func TestPeersNestToTheSessionsDepth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Every peer creates another, handing the peer tools on, until
 			// one is refused.
-			again := peerCalls("again", "again", map[string]any{"tools": []string{"read", daxa2a.CreateTool, daxa2a.SendTool}})
+			again := peerCalls("again", "again", map[string]any{"tools": []string{"read", daxa2a.CreateTool, daxa2a.AgentSendTool}})
 			model := &sideModels{parent: scripted{calls: again}, child: scripted{calls: again}}
 			o := withPeers(t, model, &agents.Options{})
 			o.MaxSubagentDepth = tc.depth

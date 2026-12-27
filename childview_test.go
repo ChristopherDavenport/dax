@@ -2,6 +2,7 @@ package dax
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -23,8 +24,8 @@ func TestChildLabel(t *testing.T) {
 		link view.Link
 		want string
 	}{
-		{"a created peer", view.Link{SpawnID: daxa2a.SpawnID("scout", "main")}, "scout · main"},
-		{"another conversation", view.Link{SpawnID: daxa2a.SpawnID("code-review", "round-2")}, "code-review · round-2"},
+		{"a created peer", view.Link{SpawnID: daxa2a.SpawnIDGen("scout", 0, "main")}, "scout · main"},
+		{"another conversation", view.Link{SpawnID: daxa2a.SpawnIDGen("code-review", 0, "round-2")}, "code-review · round-2"},
 		{"a second peer of the name", view.Link{SpawnID: daxa2a.SpawnIDGen("scout", 1, "main")}, "scout (2) · main"},
 		{"the memory pass", view.Link{SpawnID: memory.PassSpawnID}, "memory pass"},
 		{"a call's child", view.Link{CallID: "call_1"}, ""},
@@ -63,7 +64,11 @@ func TestAnAttachedViewFollowsAChildsSession(t *testing.T) {
 	}
 	rec := &remoteRecord{store: store, controls: &remoteControls{c: ctl}}
 	served := s.rig.sess.ID()
-	child := agentsession.SpawnedSessionID(served, daxa2a.SpawnID("worker", "main"))
+	held, err := json.Marshal(s.rig.sess.State().Transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := agentsession.SpawnedSessionID(served, contextIn(t, string(held)))
 	for _, c := range []struct{ name, id, want string }{
 		{"the served session", "", served},
 		{"a child", child, child},

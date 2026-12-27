@@ -137,7 +137,7 @@ func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
 	order(`peer_create {"name":"p","description":"watches","instructions":"PEER-MARKER","workspace":"w","events":["ci/deploy"]}`, "Created the peer p")
 	// The peer answers, which arrives as an event, and its task stays open:
 	// it is watching.
-	order(`peer_send {"peer":"p","input":"watch"}`, `"name":"agent.artifact"`)
+	order(`agent_send {"agent":"p","input":"watch"}`, `"name":"a2a.artifact"`)
 	open := s.Agent().Tasks()
 	if len(open) != 1 {
 		t.Fatalf("%d tasks open once the peer answered, want the watching one", len(open))
@@ -150,9 +150,9 @@ func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
 		}
 	}
 	order(`workspace_close {"name":"w"}`, "w is not closed: working in it: p; wait for that work, or cancel its task")
-	order(`tasks {}`, "] peer_send (call ")
+	order(`tasks {}`, "] agent_send (call ")
 	b, _ := json.Marshal(s.State().Transcript)
-	m := regexp.MustCompile(`\[([^\]\s\\"]+)\] peer_send \(call `).FindSubmatch(b)
+	m := regexp.MustCompile(`\[\\"([^\\]+)\\"\] agent_send \(call `).FindSubmatch(b)
 	if m == nil {
 		t.Fatalf("no task of the peer's in %s", b)
 	}

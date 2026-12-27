@@ -45,7 +45,7 @@ func (runningTask) Done() <-chan struct{} { return nil }
 // whose run never started, which nothing else ends.
 func TestTheReleaseEndsTheWatches(t *testing.T) {
 	h := &hub{env: watchingEnv{}, watches: watchCount{agents: map[*agentturn.Agent]bool{}}}
-	p := (&peerSet{hub: h}).newPeer("w")
+	p := barePeer(&peerSet{hub: h}, "w")
 	p.events = []string{"ci/deploy"}
 	a := agentturn.New(agentturn.Config{})
 	release := p.startWatching(t.Context(), "c", a)
@@ -65,7 +65,7 @@ func TestTheReleaseEndsTheWatches(t *testing.T) {
 func TestNothingIsOpenedAtTheLimit(t *testing.T) {
 	h := &hub{env: watchingEnv{}}
 	h.spend(maxWatchRuns)
-	p := (&peerSet{hub: h}).newPeer("w")
+	p := barePeer(&peerSet{hub: h}, "w")
 	p.events = []string{"ci/deploy"}
 	a := agentturn.New(agentturn.Config{})
 	defer p.startWatching(t.Context(), "c", a)()

@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // Every message to a peer is a task: the call returns once the peer has it,

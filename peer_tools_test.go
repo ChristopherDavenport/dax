@@ -56,7 +56,7 @@ func TestWhatACreatedPeerMayBeGiven(t *testing.T) {
 	slices.Sort(given)
 	want := []string{
 		"agent_cancel", "agent_read", "agent_send", "agents", "conversation_search", "memory_forget", "memory_insert", "memory_patch", "memory_read", "memory_save", "memory_search",
-		"peer_close", "peer_create", "peer_send", "peers", "read_output", "skill", "task_model",
+		"peer_close", "peer_create", "read_output", "skill", "task_model",
 	}
 	if !slices.Equal(given, want) {
 		t.Errorf("a peer may be given %q, want %q", given, want)

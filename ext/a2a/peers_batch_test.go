@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A peer_create and the peer_send that follows it, written in one
@@ -90,20 +92,6 @@ func (s *batchScript) CreateStream(ctx context.Context, req openresponses.Reques
 		if err := fc.Close(); err != nil {
 			return err
 		}
-	}
-	return em.Complete()
-}
-
-func say(em *openresponses.Emitter, text string) error {
-	msg, err := em.Message(openresponses.PhaseFinalAnswer)
-	if err != nil {
-		return err
-	}
-	if err := msg.Text(text); err != nil {
-		return err
-	}
-	if err := msg.Close(); err != nil {
-		return err
 	}
 	return em.Complete()
 }

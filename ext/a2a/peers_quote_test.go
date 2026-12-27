@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a
 
 // The IDs and states a remote agent chooses, in the texts dax writes for

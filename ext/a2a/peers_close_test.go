@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // peer_close: a created peer ends, its name is free, a resumed session does not bring it

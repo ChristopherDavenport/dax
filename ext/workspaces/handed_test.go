@@ -84,13 +84,13 @@ func (s *handOrders) CreateStream(ctx context.Context, req openresponses.Request
 	}
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
 	// The message is being worked on: the answer wakes the peer.
-	if answered && strings.HasPrefix(last, sentTo) {
+	if answered && strings.Contains(last, sentTo) {
 		return em.Complete()
 	}
 	if !answered {
 		name, args := "mcp__w__bash", `{}`
 		if marker == "HOLDER-MARKER" {
-			name, args = daxa2a.SendTool, `{"peer":"rev","input":"look"}`
+			name, args = daxa2a.AgentSendTool, `{"agent":"rev","input":"look"}`
 		}
 		c, err := em.FunctionCall("", name)
 		if err != nil {
@@ -212,7 +212,7 @@ func (h *handSession) want(o, part string) {
 func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
 	model := &handOrders{}
 	h := newHandSession(t, model)
-	h.want(`peer_send {"peer":"holder","input":"go"}`, "got: got: ran it")
+	h.want(`agent_send {"agent":"holder","input":"go"}`, "  |   | got: ran it")
 	if inside := model.offered("INSIDE-MARKER"); !slices.Contains(inside, "mcp__w__bash") || slices.Contains(inside, "read") {
 		t.Errorf("the instance holds %v, want its workspace's tools alone", inside)
 	}
@@ -220,7 +220,7 @@ func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
 		t.Errorf("the holder holds %v", held)
 	}
 	h.want(`workspace_close {"name":"w"}`, "Workspace w is closed")
-	h.want(`peer_send {"peer":"holder","input":"again"}`, "the peer rev takes no message: its workspace w has ended")
+	h.want(`agent_send {"agent":"holder","input":"again"}`, "the peer rev takes no message: its workspace w has ended")
 	h.want(`peer_create {"name":"late","description":"holds","peers":["rev"]}`, "peers: rev: its workspace w has ended")
 	id := h.s.ID()
 	if err := h.s.Close(); err != nil {
@@ -230,7 +230,7 @@ func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
 	if h.s, err = agent.Resume(t.Context(), h.opts(), id); err != nil {
 		t.Fatal(err)
 	}
-	h.want(`peer_send {"peer":"holder","input":"once more"}`, "the peer rev is not run: it no longer has its workspace w")
+	h.want(`agent_send {"agent":"holder","input":"once more"}`, "the peer rev is not run: it no longer has its workspace w")
 }
 
 // A workspace an instance is at work in is not closed under it.
@@ -238,7 +238,7 @@ func TestClosingAWorkspaceAnInstanceWorksIn(t *testing.T) {
 	model := &handOrders{gate: make(chan struct{}), entered: make(chan struct{})}
 	h := newHandSession(t, model)
 	defer close(model.gate)
-	if got := h.send(`peer_send {"peer":"holder","input":"go"}`); !strings.HasPrefix(got, sentTo+"holder, ") {
+	if got := h.send(`agent_send {"agent":"holder","input":"go"}`); !strings.Contains(got, sentTo) {
 		t.Fatalf("the send answered %q", got)
 	}
 	select {
@@ -258,7 +258,7 @@ func TestAGivenPeerThatCouldNotBeBuiltIsTriedAgain(t *testing.T) {
 	h := newHandSession(t, &handOrders{})
 	h.want(`workspace_close {"name":"w"}`, "Workspace w is closed")
 	for _, input := range []string{"one", "two"} {
-		h.want(`peer_send {"peer":"holder","input":"`+input+`"}`, "the peer rev could not be built: no workspace")
+		h.want(`agent_send {"agent":"holder","input":"`+input+`"}`, "the peer rev could not be built: no workspace")
 	}
 	h.logMu.Lock()
 	defer h.logMu.Unlock()

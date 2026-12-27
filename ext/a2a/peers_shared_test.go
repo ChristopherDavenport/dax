@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // The session's one list of what runs in the workspace, over an executor

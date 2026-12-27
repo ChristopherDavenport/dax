@@ -59,7 +59,7 @@ func onModel(model string, tools []string, background bool) [][2]string {
 	}
 	calls := peerCalls("worker", "x", create)
 	if background {
-		calls[1][1] = `{"peer":"worker","input":"x","background":true}`
+		calls[1][1] = `{"agent":"worker","input":"x"}`
 	}
 	return calls
 }
@@ -122,7 +122,7 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if tc.calls[1][1] == `{"peer":"worker","input":"x","background":true}` {
+			if tc.calls[1][1] == `{"agent":"worker","input":"x"}` {
 				waitFor(t, "the background message to end", func() bool { return idle(s) })
 			}
 			if len(asked) != tc.asks {

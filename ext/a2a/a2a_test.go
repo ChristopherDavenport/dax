@@ -73,20 +73,19 @@ func TestARemoteIsChecked(t *testing.T) {
 }
 
 func TestTheExtension(t *testing.T) {
-	// The peer and agent tools, the claim a message to an agent makes and
+	// The tools, the claim a message to an agent makes and
 	// the claim of a created peer on another model are owned in every
 	// session, with or without configured remotes; both claims ask until
 	// a user's rule lifts them. No remote is a tool of its own; the
 	// renderers of the tools they were are kept, for a session recorded
-	// then. A created peer may be given the four peer tools. task_model,
+	// then. A created peer may be given the tools. task_model,
 	// the removed task tool's claim, is owned too, so a rule naming it
 	// still builds; it is no tool, and is not named to a peer as refused.
-	// The removed sub-agent tools are retired, and their calls still
+	// The removed tools are retired, and their calls still
 	// drawn.
-	tools := []string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.ListTool}
-	agentTools := []string{daxa2a.AgentsTool, daxa2a.AgentSendTool, daxa2a.AgentReadTool, daxa2a.AgentCancelTool}
+	tools := []string{daxa2a.CreateTool, daxa2a.AgentsTool, daxa2a.AgentSendTool, daxa2a.AgentReadTool, daxa2a.AgentCancelTool}
 	claims := []string{daxa2a.PeerCall, "peer_files", daxa2a.ModelCall}
-	owns := slices.Concat(tools, agentTools, []string{daxa2a.CloseTool}, claims, []string{"task_model"})
+	owns := slices.Concat(tools, []string{daxa2a.CloseTool}, claims, []string{"task_model"})
 	none := daxa2a.New(daxa2a.Options{Subagent: scriptedSub})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
@@ -95,10 +94,10 @@ func TestTheExtension(t *testing.T) {
 	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if want := slices.Concat([]string{daxa2a.CreateTool, daxa2a.SendTool, daxa2a.CloseTool, daxa2a.ListTool}, agentTools, []string{"task_model"}); !slices.Equal(e.PeerTools, want) {
+	if want := slices.Concat(tools, []string{daxa2a.CloseTool, "task_model"}); !slices.Equal(e.PeerTools, want) {
 		t.Errorf("a peer may be given %v, want %v", e.PeerTools, want)
 	}
-	if want := []string{"task", "explore", "fork"}; !slices.Equal(e.Retired, want) {
+	if want := []string{"task", "explore", "fork", "peer_send", "peers"}; !slices.Equal(e.Retired, want) {
 		t.Errorf("retired %v, want %v", e.Retired, want)
 	}
 	for _, name := range e.Retired {
@@ -106,7 +105,7 @@ func TestTheExtension(t *testing.T) {
 			t.Errorf("a %s call of an older record is not drawn as the harness's", name)
 		}
 	}
-	if p := e.Policy; !slices.Equal(p.Allow, slices.Concat(tools, agentTools, []string{"peer_close(peer:close:*)"})) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
+	if p := e.Policy; !slices.Equal(p.Allow, slices.Concat(tools, []string{"peer_close(peer:close:*)"})) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
 		t.Errorf("ships rules %+v and lifts %v; a message to an agent asks by default", p, e.Lifts)
 	}
 	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {

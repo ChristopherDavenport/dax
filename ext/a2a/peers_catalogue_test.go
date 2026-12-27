@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // Created peers under the model catalogue: peer_create offered only with

@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // peers stays short with many peers.

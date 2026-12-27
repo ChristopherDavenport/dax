@@ -60,9 +60,9 @@ func TestANestedPeersContextCarriesOnlyTheCreatingConversationsIdentity(t *testi
 
 	c := &peerSet{hub: &hub{env: kitEnv{}}, key: "main"}
 	p := &peer{c: c, name: "bee"}
-	c.origins = map[string]context.Context{c.ownerOf(SpawnID("bee", "main")): origin}
+	c.origins = map[string]context.Context{c.ownerOf(SpawnIDGen("bee", 0, "main")): origin}
 
-	got := p.originOf(context.Background(), SpawnID("bee", "main"))
+	got := p.originOf(context.Background(), SpawnIDGen("bee", 0, "main"))
 	for what, on := range has {
 		if on(got) {
 			t.Errorf("the nested peer's context has %s of the origin's", what)

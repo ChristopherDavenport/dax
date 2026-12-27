@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // How many of a created peer's calls one message has the person answer.

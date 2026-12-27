@@ -345,7 +345,7 @@ func (m ordered) CreateStream(ctx context.Context, req openresponses.Request, si
 	if !strings.Contains(req.Instructions, "You are a sub-agent of dax") {
 		gate = m.main
 		o, ok := req.Input[len(req.Input)-1].(*openresponses.FunctionCallOutput)
-		if !ok || !strings.HasPrefix(o.Output.Text, "The message to the peer") {
+		if !ok || !strings.Contains(o.Output.Text, "The answer follows when the task ends or waits.") {
 			gate = opened
 		}
 	}

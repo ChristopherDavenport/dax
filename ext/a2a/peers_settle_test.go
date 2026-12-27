@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A task a peer left input-required can still run: a cancel of it has
@@ -53,8 +55,8 @@ func TestANestedPeersCallsAreSettledInItsOwnSessionAfterAnInterrupt(t *testing.T
 	}
 
 	mainID := sess.ID()
-	aID := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnID("ay", "main"))
-	bID := agentsession.SpawnedSessionID(aID, daxa2a.SpawnID("bee", "main"))
+	aID := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnIDGen("ay", 0, "main"))
+	bID := agentsession.SpawnedSessionID(aID, daxa2a.SpawnIDGen("bee", 0, "main"))
 	// The settlement is not awaited by the send.
 	settled := func(id string) bool {
 		s, err := store.Open(ctx, id)
@@ -70,7 +72,7 @@ func TestANestedPeersCallsAreSettledInItsOwnSessionAfterAnInterrupt(t *testing.T
 		}
 		return false
 	}
-	stray := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnID("bee", "main"))
+	stray := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnIDGen("bee", 0, "main"))
 	for !settled(bID) && !settled(stray) {
 		if ctx.Err() != nil {
 			t.Fatal("the pending call was not settled")

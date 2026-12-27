@@ -71,14 +71,14 @@ func answeredPeers(ctx context.Context, s *Session, r Rules) error {
 	}
 }
 
-// messagesOut reports whether a message a peer_send call of transcript
+// messagesOut reports whether a message a agent_send call of transcript
 // handed to a task has yet to be answered.
 func messagesOut(transcript agentturn.Transcript) bool {
 	sends, out := map[string]bool{}, map[string]bool{}
 	for _, it := range transcript {
 		switch v := it.(type) {
 		case *openresponses.FunctionCall:
-			sends[v.CallID] = v.Name == daxa2a.SendTool
+			sends[v.CallID] = v.Name == daxa2a.AgentSendTool
 		case *openresponses.FunctionCallOutput:
 			if _, late := openresponses.ItemLate(v); late {
 				delete(out, v.CallID)
@@ -94,13 +94,13 @@ func messagesOut(transcript agentturn.Transcript) bool {
 // takes as no new prompt: what a peer says, the late result of a message or
 // an event, and the session's notice that a provider is gone.
 func noPrompt(text string) bool {
-	if first, _, _ := strings.Cut(text, "\n"); strings.HasPrefix(first, "[Event from the peer \"") ||
+	if first, _, _ := strings.Cut(text, "\n"); strings.HasPrefix(first, "[Event from the agent \"") ||
 		strings.HasPrefix(first, "[Event from dax, provider ") && strings.Contains(first, "\"provider.gone\"") {
 		return true
 	}
 	rest, ok := strings.CutPrefix(text, "[The late result of your call \"")
 	_, rest, ok2 := strings.Cut(rest, "\" (")
-	return ok && ok2 && strings.HasPrefix(rest, "\""+daxa2a.SendTool+"\")")
+	return ok && ok2 && strings.HasPrefix(rest, "\""+daxa2a.AgentSendTool+"\")")
 }
 
 // waiting is a scripted model that ends its turn where the last it was told
@@ -109,7 +109,7 @@ type waiting struct{ openresponses.Streamer }
 
 func (w waiting) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	in := sentInput(req)
-	if o, ok := in[len(in)-1].(*openresponses.FunctionCallOutput); ok && strings.HasPrefix(o.Output.Text, "The message to the peer ") {
+	if o, ok := in[len(in)-1].(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.Text, "The answer follows when the task ends or waits.") {
 		return openresponses.NewEmitter(sink, openresponses.NewResponse(req)).Complete()
 	}
 	return w.Streamer.CreateStream(ctx, req, sink)

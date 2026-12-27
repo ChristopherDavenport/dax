@@ -309,13 +309,13 @@ func (m *twoModels) CreateStream(ctx context.Context, req openresponses.Request,
 }
 
 // outputs are the function-call outputs in a transcript, in order, a
-// peer_send's its message's answer where that has come.
+// agent_send's its message's answer where that has come.
 func outputs(s *Session) []string {
 	var out []string
 	sends, at := map[string]bool{}, map[string]int{}
 	for _, it := range s.ag.State().Transcript {
 		if c, ok := it.(*openresponses.FunctionCall); ok {
-			sends[c.CallID] = c.Name == daxa2a.SendTool
+			sends[c.CallID] = c.Name == daxa2a.AgentSendTool
 		}
 		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
 			// A late output is a call's second output, not an answer to a call.

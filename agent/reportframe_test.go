@@ -14,7 +14,6 @@ import (
 	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 	"github.com/ChristopherDavenport/openresponses"
 
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
@@ -22,16 +21,10 @@ import (
 
 func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
 	frame := daxa2a.New(daxa2a.Options{}).FrameEvent
-	s := &Session{frames: map[string]eventFramer{daxa2a.SendTool: frame, daxa2a.AgentSendTool: frame}}
+	s := &Session{frames: map[string]eventFramer{daxa2a.AgentSendTool: frame}}
 	const uuid = "0192f1c4-7b2e-7c9a-9d51-3f6a2b8e4c10"
 	const message = "; a message it sent while it goes on working"
-	// A further answer and a message, and the name both had in sessions of
-	// before they had kinds. An earlier dax marked a peer's last, of a task that
-	// is over since: nothing is said of it.
 	routes := []struct{ tool, event, who, about, last, cut string }{
-		{daxa2a.SendTool, a2atool.ArtifactEvent, "peer", "", "", "; its text is cut to 16384 of 40000 bytes"},
-		{daxa2a.SendTool, a2atool.MessageEvent, "peer", message, "", "; its text is cut to 16384 of 40000 bytes"},
-		{daxa2a.SendTool, "agent.report", "peer", "", "", "; its text is cut to 16384 of 40000 bytes"},
 		{daxa2a.AgentSendTool, a2amcp.ArtifactEvent, "agent", `; its task ""`,
 			"; the last you are told until you send to the task again: agent_read shows what it makes after this",
 			`; the artifact "", 40000 bytes, is too large for here: agent_read shows it`},
@@ -55,10 +48,8 @@ func TestAReportsEventHeaderIsWholeAsTheModelReadsIt(t *testing.T) {
 		for _, r := range routes {
 			t.Run(r.tool+" "+r.event+", "+c.name, func(t *testing.T) {
 				report := map[string]any{"agent": c.agent, "task": c.task, "artifact": c.task, "text": "x", "last": c.last}
-				if c.cut && r.tool == daxa2a.AgentSendTool {
+				if c.cut {
 					report["text"], report["omitted_bytes"] = "", 40000
-				} else if c.cut {
-					report["text_cut"] = map[string]int{"shown_bytes": 16384, "of_bytes": 40000}
 				}
 				data, err := json.Marshal(report)
 				if err != nil {

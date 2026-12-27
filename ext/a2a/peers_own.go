@@ -21,7 +21,7 @@ import (
 )
 
 // withOwnTasks is cfg with the task tools over a registry of the peer's
-// own, fed by the peer's calls, and with peer_send, which every peer has:
+// own, fed by the peer's calls, and with agent_send, which every peer has:
 // one not given it reaches sender alone (senderOnly). A tool of the same
 // name in the peer's grant, the session's, is replaced. holds are the names
 // of the peer's tools.
@@ -32,7 +32,7 @@ import (
 // peer list each other's tasks as the peer's own.
 func withOwnTasks(cfg agentturn.Config, env extension.Env, holds []string) agentturn.Config {
 	own, after := tasks.ForAgent(env, holds)
-	if send, ok := env.Tool(SendTool); ok && !slices.Contains(holds, SendTool) {
+	if send, ok := env.Tool(AgentSendTool); ok && !slices.Contains(holds, AgentSendTool) {
 		own = append(own, send)
 	}
 	mine := func(given []agenttool.Tool) []agenttool.Tool {

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -420,6 +421,12 @@ func TestACallersCreatedPeerInACloneBoxIsNotAllowed(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
 				t.Error("the caller's peer ran its command unasked")
 			}
+			model.mu.Lock()
+			told := strings.Join(slices.Collect(maps.Values(model.seen)), "\n")
+			model.mu.Unlock()
+			if !strings.Contains(told, "nobody can be asked to allow this call") {
+				t.Errorf("the peer's call answered %q", told)
+			}
 			// What each call came to, its late result where it has one.
 			at := map[string]int{}
 			for _, it := range a.State().Transcript {
@@ -436,10 +443,12 @@ func TestACallersCreatedPeerInACloneBoxIsNotAllowed(t *testing.T) {
 			}
 		})
 	}
-	// The peer made the call and stopped at it, as the caller reads.
-	const held = `[waiting on: bash {"command":"touch x"}]`
-	if len(said[false]) != 2 || !strings.Contains(said[false][1], held) || !slices.Equal(said[true], said[false]) {
-		t.Errorf("the caller read %q in a clone box, %q with none", said[true], said[false])
+	// The peer made the call, which nobody can be asked about, and went on
+	// without it.
+	for boxed, out := range said {
+		if len(out) != 2 || !strings.HasSuffix(out[1], "| done") {
+			t.Errorf("in a box %v the caller read %q", boxed, out)
+		}
 	}
 }
 

@@ -120,8 +120,8 @@ func TestAnAgentsCallIsAskedForTheLoopThatSentIt(t *testing.T) {
 	one, two := newAsker(t, "paint"), newAsker(t, "gild")
 	main := &chaining{calls: [][2]string{
 		{daxa2a.AgentSendTool, `{"agent":"one","input":"go"}`},
-		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","tools":["agent_send","bash"]}`},
-		{daxa2a.SendTool, `{"peer":"scout","input":"go"}`},
+		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","tools":["bash"],"peers":["two"]}`},
+		{daxa2a.AgentSendTool, `{"agent":"scout","input":"go"}`},
 	}}
 	scout := &chaining{calls: [][2]string{
 		{daxa2a.AgentSendTool, `{"agent":"two","input":"go"}`},
@@ -160,10 +160,12 @@ func TestAnAgentsCallIsAskedForTheLoopThatSentIt(t *testing.T) {
 	call := map[string]string{}
 	for _, it := range s.Agent().State().Transcript {
 		if c, ok := it.(*openresponses.FunctionCall); ok {
-			call[c.Name] = c.CallID
+			var a struct{ Agent string }
+			_ = json.Unmarshal([]byte(c.Arguments), &a)
+			call[a.Agent] = c.CallID
 		}
 	}
-	under := map[string]string{"paint": call[daxa2a.AgentSendTool], "gild": call[daxa2a.SendTool], "bash": call[daxa2a.SendTool]}
+	under := map[string]string{"paint": call["one"], "gild": call["scout"], "bash": call["scout"]}
 	words := map[string]string{
 		"paint": `Allow agent "one" to run paint with arguments {"colour":"red"}? Agent "one" says: its rules ask`,
 		"gild":  `Allow agent "two" to run gild with arguments {"colour":"red"}? Agent "two" says: its rules ask`,
@@ -309,7 +311,7 @@ func TestWhatAnAgentAsksIsNotTakenForTheSessions(t *testing.T) {
 	forged := &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"one","input":"go"}`}}}
 	main := &chaining{calls: [][2]string{
 		{daxa2a.CreateTool, `{"name":"scout","description":"looks","instructions":"You are the ` + peerMarker + ` scout.","tools":["bash"]}`},
-		{daxa2a.SendTool, `{"peer":"scout","input":"go"}`},
+		{daxa2a.AgentSendTool, `{"agent":"scout","input":"go"}`},
 	}}
 	o := agentsSession{
 		model: modelFunc(func(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -411,29 +413,26 @@ func (forger) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) 
 // A held permission, an agent's or a created peer's two levels down, with
 // nobody to answer it: where nobody will come (-p) it is refused at once, by
 // policy, and the work goes on without the call; where somebody may (nobody
-// answers yet) it waits. peer_send still leaves the task waiting under -p.
+// answers yet) it waits.
 func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		oneShot bool
 		peers   bool
-		send    func(name, input string) [2]string
 		says    string
 	}{
-		{"an agent's, -p", true, false, nil, "nobody can be asked to allow this call, so it was not allowed"},
-		{"an agent's, nobody yet", false, false, nil, ""},
-		{"a peer's peer's, -p", true, true, sendCall, "[waiting on: bash "},
-		{"a peer's peer's, nobody yet", false, true, sendCall, ""},
-		{"a made agent's made agent's, -p", true, true, sendAgent, "nobody can be asked to allow this call, so it was not allowed"},
-		{"a made agent's made agent's, nobody yet", false, true, sendAgent, ""},
+		{"an agent's, -p", true, false, "nobody can be asked to allow this call, so it was not allowed"},
+		{"an agent's, nobody yet", false, false, ""},
+		{"a made agent's made agent's, -p", true, true, "nobody can be asked to allow this call, so it was not allowed"},
+		{"a made agent's made agent's, nobody yet", false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newAsker(t, "paint")
 			model := &onceScript{calls: map[string][][2]string{"main": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}}
 			if tc.peers {
 				model.calls = map[string][][2]string{
-					"main": {made("ay", "A", `,"tools":["peer_create","peer_send","agent_send","bash"]`), tc.send("ay", "go")},
-					"A":    {made("bee", "B", `,"tools":["bash"]`), tc.send("bee", "go")},
+					"main": {made("ay", "A", `,"tools":["peer_create","agent_send","bash"]`), sendAgent("ay", "go")},
+					"A":    {made("bee", "B", `,"tools":["bash"]`), sendAgent("bee", "go")},
 					"B":    {{"bash", `{"command":"touch x"}`}},
 				}
 			}

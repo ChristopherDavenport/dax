@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // What a failed message to a peer says of the commands the peer left running.

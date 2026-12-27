@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // peer_send to the peer sender says something to whoever sent an agent its

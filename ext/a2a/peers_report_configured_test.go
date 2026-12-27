@@ -243,8 +243,8 @@ func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
 	t.Cleanup(finish)
 	model := &onceScript{calls: map[string][][2]string{
 		"main": {
-			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","tools":["agent_send"]}`},
-			{daxa2a.SendTool, sendTo("ay", "go")},
+			{daxa2a.CreateTool, `{"name":"ay","description":"d","instructions":"You are ROLE-A.","peers":["painter"]}`},
+			sendAgent("ay", "go"),
 		},
 		"A": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}},
 	}}
@@ -273,7 +273,7 @@ func TestAnAgentTellsTheLoopThatSentToIt(t *testing.T) {
 	if told(false, "") {
 		t.Error("the main conversation was told of the peer's agent")
 	}
-	if late := outputs(&agentturn.RunEnd{Items: came(s.Agent().State().Transcript, 0)}); len(late) != 2 || late[1] != "done" {
+	if late := outputs(&agentturn.RunEnd{Items: came(s.Agent().State().Transcript, 0)}); len(late) != 2 || !strings.HasSuffix(late[1], "\n  | done") {
 		t.Errorf("the peer's answer = %q", late)
 	}
 }

@@ -1,7 +1,9 @@
 package a2a
 
-// A peer handed on (peer_create's peers): the new peer, the holder, may talk
-// to peers its creator made. What is handed on is the definition and not the
+// An agent handed on (peer_create's peers): the new peer, the holder, may talk
+// to agents its creator reaches. One the user configured is the same agent for
+// the holder (setLocked), and a message to it asks as the creator's does. Of one
+// the creator made, what is handed on is the definition and not the
 // running peer: the holder's set builds a peer of its own from it on first use
 // (ensure), with the original's instructions, model, tools and workspace, and
 // its conversations are the holder's. The definition is kept in the creator's
@@ -19,8 +21,12 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 )
 
-// originals are the definitions of the peers named, which the loop hands on
-// to the peer called holder: peers it created, each built if it is not, with
+// notConfigured is why a holder does not reach a configured agent it was handed.
+const notConfigured = "the user's config names no such agent now"
+
+// originals are the agents named, as the loop hands them on
+// to the peer called holder: those the user configured by name, and peers it
+// created, each built if it is not, with
 // the tools it was resolved to as the ones named. The caller holds c.mu.
 func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder string, names []string) ([]Definition, error) {
 	if len(names) == 0 {
@@ -31,13 +37,16 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 	level := 0
 	if nestedKey(c.key) {
 		note := c.noteOf()
-		if !slices.Contains(note.held, SendTool) {
+		if !slices.Contains(note.held, AgentSendTool) {
 			return nil, errors.New("peers: you cannot send to peers yourself, so you cannot give any")
 		}
 		level = note.level
 	}
-	if level >= c.env.SubagentDepth() {
-		return nil, fmt.Errorf("peers: a peer of the new one would be past the depth sub-agents nest to, at most %d below the ones the main agent starts (max_subagent_depth); leave peers out", c.env.SubagentDepth())
+	deep := func() error {
+		if level < c.env.SubagentDepth() {
+			return nil
+		}
+		return fmt.Errorf("peers: a peer of the new one would be past the depth sub-agents nest to, at most %d below the ones the main agent starts (max_subagent_depth); leave peers out", c.env.SubagentDepth())
 	}
 	var out []Definition
 	for _, n := range names {
@@ -45,14 +54,22 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 		if n == "" || slices.ContainsFunc(out, func(d Definition) bool { return d.Name == n }) {
 			continue
 		}
+		if e, ok := c.configured(n); ok {
+			if e.err != nil {
+				return nil, errors.New("peers: " + e.notConnected())
+			}
+			out = append(out, Definition{Name: n, Configured: true})
+			continue
+		}
+		if err := deep(); err != nil {
+			return nil, err
+		}
 		_, given := c.handed[n]
 		switch {
 		case n == holder:
 			return nil, fmt.Errorf("peers: %s is the peer you are creating", n)
 		case given:
 			return nil, fmt.Errorf("peers: you were given %s, and hand on only a peer you created", n)
-		case c.reserved[n]:
-			return nil, fmt.Errorf("peers: %s is an agent the user configured: a peer given %s in tools reaches it, so leave it out", n, AgentSendTool)
 		case c.closingNames[n]:
 			return nil, fmt.Errorf("peers: %s is being closed", n)
 		}
@@ -61,7 +78,7 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 		case p == nil && why != "":
 			return nil, errors.New("peers: " + why)
 		case p == nil:
-			return nil, fmt.Errorf("peers: %q is not a peer you created", n)
+			return nil, fmt.Errorf("peers: %q is not an agent you reach", n)
 		case len(p.def.Handed) > 0:
 			return nil, fmt.Errorf("peers: %s was itself given peers, and such a peer cannot be handed on", n)
 		case p.workspaceGone() != "":
@@ -69,7 +86,7 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 		}
 		h := p.def
 		h.Tools, h.ResolvedModel = p.given, p.cfg.ModelName
-		h.Events, h.Generation, h.Made = nil, 0, nil
+		h.Events, h.Generation, h.Made, h.order = nil, 0, nil, 0
 		for _, t := range h.Tools {
 			if _, made := c.env.Workspaces().Tool(t); made {
 				h.Made = append(h.Made, t)
@@ -86,6 +103,13 @@ func (c *peerSet) originals(ctx context.Context, kit *agentkit.Kit, holder strin
 // own definition's are. With none left, or where an own one would not be built
 // again, h is not run.
 func (c *peerSet) handOn(ctx context.Context, h Definition) Definition {
+	if h.Configured {
+		h = Definition{Name: h.Name, Configured: true}
+		if _, ok := c.configured(h.Name); !ok {
+			h.why = notConfigured
+		}
+		return h
+	}
 	h.Handed, h.Events = nil, nil
 	h.why = h.gone()
 	h.Tools = slices.DeleteFunc(slices.Clone(h.Tools), func(n string) bool {
@@ -106,18 +130,21 @@ func (c *peerSet) handOn(ctx context.Context, h Definition) Definition {
 func handedNote(ds []Definition) string {
 	var may []string
 	for _, d := range ds {
-		if d.why == "" {
-			may = append(may, d.Name+" ("+d.Description+")")
+		switch {
+		case d.why != "":
+		case d.Configured:
+			may = append(may, d.Name+" (an agent the user configured)")
+		default:
+			may = append(may, d.Name+" ("+d.Description+"; your own, which knows nothing of your creator's conversations with a peer of that name)")
 		}
 	}
 	if len(may) == 0 {
 		return ""
 	}
-	return "\n\nYou may talk to these peers with " + SendTool + ": " + strings.Join(may, ", ") +
-		". Each is your own: it knows nothing of your creator's conversations with a peer of that name."
+	return "\n\nYou may talk to these agents with " + AgentSendTool + ": " + strings.Join(may, ", ") + "."
 }
 
-// handedNames are the names of the peers ds defines, as peers says them.
+// handedNames are the names of the agents ds defines, for a text.
 func handedNames(ds []Definition) string {
 	names := make([]string, len(ds))
 	for i, d := range ds {

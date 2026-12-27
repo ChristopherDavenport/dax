@@ -151,7 +151,7 @@ type Extension struct {
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task, explore and fork. A call of
+	// and that no longer exist: dax-a2a's task, explore, fork, peer_send and peers. A call of
 	// one is answered as an unknown tool's and nobody is asked about it,
 	// whether the model makes it now or a resumed session holds it for
 	// approval. A name the session has a tool for today, this

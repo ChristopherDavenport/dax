@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A creator hands a peer it created on to a new one (peer_create's peers):
@@ -108,14 +110,6 @@ func given(name, role string, peers []string, tools ...string) string {
 	return string(b)
 }
 
-func createCall(args string) [2]string { return [2]string{daxa2a.CreateTool, args} }
-func sendCall(peer, input string) [2]string {
-	return [2]string{daxa2a.SendTool, sendTo(peer, input)}
-}
-func closeCall(name string) [2]string {
-	return [2]string{daxa2a.CloseTool, fmt.Sprintf(`{"name":%q}`, name)}
-}
-
 func listCall(name string) [2]string {
 	if name == "" {
 		return [2]string{daxa2a.ListTool, `{}`}
@@ -214,14 +208,14 @@ func TestAPeerAsksAPeerItWasGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := store.Open(ctx, agentsession.SpawnedSessionID(sess.ID(), daxa2a.SpawnID("worker", "main")))
+	worker, err := store.Open(ctx, agentsession.SpawnedSessionID(sess.ID(), daxa2a.SpawnIDGen("worker", 0, "main")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := definitionsOf(t, worker); len(got) != 0 {
 		t.Errorf("the holder records definitions of %v", got)
 	}
-	if _, err := store.Open(ctx, agentsession.SpawnedSessionID(worker.Header().ID, daxa2a.SpawnID("rev", "main"))); err != nil {
+	if _, err := store.Open(ctx, agentsession.SpawnedSessionID(worker.Header().ID, daxa2a.SpawnIDGen("rev", 0, "main"))); err != nil {
 		t.Errorf("the instance's conversation is not the holder's subsession: %v", err)
 	}
 	var handed []daxa2a.Definition

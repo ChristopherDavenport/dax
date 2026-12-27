@@ -17,11 +17,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agenttool"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
+	"github.com/a2aproject/a2a-go/a2asrv"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2acompat/a2av0"
@@ -34,22 +35,24 @@ const (
 	refersField  = "refers_to"
 )
 
-// join is p as an agent of its loop's set, by a card of a few words and a client
-// that calls the executor's own handler, as an agent elsewhere is called.
-func (p *peer) join(ctx context.Context, d Definition) (*entry, error) {
+// join is p as an agent of its loop's set, by a card that says what it is for and
+// detail, what it was established with, and a client that calls the executor's own
+// handler, as an agent elsewhere is called: an HTTP request in memory, so the
+// served run has nothing of the caller's context.
+func (p *peer) join(ctx context.Context, detail string) (*entry, error) {
 	card := &a2av2.AgentCard{
-		Name: d.Name, Description: strings.TrimSpace(d.Description + "\n" + p.detail), Version: "1",
+		Name: p.name, Description: strings.TrimSpace(p.def.Description + "\n" + detail), Version: "1",
 		// The URL is a name: nothing dials it.
 		SupportedInterfaces: []*a2av2.AgentInterface{{URL: "http://inprocess.invalid/", ProtocolBinding: a2av2.TransportProtocolJSONRPC, ProtocolVersion: a2av0.Version}},
 		Capabilities:        a2av2.AgentCapabilities{Streaming: true, Extensions: []a2av2.AgentExtension{{URI: fronta2a.ExtensionURI}}},
 	}
-	over := &http.Client{Transport: a2atool.HandlerRoundTripper(a2atool.InProcessJSONRPC(p.exec.RequestHandler()))}
+	over := &http.Client{Transport: fronta2a.HandlerRoundTripper(a2asrv.NewJSONRPCHandler(p.exec.RequestHandler()))}
 	client, err := a2av2client.NewFromCard(context.WithoutCancel(ctx), card, a2av2client.WithDefaultsDisabled(),
 		a2av0.WithJSONRPCTransport(a2av0.JSONRPCTransportConfig{Client: over}), a2av2client.WithCallInterceptors(namedTasks{p: p}))
 	if err != nil {
 		return nil, err
 	}
-	return &entry{name: d.Name, client: client, card: card, mine: p}, nil
+	return &entry{name: p.name, client: client, card: card, mine: p}, nil
 }
 
 // namedTasks notes the tasks the executor names in answer to a message.
@@ -74,6 +77,17 @@ func (n namedTasks) After(_ context.Context, resp *a2av2client.Response) error {
 	return nil
 }
 
+// contexts are, of the spawn IDs on a record, those of the peer d defines, of its
+// name and its generation, each once, in their order.
+func (d Definition) contexts(spawned []string) (out []string) {
+	for _, id := range spawned {
+		if name, gen, _, ok := ParseSpawnID(id); ok && name == d.Name && gen == d.Generation && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // agentIDs are the ids a call names.
 type agentIDs struct {
 	Context  string   `json:"context"`
@@ -82,10 +96,9 @@ type agentIDs struct {
 }
 
 // began says whether the loop began the conversation contextID with p, in this
-// process or on its record (remember). The caller holds p.mu.
+// process or on its record (serveDefined). The caller holds p.mu.
 func (p *peer) began(contextID string) bool {
-	_, _, label, ok := ParseSpawnID(contextID)
-	return ok && p.serves(contextID) && p.contexts[label] == contextID
+	return p.serves(contextID) && slices.Contains(p.contexts, contextID)
 }
 
 // allows refuses a call that names a context or a task of a made agent's that is
@@ -142,7 +155,7 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 	p.mu.Lock()
 	if p.closing.Load() {
 		p.mu.Unlock()
-		return w, p.errClosing()
+		return w, errClosing(p.name)
 	}
 	p.working++
 	if ids.Task != "" {
@@ -160,7 +173,8 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 		done()
 		return w, fmt.Errorf("the peer %s takes no message: %s", p.name, why)
 	}
-	if w.context == "" {
+	fresh := w.context == ""
+	if fresh {
 		var err error
 		if w.context, *args, err = p.begin(*args); err != nil {
 			done()
@@ -172,7 +186,9 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 	w.over = func(t agenttool.Task) {
 		p.landed(w.context, t)
 		rest()
-		p.unbegun(w.context)
+		if fresh {
+			p.unbegun(w.context)
+		}
 		done()
 	}
 	return w, nil
@@ -184,8 +200,7 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 func (p *peer) begin(args json.RawMessage) (contextID string, with json.RawMessage, err error) {
 	var b [8]byte
 	_, _ = rand.Read(b[:]) // it never fails
-	label := "c" + hex.EncodeToString(b[:])
-	contextID = SpawnIDGen(p.name, p.gen, label)
+	contextID = SpawnIDGen(p.name, p.gen, "c"+hex.EncodeToString(b[:]))
 	m := map[string]json.RawMessage{}
 	if err := json.Unmarshal(args, &m); err != nil {
 		return "", nil, err
@@ -196,14 +211,13 @@ func (p *peer) begin(args json.RawMessage) (contextID string, with json.RawMessa
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.contexts[label] = contextID
+	p.contexts = append(p.contexts, contextID)
 	return contextID, with, nil
 }
 
 // unbegun forgets a context chosen for a message that came to nothing: none of
-// the peer's tasks was in it, and the record has no session of it.
+// the peer's tasks was in it.
 func (p *peer) unbegun(contextID string) {
-	_, _, label, _ := ParseSpawnID(contextID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, at := range p.tasks {
@@ -211,24 +225,27 @@ func (p *peer) unbegun(contextID string) {
 			return
 		}
 	}
-	if !p.recorded[label] {
-		delete(p.contexts, label)
-	}
+	p.contexts = slices.DeleteFunc(p.contexts, func(id string) bool { return id == contextID })
 }
 
-// unwatched is what the peer cannot watch in the context's work, "" for none
-// and for a configured agent.
-func (e *entry) unwatched(contextID string) string {
-	if e == nil || e.mine == nil {
-		return ""
-	}
-	_, _, label, _ := ParseSpawnID(contextID)
-	return e.mine.unwatched(label)
+// SenderPeer is the name agent_send sends to whoever sent this agent the
+// message it is working on. No agent takes it.
+const SenderPeer = "sender"
+
+// senderNote is what a created peer is told of SenderPeer.
+const senderNote = "\n\nSay something to whoever sent you your message, while you go on working, with " + AgentSendTool + " to the agent `" + SenderPeer + "`: " +
+	"a finding that cannot wait, or that you go another way than asked. Such a message can be lost, so say what matters in your final answer too, which reaches it by itself. Do not announce that you are waiting."
+
+// senderOnly reports whether the loop reaches SenderPeer alone: a created
+// peer not given agent_send.
+func (c *peerSet) senderOnly() bool {
+	return nestedKey(c.key) && !slices.Contains(c.noteOf().held, AgentSendTool)
 }
 
-// agentTellsSender is agent_send to SenderPeer: input alone goes back over the
-// task that the call's own run works on (tellSender).
-func agentTellsSender(ctx context.Context, args json.RawMessage) (agenttool.Result, error) {
+// tellSender is agent_send to SenderPeer: input alone goes to whoever sent this
+// agent its own message, over the task the call's run works on, while it goes on
+// working (front/a2a's Tell). It is no task, and nothing of it is recorded as one.
+func tellSender(ctx context.Context, args json.RawMessage) (agenttool.Result, error) {
 	var m map[string]json.RawMessage
 	var a struct{ Input string }
 	if err := errors.Join(json.Unmarshal(args, &m), json.Unmarshal(args, &a)); err != nil {
@@ -242,16 +259,24 @@ func agentTellsSender(ctx context.Context, args json.RawMessage) (agenttool.Resu
 	if a.Input == "" {
 		return agenttool.Result{}, errors.New("input is empty")
 	}
-	return tellSender(ctx, sendArgs{Input: a.Input})
+	switch err := fronta2a.Tell(ctx, a.Input); {
+	case errors.Is(err, fronta2a.ErrNoListener):
+		return agenttool.Result{}, errors.New("nobody is listening: no agent sent you a message, or your work on it has ended")
+	case err != nil:
+		return agenttool.Result{}, err
+	}
+	return text("Sent to whoever sent you your message. Go on with your work; your final answer still reaches it by itself."), nil
 }
 
-// agentResource names the agent a call is about, as peer_create, peer_close and
-// peer_send to the default conversation do: calls of one response that share it
-// run in the order they are written.
-func agentResource(args json.RawMessage) string {
-	name, err := agentArg(args)
-	if err != nil || name == "" {
-		return ""
+// resourceOf names the agent a call is about, which its argument field names:
+// calls of one response that share it run in the order they are written, a
+// create, the messages and a close.
+func resourceOf(field string) func(json.RawMessage) string {
+	return func(args json.RawMessage) string {
+		name, err := namedArg(args, field)
+		if err != nil || name == "" {
+			return ""
+		}
+		return "agent:" + name
 	}
-	return "peer:" + name + ":" + DefaultConversation
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 )
@@ -185,16 +184,17 @@ func idle(s *agent.Session) bool {
 	return !st.Running && st.Steering+st.FollowUps == 0
 }
 
-// startedTask is the task id a backgrounded call's output names, as
-// taskguide.Started gives it.
-func startedTask(t *testing.T, out string) string {
+// startedTask is the id of the one task the session has, as tasks lists it.
+func startedTask(t *testing.T, s *agent.Session) string {
 	t.Helper()
-	_, rest, ok := strings.Cut(out, " is running as task ")
-	id, _, ok2 := strings.Cut(rest, ". ")
-	if !ok || !ok2 || id == "" {
-		t.Fatalf("no task id in %q", out)
+	open := s.Agent().Tasks()
+	if len(open) != 1 {
+		t.Fatalf("%d tasks, want one", len(open))
 	}
-	return id
+	for id := range open {
+		return id
+	}
+	return ""
 }
 
 // callOf runs the session's tool name with args as the model would.
@@ -222,7 +222,7 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 		t.Fatalf("run: %v, %v", end, err)
 	}
 	// The call returned while the child works, with its id.
-	if outs := outputs(s); len(outs) != 2 || !strings.Contains(outs[1], "The message to the peer worker, conversation main is running as task ") || !strings.Contains(outs[1], "do not poll it") {
+	if outs := outputs(s); len(outs) != 2 || !strings.Contains(outs[1], `agent "worker"; task `) || !strings.Contains(outs[1], "The answer follows when the task ends or waits.") {
 		t.Fatalf("outputs = %q", outs)
 	}
 	if !idle(s) {
@@ -332,33 +332,6 @@ func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
 	}
 }
 
-// peerTasks reads whose the session's messages' tasks are, by call.
-func peerTasks(t *testing.T, root, id string) map[string]daxa2a.PeerTask {
-	t.Helper()
-	st, err := cas.Open(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	sess, err := st.Read(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]daxa2a.PeerTask{}
-	for _, e := range sess.Entries() {
-		c, ok := e.(*agentsession.CustomEntry)
-		if !ok || c.NS != daxa2a.TaskNS {
-			continue
-		}
-		var k daxa2a.PeerTask
-		if err := json.Unmarshal(c.Data, &k); err != nil {
-			t.Fatal(err)
-		}
-		out[c.CallID] = k
-	}
-	return out
-}
-
 // backgroundRecords reads the session's agenttool.Background records
 // from its store, each with the call it is filed beside.
 func backgroundRecords(t *testing.T, root, id string) ([]agenttool.Background, []string) {
@@ -409,7 +382,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 		// The task is the peer's, cancelled over A2A, which carries no
 		// reason for the record.
 		{"cancelled", false, func(t *testing.T, m *bgModels, s *agent.Session) {
-			if out, err := callOf(t, s, "task_cancel", `{"id":"`+startedTask(t, outputs(s)[1])+`"}`); err != nil || !strings.Contains(out, "cancelled") {
+			if out, err := callOf(t, s, "task_cancel", `{"id":"`+startedTask(t, s)+`"}`); err != nil || !strings.Contains(out, "cancelled") {
 				t.Fatalf("cancel = %q, %v", out, err)
 			}
 			waitFor(t, "the cancellation delivered", func() bool { return m.parentSaw("cancelled") && idle(s) })
@@ -466,10 +439,6 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 			recs, calls := backgroundRecords(t, o.Root, id)
 			if len(recs) != 2 {
 				t.Fatalf("records = %+v", recs)
-			}
-			whose := peerTasks(t, o.Root, id)
-			if want := (daxa2a.PeerTask{Task: recs[0].ID, Peer: sideName, Conversation: "main"}); len(whose) != 1 || whose[calls[0]] != want {
-				t.Errorf("peer tasks = %+v, want %+v under call %q", whose, want, calls[0])
 			}
 			for i, phase := range []string{agenttool.BackgroundStarted, agenttool.BackgroundEnded} {
 				if r := recs[i]; r.Phase != phase || r.Kind != agenttool.BackgroundKindTask || r.ID == "" || r.ID != recs[0].ID || calls[i] == "" || calls[i] != calls[0] {

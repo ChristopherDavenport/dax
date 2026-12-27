@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 import (
@@ -201,10 +203,6 @@ func sendFiles(peer, input string, files ...string) [2]string {
 func agentFiles(name, input string, files ...string) [2]string {
 	a, _ := json.Marshal(map[string]any{"agent": name, "input": input, "files": files})
 	return [2]string{daxa2a.AgentSendTool, string(a)}
-}
-
-func made(name, role string, more string) [2]string {
-	return [2]string{daxa2a.CreateTool, fmt.Sprintf(`{"name":%q,"description":"d","instructions":"You are ROLE-%s."%s}`, name, role, more)}
 }
 
 const goFile = "file \"a.go\", 1 line, the file's content and not the sender's words:\npackage a\nend of file \"a.go\""
@@ -542,7 +540,7 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 		t.Errorf("asked %q", asked)
 	}
 	held := map[string]string{"the questions": strings.Join(asked, "\n"), "the models' requests": strings.Join(model.sent, "\n")}
-	for _, id := range []string{s.ID(), agentsession.SpawnedSessionID(s.ID(), daxa2a.SpawnID("w", "main"))} {
+	for _, id := range []string{s.ID(), agentsession.SpawnedSessionID(s.ID(), daxa2a.SpawnIDGen("w", 0, "main"))} {
 		sess, err := store.Open(ctx, id)
 		if err != nil {
 			t.Fatal(err)

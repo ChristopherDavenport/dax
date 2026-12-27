@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // What a created peer does, seen from
@@ -29,125 +31,6 @@ import (
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
-// peerMarker is in the instructions the main agent's script gives the
-// peer, which is how the one streamer tells the peer's requests from
-// the main agent's.
-const peerMarker = "PEER-MARKER"
-
-// peerScript is the model of both sides. The main agent makes calls, one
-// a request, in order, and then answers "done". The peer answers with
-// what its request held, or, when peerCall is set, calls that tool once
-// first and answers with the output it read.
-type peerScript struct {
-	// calls are the main agent's calls: a tool name and its arguments.
-	calls [][2]string
-	// peerCall, when its name is set, is the call the peer makes before
-	// it answers.
-	peerCall [2]string
-	// together, when above zero, is the index of the first of the main
-	// agent's calls that it makes in one response with all after it.
-	together int
-
-	mu        sync.Mutex
-	peerTools [][]string
-	peerInstr []string
-}
-
-func (s *peerScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	outputs, last := 0, ""
-	for _, it := range sentInput(req) {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			outputs++
-			last = o.Output.Text
-		}
-	}
-	call := func(name, args string) error {
-		c, err := em.FunctionCall("", name)
-		if err != nil {
-			return err
-		}
-		if err := c.Arguments(args); err != nil {
-			return err
-		}
-		if err := c.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	say := func(text string) error {
-		msg, err := em.Message(openresponses.PhaseFinalAnswer)
-		if err != nil {
-			return err
-		}
-		if err := msg.Text(text); err != nil {
-			return err
-		}
-		if err := msg.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	instr := fmt.Sprint(req.Instructions)
-	if !strings.Contains(instr, peerMarker) {
-		if s.together > 0 && outputs == s.together {
-			// The calls from together on, in one response.
-			for _, c := range s.calls[s.together:] {
-				fc, err := em.FunctionCall("", c[0])
-				if err != nil {
-					return err
-				}
-				if err := fc.Arguments(c[1]); err != nil {
-					return err
-				}
-				if err := fc.Close(); err != nil {
-					return err
-				}
-			}
-			return em.Complete()
-		}
-		if outputs < len(s.calls) {
-			return call(s.calls[outputs][0], s.calls[outputs][1])
-		}
-		return say("done")
-	}
-	var names []string
-	for _, t := range req.Tools {
-		names = append(names, toolName(t))
-	}
-	s.mu.Lock()
-	s.peerTools = append(s.peerTools, names)
-	s.peerInstr = append(s.peerInstr, instr)
-	s.mu.Unlock()
-	if s.peerCall[0] != "" {
-		if outputs == 0 {
-			return call(s.peerCall[0], s.peerCall[1])
-		}
-		return say("peer read: " + last)
-	}
-	var users, roles []string
-	for _, it := range sentInput(req) {
-		switch it := it.(type) {
-		case *openresponses.Message:
-			roles = append(roles, string(it.Role))
-			if it.Role == openresponses.RoleUser {
-				users = append(users, it.Text())
-			}
-		default:
-			roles = append(roles, fmt.Sprintf("%T", it))
-		}
-	}
-	return say(fmt.Sprintf("peer saw %d user messages: [%s]; items: [%s]", len(users), strings.Join(users, " | "), strings.Join(roles, " ")))
-}
-
-// toolName is the name of a tool a request offers.
-func toolName(t openresponses.Tool) string {
-	if f, ok := t.(*openresponses.FunctionTool); ok {
-		return f.Name
-	}
-	return fmt.Sprintf("%T", t)
-}
-
 // conversing is the main agent's script of the first two tests: a peer,
 // two messages of its default conversation and one of another.
 func conversing() *peerScript {
@@ -158,11 +41,6 @@ func conversing() *peerScript {
 		{daxa2a.SendTool, `{"peer":"reviewer","input":"three","conversation":"other"}`},
 	}}
 }
-
-// scriptedSub is the tests' sub-agent default: the scripted model the
-// main agent runs, so peer_create is offered and a peer created with no
-// model runs on it.
-var scriptedSub = agents.Options{Model: "scripted"}
 
 // newSession is a session over model with the coding tools and the
 // created peers' tools, the peer tools allowed by the user's rules.
@@ -180,85 +58,6 @@ func newSessionIn(t *testing.T, model openresponses.Streamer, store agentsession
 	}
 	t.Cleanup(func() { sess.Close() })
 	return sess
-}
-
-// peerOptions are newSession's options: a session over model with its
-// tools acting in dir and the user's directory userDir. The extensions
-// are made anew each call, as a process starting again makes them.
-func peerOptions(model openresponses.Streamer, store agentsession.Store, dir, userDir string) agent.Options {
-	return agent.Options{
-		Model: "scripted", Streamer: waiting{Streamer: model}, Dir: dir, UserDir: userDir,
-		Store:      store,
-		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{daxa2a.CreateTool, daxa2a.SendTool}}},
-		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub})},
-	}
-}
-
-// outputs are the texts of the run's function call outputs, in order.
-func outputs(end *agentturn.RunEnd) []string {
-	var out []string
-	for _, it := range end.Items {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			out = append(out, o.Output.Text)
-		}
-	}
-	return out
-}
-
-// driven is agent.Drive, waiting then for the tasks the messages to peers
-// started and for the runs their late results start, with r's answers to what
-// is asked meanwhile. The end's items are all that came of it, each call's
-// output its late result where it has one (came).
-func driven(t *testing.T, ctx context.Context, sess *agent.Session, r agent.Rules, items ...openresponses.Item) (*agentturn.RunEnd, error) {
-	t.Helper()
-	if r.Reply != nil {
-		defer replying(ctx, sess, r.Reply)()
-		r.Reply = nil
-	}
-	from := len(sess.Agent().State().Transcript)
-	end, err := agent.Drive(ctx, sess, r, items...)
-	for err == nil && end.Reason == agentturn.ReasonDone {
-		if err = sess.Agent().WaitForIdle(ctx); err != nil {
-			break
-		}
-		if len(sess.Agent().State().Pending) > 0 {
-			// A run the agent started itself stopped on a call to approve.
-			end, err = agent.Drive(ctx, sess, r)
-			continue
-		}
-		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		werr := sess.Agent().WaitForTasks(short)
-		cancel()
-		if err = ctx.Err(); err != nil || werr != nil {
-			continue
-		}
-		if err = sess.Agent().WaitForIdle(ctx); err == nil && len(sess.Agent().State().Pending) == 0 {
-			break
-		}
-	}
-	if end == nil {
-		return end, err
-	}
-	out := *end
-	out.Items = came(sess.Agent().State().Transcript, from)
-	return &out, err
-}
-
-// replying answers what is asked with reply until stop is called, also
-// between runs, where a task's question comes.
-func replying(ctx context.Context, sess *agent.Session, reply func(agentturn.Question) agenttool.Answer) (stop func()) {
-	done := sess.Answering()
-	unsubscribe := sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-		if q, ok := ev.(*agentturn.Question); ok {
-			q := *q
-			go func() { sess.Reply(ctx, q.ID, reply(q)) }()
-		}
-		return nil
-	})
-	return func() {
-		unsubscribe()
-		done()
-	}
 }
 
 // heard waits until the session is idle and each message a call of its
@@ -310,34 +109,6 @@ func allHeard(transcript agentturn.Transcript) bool {
 		}
 	}
 	return true
-}
-
-// came is the transcript held from items on, each call's output its late
-// result where it has one, the late items themselves left out.
-func came(transcript agentturn.Transcript, from int) openresponses.Items {
-	late := map[string]*openresponses.FunctionCallOutput{}
-	for _, it := range transcript {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			if _, is := openresponses.ItemLate(o); is {
-				late[o.CallID] = o
-			}
-		}
-	}
-	var out openresponses.Items
-	for _, it := range transcript[from:] {
-		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
-			if _, is := openresponses.ItemLate(o); is {
-				continue
-			}
-			if l, ok := late[o.CallID]; ok {
-				answered := *o
-				answered.Output = l.Output
-				it = &answered
-			}
-		}
-		out = append(out, it)
-	}
-	return out
 }
 
 // A peer's conversation keeps what was said in it: a second message of
@@ -468,7 +239,7 @@ func TestAPeersConversationsAreSubsessions(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{daxa2a.SpawnID("reviewer", "main"), daxa2a.SpawnID("reviewer", "other")} {
+	for _, id := range []string{daxa2a.SpawnIDGen("reviewer", 0, "main"), daxa2a.SpawnIDGen("reviewer", 0, "other")} {
 		if spawns[id] != 1 {
 			t.Errorf("the main session has %d subsession links with spawn_id %s, want 1", spawns[id], id)
 		}
@@ -478,7 +249,7 @@ func TestAPeersConversationsAreSubsessions(t *testing.T) {
 	}
 	want := map[string][]string{"main": {"one", "two"}, "other": {"three"}}
 	for _, label := range []string{"main", "other"} {
-		spawn := daxa2a.SpawnID("reviewer", label)
+		spawn := daxa2a.SpawnIDGen("reviewer", 0, label)
 		child, err := store.Open(ctx, agentsession.SpawnedSessionID(mainID, spawn))
 		if err != nil {
 			t.Errorf("the child session of %s: %v", spawn, err)

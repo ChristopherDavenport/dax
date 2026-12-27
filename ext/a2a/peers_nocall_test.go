@@ -14,7 +14,7 @@ import (
 // other question is not passed up at all.
 func TestAPeersQuestionWithNoCallWaiting(t *testing.T) {
 	c := &peerSet{hub: &hub{env: kitEnv{}}, key: "main"}
-	ctx := extension.WithOwner(context.Background(), c.ownerOf(SpawnID("bee", "main")))
+	ctx := extension.WithOwner(context.Background(), c.ownerOf(SpawnIDGen("bee", 0, "main")))
 	ans, err := c.hub.asking(ctx, agenttool.Elicitation{Message: "m"})
 	if err != nil || ans.Action != agenttool.ActionCancel || ans.By != agenttool.ByPolicy {
 		t.Errorf("a question for information: %+v, %v; want a cancel by policy", ans, err)

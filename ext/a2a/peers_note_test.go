@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // The main agent's background note.

@@ -13,9 +13,9 @@ func TestParseSpawnID(t *testing.T) {
 		generation                   int
 		ok                           bool
 	}{
-		{"round trip", daxa2a.SpawnID("scout", "main"), "scout", "main", 0, true},
+		{"round trip", daxa2a.SpawnIDGen("scout", 0, "main"), "scout", "main", 0, true},
 		{"generation 0 is the plain form", "peer_scout_main", "scout", "main", 0, true},
-		{"hyphens and digits", daxa2a.SpawnID("code-review", "r2"), "code-review", "r2", 0, true},
+		{"hyphens and digits", daxa2a.SpawnIDGen("code-review", 0, "r2"), "code-review", "r2", 0, true},
 		{"a later generation", daxa2a.SpawnIDGen("scout", 2, "main"), "scout", "main", 2, true},
 		{"a later generation, pinned", "peer_scoutG12_r2", "scout", "r2", 12, true},
 		{"generation 0 never has a G", "peer_scoutG0_main", "", "", 0, false},
@@ -44,7 +44,7 @@ func TestParseSpawnID(t *testing.T) {
 			}
 		})
 	}
-	if got := daxa2a.SpawnID("scout", "main"); got != "peer_scout_main" {
+	if got := daxa2a.SpawnIDGen("scout", 0, "main"); got != "peer_scout_main" {
 		t.Errorf("SpawnID = %q, want peer_scout_main", got)
 	}
 	if got := daxa2a.SpawnIDGen("scout", 0, "main"); got != "peer_scout_main" {

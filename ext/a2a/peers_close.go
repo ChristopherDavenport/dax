@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -36,7 +35,7 @@ const (
 )
 
 type closeArgs struct {
-	Name     string `json:"name" desc:"The created peer's name, as peers lists it"`
+	Name     string `json:"name" desc:"The created peer's name, as agents lists it"`
 	DropWork bool   `json:"drop_work,omitempty" desc:"Close the peer even while it is working, which cancels its work. The person is asked first. Leave out to close an idle peer"`
 }
 
@@ -46,9 +45,6 @@ const closeDescription = "End a peer you created with " + CreateTool + ": its co
 	"A command it left running in your workspace is not stopped by the close: it goes on until it is stopped or the session ends, " +
 	"and nobody is told of its end; read it in `tasks`. " +
 	"A peer the user configured cannot be closed."
-
-// closeRules is the rule the extension ships for peer_close: closing loses nothing.
-func closeRules() []string { return []string{CloseTool + "(" + CloseSpec + ")"} }
 
 // closeSubjectMatcher matches a rule's specifier against a claim's subject: a specifier
 // that ends in :* is a prefix of it, any other is the whole.
@@ -63,10 +59,6 @@ func closeSubjectMatcher(spec string, args json.RawMessage) bool {
 		return strings.HasPrefix(*m.Subject, p)
 	}
 	return *m.Subject == spec
-}
-
-func closeMatchers() map[string]agentpolicy.ToolMatcher {
-	return map[string]agentpolicy.ToolMatcher{CloseTool: {Match: closeSubjectMatcher}}
 }
 
 // closeArgsOf reads peer_close's arguments; a key that is name or drop_work in another
@@ -115,24 +107,11 @@ func (c *hub) closeFacts(_ context.Context, args json.RawMessage) (agenttool.Fac
 	return agenttool.Facts{Calls: calls}, nil
 }
 
-func (h *hub) closeCall(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	c, done, err := h.of(ctx)
-	if err != nil {
-		return agenttool.Result{}, err
-	}
-	defer done()
-	return c.closePeer(ctx, call)
-}
-
 // closePeer is peer_close.
 func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 	a, err := closeArgsOf(call.Args)
 	if err != nil {
 		return agenttool.Result{}, err
-	}
-	kit := c.env.Kit()
-	if kit == nil {
-		return agenttool.Result{}, errors.New("the session is not built")
 	}
 	if err := c.ended(); err != nil {
 		return agenttool.Result{}, err
@@ -140,26 +119,21 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if _, given := c.handed[a.Name]; given {
 		return agenttool.Result{}, fmt.Errorf("the peer %s was given to you and is not yours to close: it ends when you do", a.Name)
 	}
-	c.mu.Lock()
-	if err := c.restore(ctx, kit); err != nil {
-		c.mu.Unlock()
+	if _, ok := c.configured(a.Name); ok {
+		return agenttool.Result{}, fmt.Errorf("the peer %s is one the user configured: only a peer you created can be closed", a.Name)
+	}
+	if _, err := c.open(ctx); err != nil {
 		return agenttool.Result{}, err
 	}
-	if _, unbuilt := c.defs[a.Name]; c.peers[a.Name] == nil && (unbuilt || c.failed[a.Name]) {
-		return c.closeUnbuilt(ctx, a.Name)
-	}
-	p, why := c.ensure(ctx, kit, a.Name)
-	_, configured := c.configured(a.Name)
-	switch {
-	case configured:
+	p := c.peers[a.Name]
+	if p == nil {
+		_, unbuilt := c.defs[a.Name]
+		_, lost := c.lost[a.Name]
+		if unbuilt || lost {
+			return c.closeUnbuilt(ctx, a.Name)
+		}
 		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("the peer %s is one the user configured: only a peer you created can be closed", a.Name)
-	case p == nil && why != "":
-		c.mu.Unlock()
-		return agenttool.Result{}, errors.New(why)
-	case p == nil:
-		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("no peer named %q: %s lists them", a.Name, ListTool)
+		return agenttool.Result{}, fmt.Errorf("no peer named %q: %s lists them", a.Name, AgentsTool)
 	}
 	// The busy check and the peer's leaving the set are one step: no send can reach
 	// the peer after the check, and one that took its turn before it is seen as busy.
@@ -169,9 +143,6 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		return agenttool.Result{}, fmt.Errorf("the peer %s %w", a.Name, err)
 	}
 	delete(c.peers, a.Name)
-	if c.closingNames == nil {
-		c.closingNames = map[string]bool{}
-	}
 	c.closingNames[a.Name] = true
 	c.mu.Unlock()
 	// A refusal puts the peer back as it was.
@@ -192,9 +163,6 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		}
 		return refuse(fmt.Errorf("%sthe peer %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
 	}
-	// A task left waiting on the peer's question is cancelled while the
-	// peer is still served.
-	p.closeTools()
 	p.cutRuns()
 	c.finishClose(ctx, p)
 	c.mu.Lock()
@@ -219,11 +187,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 // so one that cannot be is closed too. The caller holds c.mu, which is given back.
 func (c *peerSet) closeUnbuilt(ctx context.Context, name string) (agenttool.Result, error) {
 	delete(c.defs, name)
-	delete(c.failed, name)
 	delete(c.lost, name)
-	if c.closingNames == nil {
-		c.closingNames = map[string]bool{}
-	}
 	c.closingNames[name] = true
 	c.mu.Unlock()
 	c.recordClosed(ctx, name)
@@ -240,15 +204,6 @@ func (c *peerSet) leftNote(ctx context.Context, name string) string {
 		return ""
 	}
 	return "A command it left running goes on until it is stopped or the session ends, and nobody is told of its end: read it in `tasks`."
-}
-
-// withLeft is err, the end of a message to the peer called name, with
-// what is said of the commands it left running.
-func (c *peerSet) withLeft(ctx context.Context, name string, err error) error {
-	if note := c.leftNote(ctx, name); err != nil && note != "" {
-		return fmt.Errorf("%w\n%s", err, note)
-	}
-	return err
 }
 
 // leftRunning says whether a command that the peer called name started is
@@ -273,35 +228,25 @@ func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 	})
 }
 
-// atWork says the peer has a run going, a message on its way to it or a task held.
+// atWork says the peer has a run going, or a message on its way to it or being
+// worked on.
 func (p *peer) atWork() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.live.Load() > 0 || p.talking()
-}
-
-// talking says a message to the peer holds its turn, is in flight or has a task of it
-// held. The caller holds p.mu.
-func (p *peer) talking() bool {
-	for _, ch := range p.turns {
-		if len(ch) > 0 {
-			return true
-		}
-	}
-	return len(p.flights) > 0 || len(p.since) > 0 || p.working > 0
+	return p.live.Load() > 0 || p.working > 0
 }
 
 // beginClose marks the peer closing, which no send gets past, unless it is working and
 // force is not set, or a close has begun. It says whether the peer was working. The
-// check and the mark are made under the lock a send takes its turn under (turn), so a
-// send that took its turn is seen here and one that did not is refused there.
+// check and the mark are made under the lock a send counts itself under (work), so a
+// send that did is seen here and one that did not is refused there.
 func (p *peer) beginClose(force bool) (working bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closing.Load() {
 		return false, errors.New("is being closed already")
 	}
-	if working = p.talking(); working && !force {
+	if working = p.working > 0; working && !force {
 		return false, errors.New("is still working: wait for it or cancel its task")
 	}
 	p.closing.Store(true)
@@ -344,25 +289,16 @@ func (p *peer) cutRuns() {
 // it cancelled them.
 var closeStopWait = 5 * time.Second
 
-// cancelWork cancels the tasks of the main agent's that mirror the peer's work
+// cancelWork cancels the loop's tasks that mirror the peer's work
 // and cuts its runs, and waits for them to end, at most closeStopWait: false says they
 // had not (or ctx ended).
 func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeStopWait)
 	defer cancel()
 	for _, m := range c.mirrored() {
-		if m.peer == p.name && m.loop == c.key {
+		if m.agent == p.name && m.loop == c.key {
 			_ = m.task.Cancel(wctx)
 		}
-	}
-	p.mu.Lock()
-	flights := make([]*flight, 0, len(p.flights))
-	for _, f := range p.flights {
-		flights = append(flights, f)
-	}
-	p.mu.Unlock()
-	for _, f := range flights {
-		_ = f.task.Cancel(wctx)
 	}
 	p.cutRuns()
 	for p.atWork() {
@@ -389,20 +325,15 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	}
 	c.agentsMu.Unlock()
 	p.mu.Lock()
-	labels := make([]string, 0, len(p.contexts))
-	for l := range p.contexts {
-		labels = append(labels, l)
-	}
+	contexts := slices.Clone(p.contexts)
 	p.mu.Unlock()
-	for _, l := range labels {
-		c.endLoop(wctx, c.ownerOf(p.choose(l)))
+	for _, id := range contexts {
+		c.endLoop(wctx, c.ownerOf(id))
 	}
-	if p.exec != nil {
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
-		defer cancel()
-		if err := p.exec.Close(wctx); err != nil {
-			c.env.Log("peer %s: ending it after it was closed: %v", p.name, err)
-		}
+	ectx, end := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+	defer end()
+	if err := p.exec.Close(ectx); err != nil {
+		c.env.Log("peer %s: ending it after it was closed: %v", p.name, err)
 	}
 	c.recordClosed(ctx, p.name)
 }
@@ -411,12 +342,9 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 // generation, and a resumed session has no such peer.
 func (c *peerSet) recordClosed(ctx context.Context, name string) {
 	c.mu.Lock()
-	if c.closed == nil {
-		c.closed = map[string]int{}
-	}
 	c.closed[name]++
 	c.mu.Unlock()
-	if rec, _ := c.where(ctx); rec != nil {
+	if rec, _ := c.where(); rec != nil {
 		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, Definition{Name: name, Closed: true}); err != nil {
 			c.env.Log("peer %s: recording that it was closed: %v; a resumed session finds it again", name, err)
 		}

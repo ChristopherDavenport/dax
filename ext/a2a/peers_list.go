@@ -1,268 +1,162 @@
 package a2a
 
-// peers, the tool that lists the peers the loop created or was given, with
-// each one's conversations.
+// agents, the one list of what a loop reaches: the server's words for each agent
+// that is there to be used, and of each what dax knows beside them.
 
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
-
-	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
-// ListTool lists the session's peers and their conversations.
-const ListTool = "peers"
+const (
+	// maxListed is how many created peers that are not built agents describes
+	// before it names the rest alone.
+	maxListed = 20
+	// maxContexts is how many contexts it gives of a created peer.
+	maxContexts = 5
+)
 
-// maxListed is how many created peers that are not working peers lists
-// before it counts the rest.
-const maxListed = 20
-
-type listArgs struct {
-	Name string `json:"name,omitempty" desc:"A peer's name: list that peer alone, in full. Leave out for the list: the created ones that are working, and the most recently used others"`
-}
-
-// listed is one peer in the order peers gives: a built peer, or a
-// created one the record defines and this process has not built.
-type listed struct {
-	p    *peer
-	d    Definition
-	used time.Time
-	// recent orders the unbuilt: where the definition stands on the
-	// path, later being more recent.
-	recent int
-}
-
-// write is the entry's text, whichever it is; off says why the session
-// runs no created peer (hub.off).
-func (l listed) write(b *strings.Builder, off string) {
-	if l.p != nil {
-		l.p.listing(b)
-		return
-	}
-	l.d.listing(b, off)
-}
-
-// list is peers: the ones that are working, then the others, the most recently used first,
-// at most maxListed of them and a line counting the rest. A name lists
-// that peer alone.
+// list is agents. It builds no peer.
 func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	a, err := agenttool.Decode[listArgs](call.Args)
+	t, err := c.agentTool(AgentsTool)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	kit := c.env.Kit()
-	if kit == nil {
-		return agenttool.Result{}, errors.New("the session is not built")
-	}
-	c.mu.Lock()
-	if err := c.restore(ctx, kit); err != nil {
-		c.mu.Unlock()
+	there, more, err := c.listed(ctx)
+	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if a.Name != "" {
-		p, d, why := c.peers[a.Name], c.defs[a.Name], c.lost[a.Name]
-		_, unbuilt := c.defs[a.Name]
-		if h, given := c.handed[a.Name]; given {
-			d, unbuilt = h, true
+	for _, e := range there {
+		if err := c.join(e); err != nil {
+			return agenttool.Result{}, err
 		}
-		c.mu.Unlock()
-		var b strings.Builder
-		switch {
-		case p != nil:
-			p.listing(&b)
-		case unbuilt:
-			d.listing(&b, c.off())
-		case why != "":
-			b.WriteString(a.Name + ": not available: " + why)
-		case c.reserved[a.Name]:
-			b.WriteString(a.Name + ": an agent the user configured, which " + AgentsTool + " lists")
-		default:
-			return agenttool.Result{}, fmt.Errorf("no peer named %q: %s lists them", a.Name, ListTool)
+	}
+	res, err := t.Execute(ctx, call)
+	if err != nil {
+		return res, err
+	}
+	if len(there) == 0 && len(more) > 0 {
+		res = text("") // the server's words for an empty set
+	}
+	for _, s := range more {
+		appendText(&res, s)
+	}
+	return res, nil
+}
+
+// listed are the agents the loop reaches that are there to be used, and what is
+// to be said beside the server's words: of a created peer, what it is at and the
+// contexts to go on with, and why each other cannot be reached or that it is not
+// built yet.
+func (c *peerSet) listed(ctx context.Context) (there []*entry, more []string, err error) {
+	for _, e := range c.reaches {
+		if e.err != nil {
+			more = append(more, e.notConnected())
+			continue
 		}
-		return text(strings.TrimRight(b.String(), "\n")), nil
+		there = append(there, e)
 	}
-	var created []listed
-	for _, p := range c.peers {
-		created = append(created, listed{p: p, used: p.used})
+	if _, err := c.open(ctx); err != nil {
+		return nil, nil, err
 	}
-	for name, d := range c.defs {
-		created = append(created, listed{d: d, recent: c.defOrder[name]})
+	defer c.mu.Unlock()
+	for _, name := range slices.Sorted(maps.Keys(c.peers)) {
+		p := c.peers[name]
+		there = append(there, p.entry)
+		more = append(more, p.state())
 	}
+	var unbuilt []Definition
 	for name, d := range c.handed {
 		if c.peers[name] == nil {
-			created = append(created, listed{d: d})
+			unbuilt = append(unbuilt, d)
 		}
 	}
-	var lost []string
-	for name, why := range c.lost {
-		lost = append(lost, name+": not available: "+why)
+	unbuilt = slices.AppendSeq(unbuilt, maps.Values(c.defs))
+	slices.SortFunc(unbuilt, func(a, b Definition) int { return cmp.Or(b.order-a.order, strings.Compare(a.Name, b.Name)) })
+	for _, d := range unbuilt[:min(len(unbuilt), maxListed)] {
+		more = append(more, d.state(c.off(), d.contexts(c.spawned)))
 	}
-	c.mu.Unlock()
-	sort.Strings(lost)
-	var working, idle []listed
-	for _, l := range created {
-		if l.p != nil && l.p.atWork() {
-			working = append(working, l)
-		} else {
-			idle = append(idle, l)
-		}
+	if rest := unbuilt[min(len(unbuilt), maxListed):]; len(rest) > 0 {
+		more = append(more, fmt.Sprintf("%d more, created before those and not built in this process: %s", len(rest), handedNames(rest)))
 	}
-	sort.Slice(working, func(i, j int) bool { return working[i].p.name < working[j].p.name })
-	// A peer used in this process comes before one that was not, the
-	// latest use first; those not used come in the order of their
-	// definitions on the record, the latest first.
-	sort.Slice(idle, func(i, j int) bool {
-		a, b := idle[i], idle[j]
-		switch {
-		case !a.used.Equal(b.used):
-			return a.used.After(b.used)
-		case a.recent != b.recent:
-			return a.recent > b.recent
-		}
-		return a.name() < b.name()
-	})
-	more := 0
-	if len(idle) > maxListed {
-		more, idle = len(idle)-maxListed, idle[:maxListed]
-	}
-	total := len(working) + len(idle) + more
-	var b strings.Builder
-	off := c.off()
-	// Whether the loop holds peer_create, which only then is named to it.
-	creates := c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool))
-	switch total {
-	case 0:
-		b.WriteString("No peers")
-		if creates {
-			b.WriteString(": create one with " + CreateTool)
-		}
-		b.WriteString(".\n")
-	case 1:
-		b.WriteString("1 peer. Send it a message with " + SendTool + ".\n")
-	default:
-		fmt.Fprintf(&b, "%d peers. Send one a message with %s.\n", total, SendTool)
-	}
-	for _, group := range [][]listed{working, idle} {
-		for _, l := range group {
-			b.WriteString("\n")
-			l.write(&b, off)
-		}
-	}
-	if more > 0 {
-		fmt.Fprintf(&b, "\n%d more created peers, not working and used less recently, are not listed: %s with a name lists one in full.\n", more, ListTool)
-	}
-	for _, l := range lost {
-		b.WriteString("\n" + l + "\n")
+	for _, name := range slices.Sorted(maps.Keys(c.lost)) {
+		more = append(more, c.lost[name])
 	}
 	// For a loop that may create a peer and holds types to give it.
-	if types := c.eventTypes(); len(types) > 0 && creates {
-		fmt.Fprintf(&b, "\nEvent types you may give a peer: %s\n", strings.Join(types, ", "))
+	if types := c.eventTypes(); len(types) > 0 && c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool)) {
+		more = append(more, "Event types you may give a peer: "+strings.Join(types, ", "))
 	}
-	return text(strings.TrimRight(b.String(), "\n")), nil
+	return there, more, nil
 }
 
-// name is the peer's.
-func (l listed) name() string {
-	if l.p != nil {
-		return l.p.name
+// goOn says which contexts there are to go on with, the last begun first, of
+// which busy are being worked in.
+func goOn(contexts, busy []string) string {
+	if len(contexts) == 0 {
+		return "no context yet"
 	}
-	return l.d.Name
+	var out []string
+	for _, id := range slices.Backward(contexts) {
+		if len(out) == maxContexts {
+			return fmt.Sprintf("its last contexts %s, and %d before them", strings.Join(out, ", "), len(contexts)-maxContexts)
+		}
+		if slices.Contains(busy, id) {
+			id += " (working)"
+		}
+		out = append(out, id)
+	}
+	return "its contexts " + strings.Join(out, ", ")
 }
 
-// listing writes what peers says of a created peer the record defines
-// and this process has not built: it has no conversation in memory, and
-// with off, why the session runs none, it will not be built.
-func (d Definition) listing(b *strings.Builder, off string) {
-	how := "created"
-	if d.given {
-		how = "yours, given to you"
+// state is what agents says of a peer beside the server's words. The caller
+// holds the set's mu.
+func (p *peer) state() string {
+	at := "idle"
+	if p.atWork() {
+		at = "working"
 	}
-	fmt.Fprintf(b, "%s: %s, in this session\n", d.Name, how)
-	b.WriteString("  " + strings.TrimSpace(d.Description) + "\n")
-	// Of one it was given, a peer is not told what it was established with.
-	if d.given {
-		if why := cmp.Or(off, d.why); why != "" {
-			b.WriteString("  not run, and a message to it is refused: " + why + "\n")
-		}
-		return
-	}
-	tools := "the default tools"
-	if len(d.Tools) > 0 {
-		tools = strings.Join(d.Tools, ", ")
-	}
-	model := d.ResolvedModel
-	if model == "" {
-		model = d.Model
-	}
-	state := "not built in this process; a message to it builds it"
-	switch why := d.gone(); {
-	case off != "":
-		state = "not run, and a message to it is refused: " + off
-	case why != "":
-		state = "not run, and a message to it is refused: " + why + "; " + CloseTool + " frees its name"
-	}
-	fmt.Fprintf(b, "  model %s; tools %s\n  %s\n", model, tools, state)
-}
-
-// listing writes what peers says of p: its name and where it runs, what
-// it is for, what it was established with, and each conversation with
-// its state as far as this process knows it.
-func (p *peer) listing(b *strings.Builder) {
-	fmt.Fprintf(b, "%s: %s\n", p.name, p.where)
-	for _, line := range strings.Split(strings.TrimSpace(p.description), "\n") {
-		if line != "" {
-			b.WriteString("  " + line + "\n")
+	var busy []string
+	for _, m := range p.c.mirrored() {
+		if m.agent == p.name && m.loop == p.c.key {
+			busy = append(busy, m.context)
 		}
 	}
-	if p.detail != "" {
-		detail := p.detail
-		if p.def.Workspace != "" {
-			detail += "; " + cmp.Or(p.workspaceGone(), "in the workspace "+p.def.Workspace)
-		}
-		b.WriteString("  " + detail + "\n")
-	}
-	if len(p.def.Handed) > 0 {
-		b.WriteString("  was given the peers " + handedNames(p.def.Handed) + "\n")
-	}
-	if len(p.events) > 0 {
-		b.WriteString("  woken by " + strings.Join(p.events, ", ") + " while a message's task is open\n")
+	if w := p.def.Workspace; w != "" {
+		at += "; " + cmp.Or(p.workspaceGone(), "in the workspace "+w)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	labels := map[string]bool{}
-	for l := range p.contexts {
-		labels[l] = true
-	}
-	for l := range p.since {
-		labels[l] = true
-	}
-	if len(labels) == 0 {
-		b.WriteString("  no conversation yet\n")
-		return
-	}
-	names := make([]string, 0, len(labels))
-	for l := range labels {
-		names = append(names, l)
-	}
-	sort.Strings(names)
-	for _, l := range names {
-		since, busy := p.since[l]
-		switch f := p.flights[l]; {
-		case f != nil:
-			// The task's ID may be a remote agent's text: cut and quoted.
-			fmt.Fprintf(b, "  conversation %s: working since %s on its task %q; a message is delivered into it\n", l, since.Format("15:04:05"), foreign.Cut(f.task.ID(), foreign.IDBytes))
-		case busy:
-			fmt.Fprintf(b, "  conversation %s: answering a message since %s\n", l, since.Format("15:04:05"))
-		default:
-			fmt.Fprintf(b, "  conversation %s: idle\n", l)
+	return p.name + ": " + at + "; " + goOn(p.contexts, busy)
+}
+
+// state is what agents says of a peer the loop was given or the record
+// defines, which this process has not built, with the contexts it has there;
+// with off, why the session runs none, it will not be.
+func (d Definition) state(off string, contexts []string) string {
+	how, state := "created, in this session", "not built in this process; a message to it builds it"
+	if d.given {
+		how = "yours, given to you"
+	} else {
+		tools := "the default tools"
+		if len(d.Tools) > 0 {
+			tools = strings.Join(d.Tools, ", ")
 		}
+		state = fmt.Sprintf("model %s; tools %s\n  %s", cmp.Or(d.ResolvedModel, d.Model), tools, state)
 	}
+	switch gone := d.gone(); {
+	case off != "" || d.why != "":
+		state = "not run, and a message to it is refused: " + cmp.Or(off, d.why)
+	case gone != "" && !d.given:
+		state = "not run, and a message to it is refused: " + gone + "; " + CloseTool + " frees its name"
+	}
+	if len(contexts) > 0 {
+		state += "; " + goOn(contexts, nil)
+	}
+	return d.Name + ": " + how + "\n  " + strings.TrimSpace(d.Description) + "\n  " + state
 }

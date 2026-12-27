@@ -1039,7 +1039,7 @@ func (m *between) CreateStream(ctx context.Context, req openresponses.Request, s
 		case strings.Contains(req.Instructions, "You are a sub-agent of dax"):
 			m.peer.Do(func() { close(m.peerRan) })
 			wait = m.parentRan
-		case strings.HasPrefix(o.Output.Text, "The message to the peer "):
+		case strings.Contains(o.Output.Text, "The answer follows when the task ends or waits."):
 			wait = m.peerRan
 		case strings.HasPrefix(o.Output.Text, "hello\n"):
 			m.parent.Do(func() { close(m.parentRan) })

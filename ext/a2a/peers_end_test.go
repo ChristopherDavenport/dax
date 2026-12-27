@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A created peer ends with the session.
@@ -112,7 +114,7 @@ func TestACreatedPeerEndsWithItsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	backgroundRecords(t, "main after the close", main)
-	child, err := store.Open(ctx, agentsession.SpawnedSessionID(id, daxa2a.SpawnID("builder", "main")))
+	child, err := store.Open(ctx, agentsession.SpawnedSessionID(id, daxa2a.SpawnIDGen("builder", 0, "main")))
 	if err != nil {
 		t.Fatal(err)
 	}

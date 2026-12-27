@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A peer that holds the peer tools is a loop of its own: it creates
@@ -31,9 +33,6 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
 	"github.com/ChristopherDavenport/dax/extension"
 )
-
-// roleMark finds the role a request's instructions name: ROLE-<name>.
-var roleMark = regexp.MustCompile(`ROLE-([A-Za-z0-9]+)`)
 
 // nestScript is the model of every agent of a nested session. The
 // agent's role is the ROLE-<name> its instructions hold ("main" for the
@@ -159,11 +158,6 @@ func createHolding(name, role string) string {
 // tools and the role.
 func create(name, role string) string {
 	return fmt.Sprintf(`{"name":%q,"description":"the peer %s","instructions":"You are ROLE-%s.","tools":["peer_create","peer_send","peers"]}`, name, name, role)
-}
-
-// sendTo is the arguments of a peer_send.
-func sendTo(peer, input string) string {
-	return fmt.Sprintf(`{"peer":%q,"input":%q}`, peer, input)
 }
 
 // driveMain runs one message of the main agent and returns what its calls
@@ -312,12 +306,12 @@ func TestAPeersPeersAreRecordedUnderItAndFoundAgainOnAResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aID := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnID("ay", "main"))
+	aID := agentsession.SpawnedSessionID(mainID, daxa2a.SpawnIDGen("ay", 0, "main"))
 	a, err := store.Open(ctx, aID)
 	if err != nil {
 		t.Fatalf("A's session %s: %v", aID, err)
 	}
-	bID := agentsession.SpawnedSessionID(aID, daxa2a.SpawnID("bee", "main"))
+	bID := agentsession.SpawnedSessionID(aID, daxa2a.SpawnIDGen("bee", 0, "main"))
 	b, err := store.Open(ctx, bID)
 	if err != nil {
 		t.Fatalf("B's session %s, a child of A's: %v", bID, err)

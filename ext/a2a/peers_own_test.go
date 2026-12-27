@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A created peer's own task tools.

@@ -22,7 +22,7 @@ import (
 // "[waiting on: ...]" naming the call. The task is completed in each
 // case, as agenttool.RunAsTask makes a work error: Outcome says how the
 // work ended. It is exported so that work of another tool's that runs as
-// a task, a message of dax-a2a's peer_send say, ends in this shape, and a
+// a task, a message to an agent say, ends in this shape, and a
 // program's own may.
 func LateResult(d extension.LateDetails, started time.Time, res agenttool.Result, err error) agenttool.Result {
 	d.DurationMS = time.Since(started).Milliseconds()

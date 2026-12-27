@@ -22,8 +22,8 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 		o.TakesImages = func(context.Context, string) bool { return true }
 	})
 	send := func(files ...string) peerStep {
-		a, _ := json.Marshal(map[string]any{"peer": "r", "input": "see", "files": files})
-		return peerStep{name: "peer_send", args: string(a)}
+		a, _ := json.Marshal(map[string]any{"agent": "r", "input": "see", "files": files})
+		return peerStep{name: "agent_send", args: string(a)}
 	}
 	p := &peerModel{steps: []peerStep{
 		send("a.txt", "p.png"),
@@ -51,7 +51,7 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.opts.Dir, "a.txt"), []byte("from the directory\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out = append(out, r.run(t, [2]string{"peer_send", `{"peer":"p","input":"go"}`})...)
+	out = append(out, r.run(t, [2]string{"agent_send", `{"agent":"p","input":"go"}`})...)
 	if len(p.outs) != 6 {
 		t.Fatalf("p's calls answered %q; the person's %q", p.outs, out)
 	}
@@ -84,7 +84,7 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 	// the directory's is sent in its files' place.
 	sent := got.read
 	r.resume(t)
-	after := strings.Join(r.run(t, [2]string{"peer_send", `{"peer":"p","input":"again"}`}), "\n")
+	after := strings.Join(r.run(t, [2]string{"agent_send", `{"agent":"p","input":"again"}`}), "\n")
 	if !strings.Contains(after, "it no longer has its workspace w") || got.read != sent || len(p.outs) != 6 {
 		t.Errorf("resumed, the send answered %q; r read %q", after, got.read)
 	}

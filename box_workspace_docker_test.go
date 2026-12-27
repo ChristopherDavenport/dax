@@ -230,7 +230,7 @@ func finished(name string) string { return "FINISHED-" + name }
 func given(name string) []gatedCall {
 	return []gatedCall{
 		{"Workspace " + name + " is made", "peer_create", `{"name":"in-` + name + `","description":"commits a file","workspace":"` + name + `"}`},
-		{"", "peer_send", `{"peer":"in-` + name + `","input":"do your work and commit it"}`},
+		{"", "agent_send", `{"agent":"in-` + name + `","input":"do your work and commit it"}`},
 	}
 }
 
@@ -248,7 +248,7 @@ func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
 	calls = append(calls, given("d")...)
 	calls = append(calls, gatedCall{finished("d"), "workspace_close", `{"name":"d","drop_work":true}`},
 		gatedCall{"its work is dropped", "peer_create", `{"name":"maker","description":"works apart","instructions":"MARK-maker.","tools":["workspace_create"]}`},
-		gatedCall{"", "peer_send", `{"peer":"maker","input":"make a workspace and write in it"}`},
+		gatedCall{"", "agent_send", `{"agent":"maker","input":"make a workspace and write in it"}`},
 		gatedCall{"MAKER-FINISHED", "bash", `{"command":"sleep 2"}`},
 		gatedCall{"", "peer_close", `{"name":"maker"}`},
 		gatedCall{wait: "Closed the peer maker."})

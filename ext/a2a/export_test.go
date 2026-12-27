@@ -4,13 +4,10 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"time"
 
-	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
-	"github.com/a2aproject/a2a-go/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2a"
 )
 
 // WithTransport is o with its clients' requests carried by rt, to trust
@@ -63,32 +60,6 @@ func (w *Watch) Origins() int {
 	return len(w.h.origins)
 }
 
-// Ending has the main conversation's peer take the task of its conversation
-// for one it no longer has, as in the moment between the end of a task at the
-// peer and here: the task ends here after d, or, with none, goes on.
-func (w *Watch) Ending(peer, conversation string, d time.Duration) {
-	c := w.h.main()
-	c.mu.Lock()
-	p := c.peers[peer]
-	c.mu.Unlock()
-	t := endingTask{done: make(chan struct{})}
-	if d > 0 {
-		time.AfterFunc(d, func() { close(t.done) })
-	}
-	p.fly(conversation, &flight{task: t, info: a2atool.TaskInfo{TaskID: "gone", ContextID: p.choose(conversation)}})
-}
-
-type endingTask struct {
-	agenttool.Task
-	done chan struct{}
-}
-
-func (t endingTask) ID() string            { return "gone" }
-func (t endingTask) Done() <-chan struct{} { return t.done }
-func (t endingTask) State(context.Context) (agenttool.TaskState, error) {
-	return agenttool.TaskState{}, nil
-}
-
 // Wall is what the main conversation's peer of that name does for a context
 // ID, asked past every tool: what its executor's hooks do (record, and a new
 // store's Load and Owner), and send, a message to the executor itself.
@@ -120,9 +91,9 @@ func (w *Watch) Wall(peer string) Wall {
 			return fresh().Owner(ctx, "context:"+id)
 		},
 		Send: func(ctx context.Context, id string) error {
-			m := a2a.NewMessage(a2a.MessageRoleUser, a2a.TextPart{Text: "let me in"})
+			m := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("let me in"))
 			m.ContextID = id
-			_, err := p.client.SendMessage(ctx, &a2a.MessageSendParams{Message: m})
+			_, err := p.entry.client.SendMessage(ctx, &a2a.SendMessageRequest{Message: m})
 			return err
 		},
 	}

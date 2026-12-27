@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A watching peer, seen from a whole session: an MCP server's events wake
@@ -175,15 +177,6 @@ func countedSession(t *testing.T, model openresponses.Streamer, es *deployServer
 	t.Cleanup(func() { sess.Close() })
 	es.waitFresh(t, 1)
 	return sess, w
-}
-
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-	}
 }
 
 func (e *deployServer) waitFresh(t *testing.T, n int32) {

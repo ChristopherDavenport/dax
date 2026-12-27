@@ -117,8 +117,8 @@ func TestTheAgentsFlagWithholdsSideUnitsOnTheCommandLine(t *testing.T) {
 			if slices.Contains(model.tools, daxa2a.CreateTool) != tc.on {
 				t.Errorf("%s offered %v: %v", daxa2a.CreateTool, !tc.on, model.tools)
 			}
-			if !slices.Contains(model.tools, daxa2a.SendTool) {
-				t.Errorf("%s is not offered: %v", daxa2a.SendTool, model.tools)
+			if !slices.Contains(model.tools, daxa2a.AgentSendTool) {
+				t.Errorf("%s is not offered: %v", daxa2a.AgentSendTool, model.tools)
 			}
 		})
 	}

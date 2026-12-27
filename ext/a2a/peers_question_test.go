@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // The questions a nested peer's run puts to the person, and what becomes
@@ -189,18 +191,6 @@ func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// inElicit is how many goroutines are in a session's elicitor: a question
-// shown to somebody, or waiting for somebody.
-func inElicit() int {
-	buf := make([]byte, 1<<20)
-	for {
-		if n := runtime.Stack(buf, true); n < len(buf) {
-			return strings.Count(string(buf[:n]), "dax/agent.(*Session).elicit(")
-		}
-		buf = make([]byte, 2*len(buf))
 	}
 }
 

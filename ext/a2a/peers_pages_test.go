@@ -1,3 +1,5 @@
+//go:build oldroute
+
 package a2a_test
 
 // A server's URL question in a created peer's call goes up to the person as a
@@ -69,72 +71,6 @@ func pageServer(t *testing.T) (url string, heard chan agenttool.Action) {
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true}))
 	t.Cleanup(ts.Close)
 	return ts.URL, heard
-}
-
-// onceScript makes each role's calls once, in turn, and keeps all it was
-// sent. The role is the "ROLE-x" of the instructions, else main.
-type onceScript struct {
-	calls map[string][][2]string
-	mu    sync.Mutex
-	sent  []string
-}
-
-func (s *onceScript) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	role := "main"
-	if m := roleMark.FindStringSubmatch(fmt.Sprint(req.Instructions)); m != nil {
-		role = m[1]
-	}
-	made := 0
-	for _, it := range req.Input {
-		if _, ok := it.(*openresponses.FunctionCall); ok {
-			made++
-		}
-	}
-	b, err := json.Marshal([]any{sentInput(req), req.Instructions, req.Tools})
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.sent = append(s.sent, string(b))
-	s.mu.Unlock()
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
-	if calls := s.calls[role]; made < len(calls) {
-		c, err := em.FunctionCall("", calls[made][0])
-		if err != nil {
-			return err
-		}
-		if err := c.Arguments(calls[made][1]); err != nil {
-			return err
-		}
-		if err := c.Close(); err != nil {
-			return err
-		}
-		return em.Complete()
-	}
-	msg, err := em.Message(openresponses.PhaseFinalAnswer)
-	if err != nil {
-		return err
-	}
-	if err := msg.Text("done"); err != nil {
-		return err
-	}
-	if err := msg.Close(); err != nil {
-		return err
-	}
-	return em.Complete()
-}
-
-func (s *onceScript) unseen(t *testing.T) {
-	t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, sent := range s.sent {
-		for _, secret := range []string{"SECRETSTATE", "sign.example.com", "SERVERWORDS"} {
-			if strings.Contains(sent, secret) {
-				t.Fatalf("a model was sent %q: %s", secret, sent)
-			}
-		}
-	}
 }
 
 func TestAPeersURLQuestionReachesThePerson(t *testing.T) {

@@ -1,8 +1,8 @@
 package a2a
 
-// The files of a peer_send or an agent_send: paths its sender reads, in the workspace the
-// sender's read acts in, claimed as read claims them (HeldTo) and sent beside
-// the message as A2A file parts (a2atool.ContextWithFiles, or a2a-mcp's files).
+// The files of an agent_send: paths its sender reads, in the workspace the
+// sender's read acts in, claimed as read claims them (HeldTo) and given to a2a-mcp
+// as the bytes it sends beside the message.
 
 import (
 	"bytes"
@@ -18,7 +18,6 @@ import (
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
-	a2atool "github.com/ChristopherDavenport/agentturn/tools/a2a"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -34,7 +33,7 @@ const (
 // readTool is dax-coding's read, whose asks and denies hold a file sent.
 const readTool = "read"
 
-// filesField is the argument of both.
+// filesField is the argument that names them.
 const filesField = "files"
 
 // peerFilesCall is the call each file to a configured agent is decided as,
@@ -124,17 +123,21 @@ func (c *peerSet) senderFiles(ctx context.Context, named toolList) (*tool.Files,
 	return files, out, nil
 }
 
+// sentFile is a file as a2a-mcp's agent_send takes it.
+type sentFile struct {
+	Name      string `json:"name"`
+	MediaType string `json:"media_type,omitempty"`
+	Data      []byte `json:"data"`
+}
+
 // readFiles reads the files a message names, each once and no further than its
 // limit. On any refusal there are none.
-func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]a2atool.File, error) {
-	if len(named) == 0 {
-		return nil, nil
-	}
+func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]sentFile, error) {
 	files, paths, err := c.senderFiles(ctx, named)
 	if err != nil {
 		return nil, err
 	}
-	var out []a2atool.File
+	var out []sentFile
 	total := 0
 	for _, f := range paths {
 		limit := maxTextFile
@@ -158,7 +161,7 @@ func (c *peerSet) readFiles(ctx context.Context, named toolList) ([]a2atool.File
 		} else if total > maxFilesBytes {
 			return nil, fmt.Errorf("files: with %s they are over the %d-byte limit of one message", f.name, maxFilesBytes)
 		}
-		out = append(out, a2atool.File{Name: f.name, MIME: mime, Data: data})
+		out = append(out, sentFile{f.name, mime, data})
 	}
 	return out, nil
 }
@@ -234,16 +237,7 @@ func (c *peerSet) withFiles(ctx context.Context, e *entry, args json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		type sent struct {
-			Name      string `json:"name"`
-			MediaType string `json:"media_type,omitempty"`
-			Data      []byte `json:"data"`
-		}
-		var out []sent
-		for _, f := range files {
-			out = append(out, sent{f.Name, f.MIME, f.Data})
-		}
-		if m[filesField], err = json.Marshal(out); err != nil {
+		if m[filesField], err = json.Marshal(files); err != nil {
 			return nil, err
 		}
 	}

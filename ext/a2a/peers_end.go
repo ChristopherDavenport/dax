@@ -2,8 +2,8 @@ package a2a
 
 // A created peer ends with the session
 // that created it. The extension's close hook (extension.Env.OnClose)
-// refuses new peers and messages, cancels each conversation's task in
-// flight and every run going, and waits, bounded, for them to end, so
+// refuses new peers and messages, cancels each task at a created peer
+// and every run going, and waits, bounded, for them to end, so
 // their ends are in the conversations' sessions before the record
 // closes. It is dax serve's way with its A2A callers' runs (the root
 // package's a2aPeers.recorderFor and close): a stop context every run's
@@ -16,6 +16,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // closeWait is how long the session's close waits for the peers' runs
@@ -47,41 +49,37 @@ type ending struct {
 	// runs counts the peers' runs going, each from its record to its
 	// release.
 	runs sync.WaitGroup
-	// mirrors are the main agent's tasks that mirror a conversation's task
-	// while they run, and sending counts, by loop, the messages being sent
-	// that have none yet (room).
+	// mirrors are the loops' tasks at their agents while they run, and sending
+	// counts, by loop, the messages being sent that have none yet (room).
 	mirrors map[*mirror]struct{}
 	sending map[string]int
 }
 
-// mirror is one task of the main agent's that mirrors a conversation's
-// A2A task.
+// mirror is one task of a loop's that mirrors one at an agent.
 type mirror struct {
-	peer, label string
-	// loop is the loop the peer is of: whose task this is, so it is
+	agent, context string
+	// loop is the loop whose task this is, so it is
 	// shown and counted there alone ("" for the main conversation).
 	loop string
-	// owner names the conversation as its runs do (ownerOf), "" for an
-	// agent's task.
+	// owner names the conversation as its runs do (ownerOf), "" for a
+	// configured agent's.
 	owner string
 	task  agenttool.Task
-	// call is the peer_send call that started the task.
+	// call is the agent_send call that started the task, and rec its context,
+	// without its cancellation: where the task's records go.
 	call string
-	// kept says the task outlives the session, as an agent's does: the
+	rec  context.Context
+	// kept says the task outlives the session, as a configured agent's does: the
 	// close leaves it to the agent.
 	kept bool
-	// rec is the context of the peer_send call that handed the task
-	// back, without its cancellation: where the task's records go.
-	rec context.Context
-	// link, inbox and told are an agent's task's (agents.go): the way to the
-	// agent, the inbox of its agent_send call, nil for none, and how many
-	// events the call was told since the loop last sent to the task.
+	// link is the way to the agent, inbox the call's, nil for none, and told how
+	// many events the call was told since the loop last sent to the task.
 	link  *agentLink
 	inbox agenttool.EventSink
 	told  int
 }
 
-// ended is the error a peer_create or peer_send gets once the session
+// ended is the error a peer_create or agent_send gets once the session
 // is closing, and nil before.
 func (c *hub) ended() error {
 	c.endMu.Lock()
@@ -104,15 +102,49 @@ func (c *hub) run() (release func(), err error) {
 	return c.runs.Done, nil
 }
 
-// mirror notes that t, of the peer_send call ctx is of, mirrors the task of
-// the conversation label of peer; forget forgets it when it ended. sent says
-// the message took a place (room), which the mirror takes over in one step.
-func (c *hub) mirror(ctx context.Context, p *peer, label string, t agenttool.Task, sent bool) *mirror {
-	call, _ := agenttool.CallFrom(ctx)
-	m := &mirror{peer: p.name, label: label, loop: p.c.key, owner: p.c.ownerOf(p.choose(label)), call: call.ID,
-		task: t, rec: context.WithoutCancel(ctx)}
-	c.track(m, sent)
-	return m
+// The loops of one class, the person's (the main conversation and the peers
+// below it) or the A2A callers', have together at most classShare times what
+// one loop may, so a caller does not use up the person's share.
+const classShare = 4
+
+// room takes a place for a message of the loop before it is sent, so that
+// messages sent at once cannot all find room. The loop's messages being
+// worked on, those being sent and those with a task, are at most
+// max_subagents, and its class's at most classShare times that. The place is
+// given up by unsent, or kept by the task's mirror.
+func (c *peerSet) room() error {
+	caller := strings.HasPrefix(c.key, callerPrefix)
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	n, all := 0, 0
+	count := func(loop string, k int) {
+		if strings.HasPrefix(loop, callerPrefix) != caller {
+			return
+		}
+		all += k
+		if loop == c.key {
+			n += k
+		}
+	}
+	for loop, k := range c.sending {
+		count(loop, k)
+	}
+	for m := range c.mirrors {
+		count(m.loop, 1)
+	}
+	most := c.env.MaxSubagents()
+	// Divided, so a very large max_subagents does not overflow.
+	if n < most && all/classShare < most {
+		if c.sending == nil {
+			c.sending = map[string]int{}
+		}
+		c.sending[c.key]++
+		return nil
+	}
+	if n < most {
+		n = all
+	}
+	return fmt.Errorf("%d messages to peers are being worked on, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
 }
 
 // track adds m to the mirrors, which takes over the place of its message
@@ -169,7 +201,7 @@ func (c *hub) mirrored() []*mirror {
 // make and to record. Each mirrored task is cancelled, which sends the
 // peer tasks/cancel as task_cancel does; every run still going is cut by
 // the stop context; and when the peer's task has ended the mirror's
-// ended record is written beside the peer_send call that started it,
+// ended record is written beside the agent_send call that started it,
 // "cancelled: session closed", so a resumed session reads it as ended
 // and not as lost.
 //
@@ -191,9 +223,6 @@ func (c *hub) close() {
 	c.setsMu.Lock()
 	sets := slices.Collect(maps.Values(c.sets))
 	c.setsMu.Unlock()
-	// Tasks left waiting on a peer's question are cancelled, while the
-	// created peers are still served.
-	closeTools(sets)
 	c.end()
 	if err := closeExecutors(ctx, sets); err != nil {
 		c.env.Log("created peers: agents parked for an answer had not ended %v after the session's close: %v", closeWait, err)
@@ -212,10 +241,10 @@ func (c *hub) close() {
 		select {
 		case <-m.task.Done():
 		case <-ctx.Done():
-			c.env.Log("peer %s: the task %s of its conversation %s had not ended when the session closed", m.peer, m.task.ID(), m.label)
+			c.env.Log("agent %s: the task %s in the context %s had not ended when the session closed", m.agent, m.task.ID(), m.context)
 		}
 		if err := agenttool.BackgroundEnd(m.rec, agenttool.BackgroundKindTask, m.task.ID(), "cancelled: "+agentturn.CancelReasonSessionClosed); err != nil {
-			c.env.Log("peer %s: recording the end of the task %s: %v", m.peer, m.task.ID(), err)
+			c.env.Log("agent %s: recording the end of the task %s: %v", m.agent, m.task.ID(), err)
 		}
 		c.tellClosed(m)
 	}
@@ -237,9 +266,7 @@ func closeExecutors(ctx context.Context, sets []*peerSet) error {
 	for _, c := range sets {
 		c.mu.Lock()
 		for _, p := range c.peers {
-			if p.exec != nil {
-				execs = append(execs, p.exec)
-			}
+			execs = append(execs, p.exec)
 		}
 		c.mu.Unlock()
 	}
@@ -265,22 +292,17 @@ func (c *hub) tellClosed(m *mirror) {
 		// with this one: env.Deliver reaches the main record alone.
 		return
 	}
-	// The header is outside the markers: the call's ID is a model's and the
-	// task's may be a remote agent's, so each is quoted, and cut so that
-	// the header's own cut keeps what it says.
-	header := fmt.Sprintf("The task of the conversation %s of the peer %s (call %s, task %s) ended when the session closed, and its answer was not delivered. %s.",
-		m.label, m.peer, quotedID(m.call), quotedID(m.task.ID()), kept)
-	if m.link != nil {
-		header = fmt.Sprintf("The task of the agent %s in the context %s (call %s) ended when the session closed, and its answer was not delivered. The context is kept: go on with it by %s.",
-			m.peer, quotedID(m.label), quotedID(m.call), AgentSendTool)
-	}
+	// The header is outside the markers: the call's ID is a model's, so it is
+	// quoted, and cut so that the header's own cut keeps what it says.
+	header := fmt.Sprintf("The task of the agent %s in the context %s (call %s) ended when the session closed, and its answer was not delivered. The context is kept: go on with it by %s.",
+		m.agent, quotedID(m.context), quotedID(m.call), AgentSendTool)
 	err := c.env.Deliver(extension.Delivery{
 		Trigger: agentturn.CalleeTrigger(m.call, m.task.ID()),
 		Header:  header,
 		Payload: "cancelled: " + agentturn.CancelReasonSessionClosed,
 	})
 	if err != nil {
-		c.env.Log("peer %s: telling the next session that the task %s of its conversation %s ended at the close: %v", m.peer, m.task.ID(), m.label, err)
+		c.env.Log("agent %s: telling the next session that the task %s in the context %s ended at the close: %v", m.agent, m.task.ID(), m.context, err)
 	}
 }
 
@@ -392,17 +414,4 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		}
 		release()
 	}, nil
-}
-
-// closeTools closes every peer's tools of the sets (peer.closeTools).
-func closeTools(sets []*peerSet) {
-	var peers []*peer
-	for _, set := range sets {
-		set.mu.Lock()
-		peers = append(peers, slices.Collect(maps.Values(set.peers))...)
-		set.mu.Unlock()
-	}
-	for _, p := range peers {
-		p.closeTools()
-	}
 }

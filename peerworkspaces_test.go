@@ -98,12 +98,12 @@ func made(name, more string) [2]string {
 }
 
 func sendTo(name string) [2]string {
-	a, _ := json.Marshal(map[string]any{"peer": name, "input": "go"})
-	return [2]string{"peer_send", string(a)}
+	a, _ := json.Marshal(map[string]any{"agent": name, "input": "go"})
+	return [2]string{"agent_send", string(a)}
 }
 
 const (
-	makerTools = `,"tools":["workspace_create","workspaces","workspace_close","peer_create","peer_send"]`
+	makerTools = `,"tools":["workspace_create","workspaces","workspace_close","peer_create","agent_send"]`
 	createWA   = `{"name":"wa"}`
 	noWA       = `no workspace "wa"`
 	unusedWA   = "the name wa cannot be used: choose another"
@@ -194,9 +194,9 @@ func TestAPeerHandsOnItsWorkspace(t *testing.T) {
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "peer_create", made("i", `,"tools":["mcp__wa__bash"]`)[1]},
-		{"", "peer_send", sendTo("i")[1]},
+		{"", "agent_send", sendTo("i")[1]},
 		{"", "peer_create", made("j", `,"workspace":"wa","tools":["workspace_close"]`)[1]},
-		{"", "peer_send", sendTo("j")[1]},
+		{"", "agent_send", sendTo("j")[1]},
 		{"", "workspace_close", `{"name":"wa"}`},
 		{"is closed", "peer_create", made("k", `,"tools":["mcp__wa__bash"]`)[1]},
 	}}
@@ -233,7 +233,7 @@ func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
 		{"", "workspace_create", `{"name":"wa","from":"box"}`},
 		{"is made", "mcp__wa__bash", `{"command":"echo c > committed.txt && git add committed.txt && git -c user.name=t -c user.email=t@t commit -qm c && echo u > loose.txt && echo written"}`},
 		{"written", "peer_create", made("i", `,"tools":["workspace_create"]`)[1]},
-		{"", "peer_send", sendTo("i")[1]},
+		{"", "agent_send", sendTo("i")[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "workspace_create", `{"name":"wi"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
@@ -253,9 +253,9 @@ func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
 	says(t, "a close that fails", out[0], "the peer a stays", "wa is not closed", "boom")
 	says(t, "the peer it left", out[1], "done")
 
-	out = r.run(t, drop, [2]string{"peers", `{}`})
+	out = r.run(t, drop, [2]string{"agents", `{}`})
 	says(t, "the close", out[0], "Closed the peer a.", "Workspace wa is closed", "brought/wa/main", "Workspace wi is closed")
-	says(t, "after it", out[1], "No peers")
+	says(t, "after it", out[1], "There are no agents.")
 	box := r.m.dirOf(r.b.ownID)
 	for _, f := range []string{"committed.txt", "loose.txt"} {
 		peerGit(t, box, "cat-file", "-e", "refs/heads/brought/wa/main:"+f)
@@ -269,7 +269,7 @@ func TestAWorkingMakerIsNotClosed(t *testing.T) {
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "peer_create", made("i", `,"workspace":"wa"`)[1]},
-		{"", "peer_send", sendTo("i")[1]},
+		{"", "agent_send", sendTo("i")[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"sleep 4; echo slept"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
@@ -295,12 +295,12 @@ func TestPlanModeRefusesAPeersWorkspace(t *testing.T) {
 		{"", "workspace_close", `{"name":"wa"}`},
 	}}
 	r.peers(map[string]*peerModel{"MARK-a.": a})
-	r.run(t, made("a", makerTools), sendTo("a"))
+	at := contextIn(t, strings.Join(r.run(t, made("a", makerTools), sendTo("a")), "\n"))
 	says(t, "before plan", strings.Join(a.outs, "\n"), "before\n[exit 0]")
 	if _, err := r.s.SetMode(context.Background(), policy.ModePlan); err != nil {
 		t.Fatal(err)
 	}
-	r.run(t, [2]string{"peer_send", `{"peer":"a","input":"again"}`})
+	r.run(t, [2]string{"agent_send", `{"agent":"a","input":"again","context":"` + at + `"}`})
 	after := a.outs[3:]
 	if len(after) != 3 || slices.ContainsFunc(after, func(o string) bool {
 		return !strings.Contains(o, "plan mode") && !strings.Contains(o, "denied")
@@ -317,7 +317,7 @@ func TestADropCloseWhileAPeerUnderStillWorks(t *testing.T) {
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "peer_create", made("i", `,"workspace":"wa"`)[1]},
-		{"", "peer_send", sendTo("i")[1]},
+		{"", "agent_send", sendTo("i")[1]},
 	}}
 	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"sleep 9; echo slept"}`}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
@@ -343,10 +343,9 @@ func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 	p := &peerModel{steps: []peerStep{
 		{"", "workspace_create", `{"name":"w0"}`},
 		{"is made", "peer_create", made("q", `,"tools":["workspace_create","workspaces","mcp__w0__bash"]`)[1]},
-		{"", "peer_send", `{"peer":"q","input":"MAKE"}`},
-		// The conversation that was cut in the workspace's call, then a new one.
-		{"again", "peer_send", `{"peer":"q","input":"again"}`},
-		{"", "peer_send", `{"peer":"q","input":"again","conversation":"anew"}`},
+		{"", "agent_send", `{"agent":"q","input":"MAKE"}`},
+		{"again", "agent_send", `{"agent":"q","input":"again"}`},
+		{"", "agent_send", `{"agent":"q","input":"once more"}`},
 	}}
 	q := &peerModel{steps: []peerStep{
 		{"", "workspaces", `{}`},
@@ -354,10 +353,10 @@ func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 		{"is made", "mcp__w__bash", `{"command":"sleep 8"}`},
 	}}
 	r.peers(map[string]*peerModel{"MARK-p.": p, "MARK-q.": q})
-	r.run(t, made("p", makerTools), sendTo("p"), [2]string{"bash", `{"command":"sleep 3"}`}, [2]string{"task_cancel", `{"id":"$TASK"}`})
+	at := contextIn(t, strings.Join(r.run(t, made("p", makerTools), sendTo("p"), [2]string{"bash", `{"command":"sleep 3"}`}, [2]string{"task_cancel", `{"id":"$TASK"}`}), "\n"))
 	says(t, "before the cancel", q.read, "Workspace w is made")
-	r.run(t, [2]string{"peer_send", `{"peer":"p","input":"again"}`})
-	if answered := p.outs[len(p.outs)-2:]; !slices.Equal(answered, []string{"done", "done"}) {
+	r.run(t, [2]string{"agent_send", `{"agent":"p","input":"again","context":"` + at + `"}`})
+	if answered := p.outs[len(p.outs)-2:]; slices.ContainsFunc(answered, func(o string) bool { return !strings.HasSuffix(o, "| done") }) {
 		t.Errorf("the peer built again answered %q", answered)
 	}
 	says(t, "the peer built again", q.told, "You no longer have mcp__w0__bash")
