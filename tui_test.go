@@ -174,9 +174,14 @@ func startFront(t *testing.T, m *steps, tweak func(*tuiFront)) *tuiRig {
 	return startRig(t, m, policy.Rules{}, nil, tweak, false)
 }
 
-// holdWarnings has the front hold the process's warnings, as Prepare does. A
-// test that asks for it is not parallel.
-func holdWarnings(f *tuiFront) { f.restore = agent.CaptureWarnings(&f.warnings) }
+// preparing is held by a rig from when it takes the process's warnings until it
+// gives them back.
+var preparing sync.Mutex
+
+// holdWarnings, called by a rig's tweak, has the front hold the process's
+// warnings until its client has returned, as a person's does. A test that asks
+// for it is not parallel.
+func holdWarnings(f *tuiFront) { f.restore = func() {} }
 
 func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Options), tweakFront func(*tuiFront), run bool) *tuiRig {
 	t.Helper()
@@ -214,14 +219,19 @@ func startRig(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Opti
 	if tweakFront != nil {
 		tweakFront(f)
 	}
-	// What Prepare does for the front alone. It also takes the warnings of
-	// the whole process, which the tests of what is printed ask for with
-	// holdWarnings; the others share the process, and may run in parallel.
-	o.Log = func(format string, args ...any) {
-		f.mu.Lock()
-		f.log = append(f.log, fmt.Sprintf(format, args...))
-		f.mu.Unlock()
+	// Prepare takes the warnings of the whole process, which others share, so
+	// they are given back at once but for a test that asked to hold them. One
+	// rig at a time: were a second to take them before the first gave them back,
+	// its own giving back would leave them with the first.
+	hold := f.restore != nil
+	preparing.Lock()
+	f.Prepare(&o)
+	if !hold {
+		f.restore()
+		f.restore = nil
+		f.warnings.take() // what another test's session said meanwhile
 	}
+	preparing.Unlock()
 	sess, err := agent.New(ctx, o)
 	if err != nil {
 		t.Fatal(err)

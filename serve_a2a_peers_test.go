@@ -532,6 +532,8 @@ func TestAnA2ACallersConversationTellsItsCaller(t *testing.T) {
 }
 
 // A caller's conversation creates at most 16 peers.
+// Serial: its one message has 20 seconds (send) for all seventeen creations,
+// which load could use up.
 func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 	var calls [][2]string
 	for i := range 17 {

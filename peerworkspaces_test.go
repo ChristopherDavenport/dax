@@ -267,6 +267,8 @@ func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
 
 // A peer still working is not closed, its own peer's work in its workspace among what
 // it works at, and nothing of it is closed.
+// Serial: the peer has 2 seconds to be at work and 4 to stay so, which load could
+// use up.
 func TestAWorkingMakerIsNotClosed(t *testing.T) {
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
@@ -316,6 +318,8 @@ func TestPlanModeRefusesAPeersWorkspace(t *testing.T) {
 // A drop_work close cancels the peer's work, and its peers' stops a moment behind it:
 // the close is refused while one still works in the workspace, and a second one
 // succeeds. Nothing is ever dropped.
+// Serial: the peer has 3 seconds to be at work and 9 to stay so, which load could
+// use up.
 func TestADropCloseWhileAPeerUnderStillWorks(t *testing.T) {
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
@@ -342,6 +346,8 @@ func TestADropCloseWhileAPeerUnderStillWorks(t *testing.T) {
 // A message to a peer that is cancelled drops its loop, and the peers it made are built
 // again from the record without the workspaces they had. Closing the maker still brings
 // the work back, what such a peer made too.
+// Serial: the peer has 3 seconds to make its workspace before the cancel, which
+// load could use up.
 func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 	r := newSpacesRig(t, false, func(o *agent.Options) { o.Policy.User.Allow = []string{"workspace_create"} })
 	p := &peerModel{steps: []peerStep{

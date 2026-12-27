@@ -142,6 +142,11 @@ func startDax(t *testing.T, dir, stdin string, env []string, args ...string) (st
 	var stdout, stderr lockedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	// A child that ends with an error of its own keeps that exit status, not the
+	// race detector's.
+	if strings.Contains(stderr.String(), "WARNING: DATA RACE") {
+		t.Errorf("a race in dax %q:\n%s", args, stderr.String())
+	}
 	return stdout.String(), stderr.String(), err
 }
 

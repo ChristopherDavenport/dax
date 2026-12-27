@@ -93,13 +93,17 @@ func TestMain(m *testing.M) {
 		args = append(args, os.Args[3:]...)
 		os.Exit(Main(context.Background(), args, WithExtension(stray)))
 	}
+	// Its own children inherit the variable, so one told nothing by its arguments
+	// is dax too, on purpose, and never the tests again. fakeSSH unsets it.
 	if os.Getenv(runDaxEnv) == "1" {
 		os.Exit(Main(context.Background(), os.Args[1:]))
 	}
 	if os.Getenv(workspaceMCPEnv) == "1" {
 		os.Exit(Main(context.Background(), os.Args[1:], WithExtension(stray)))
 	}
-	// What a fake ssh runs of this binary's copy (ssh_test.go).
+	// What a fake ssh runs of this binary's copy (ssh_test.go), which unsets
+	// runDaxEnv as ssh carries no variables: a child told nothing but dax's own
+	// command is dax, on purpose.
 	if len(os.Args) > 1 && os.Args[1] == workspaceMCPWord {
 		os.Exit(Main(context.Background(), os.Args[1:]))
 	}

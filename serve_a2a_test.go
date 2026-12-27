@@ -1712,6 +1712,8 @@ func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
 // the agent reads it before its next answer, and the task goes on to
 // its end. Before, the message was refused as the conversation's task
 // in flight.
+// Serial: the message has the 3 seconds of the command to arrive in, which load
+// could use up.
 func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 	m := &backgroundThenEnd{command: "sleep 3; echo DONE-P"}
 	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
@@ -1884,6 +1886,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 // served agent's last answer still arrives as the call's late result. A
 // task that ended while the session was closed is found too, and gives
 // its answer.
+// Serial: it sets BUILDER_TOKEN.
 func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 	for _, c := range []struct {
 		name  string
