@@ -128,9 +128,9 @@ func (h *hub) listedAgentTools(ctx context.Context) ([]agenttool.Tool, error) {
 		opts []agenttool.Option
 	}{
 		{AgentsTool, h.agentList, nil},
-		{AgentSendTool, h.agentSend, []agenttool.Option{agenttool.WithFacts(h.agentFacts("send a message to the peer %s (%s)")), agenttool.WithTaskResumer(h.agentResume)}},
+		{AgentSendTool, h.agentSend, []agenttool.Option{agenttool.WithFacts(h.agentFacts("send a message to the peer %s (%s)", namedFiles)), agenttool.WithTaskResumer(h.agentResume)}},
 		{AgentReadTool, h.agentPass(AgentReadTool), nil},
-		{AgentCancelTool, h.agentPass(AgentCancelTool), []agenttool.Option{agenttool.WithFacts(h.agentFacts("cancel a task of the peer %s (%s)"))}},
+		{AgentCancelTool, h.agentPass(AgentCancelTool), []agenttool.Option{agenttool.WithFacts(h.agentFacts("cancel a task of the peer %s (%s)", nil))}},
 	} {
 		t := listed[d.name]
 		if t == nil {
@@ -293,10 +293,11 @@ func agentArg(args json.RawMessage) (string, error) { return namedArg(args, agen
 
 // agentFacts is the claim of a call that acts at an agent: the call itself
 // and a PeerCall of the agent's name, which is what the policy is asked
-// about, in the words says is given the name and origin, and what its files
-// claim: each as read claims it, and a peerFilesCall. A name the loop reaches no
+// about, in the words says is given the name and origin, and what the files
+// that files reads in it claim, nil for a tool that takes none: each as read
+// claims it, and a peerFilesCall. A name the loop reaches no
 // agent by claims no PeerCall, and the call reaches nobody.
-func (h *hub) agentFacts(says string) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
+func (h *hub) agentFacts(says string, files func(json.RawMessage) (toolList, error)) func(context.Context, json.RawMessage) (agenttool.Facts, error) {
 	return func(ctx context.Context, args json.RawMessage) (agenttool.Facts, error) {
 		c, done, err := h.of(ctx)
 		if err != nil {
@@ -318,9 +319,11 @@ func (h *hub) agentFacts(says string) func(context.Context, json.RawMessage) (ag
 		base, _ := url.Parse(a.r.URL) // checked
 		text := fmt.Sprintf(says, name, origin(base))
 		calls := []agenttool.FactCall{{Args: args}}
-		named, err := namedFiles(args)
-		if err != nil {
-			return agenttool.Facts{}, err
+		var named toolList
+		if files != nil {
+			if named, err = files(args); err != nil {
+				return agenttool.Facts{}, err
+			}
 		}
 		if len(named) > 0 {
 			reads, names, err := c.fileCalls(ctx, named)

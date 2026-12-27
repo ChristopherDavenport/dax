@@ -590,3 +590,39 @@ func TestAFileThatIsNotSentToAnAgent(t *testing.T) {
 		})
 	}
 }
+
+// agent_cancel takes no files: a call that names some claims what any cancel
+// does, and is refused by the server with nothing read.
+func TestACancelClaimsNoFiles(t *testing.T) {
+	const args = `{"agent":"painter","task":"t1","files":["a.txt"]}`
+	dir := filesDir(t, map[string][]byte{"a.txt": []byte("BYTES-OF-THE-FILE")})
+	k := &keeps{AgentExecutor: echoing{}}
+	up := serve(t, k)
+	model := &fileScript{calls: map[string][][2]string{"main": {{daxa2a.AgentCancelTool, args}}}}
+	o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
+	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
+	s, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	tools := s.Agent().Config().ResolveTools(t.Context())
+	cancel := tools[slices.IndexFunc(tools, func(tl agenttool.Tool) bool { return tl.Name() == daxa2a.AgentCancelTool })]
+	facts, _, err := agenttool.FactsOf(t.Context(), cancel, json.RawMessage(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(facts.Calls) != 2 || facts.Calls[0].Tool != "" || facts.Calls[1].Tool != daxa2a.PeerCall ||
+		string(facts.Calls[1].Args) != `{"name":"painter"}` || strings.Contains(facts.Calls[1].Text, "files") {
+		t.Errorf("the claim is %+v, want the call and the agent's alone", facts.Calls)
+	}
+	before := up.requests()
+	if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	_, outs := model.read("main")
+	if len(outs) != 1 || !strings.Contains(outs[0], `unknown field "files"`) || strings.Contains(outs[0], "BYTES") || up.requests() != before {
+		t.Errorf("answered %q after %d requests to the agent, want the argument refused", outs, up.requests()-before)
+	}
+}

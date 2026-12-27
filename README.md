@@ -757,6 +757,12 @@ does not know the answer.
 - **A created peer** reaches your agents only when `peer_create`'s `tools`
   names `agent_send`. Each conversation has its own tasks and events, and is
   asked for its own.
+- **An agent that is not a dax** may do less. One that waits for an approval
+  or a sign-in in A2A's own way (`auth-required`) cannot be given it from
+  here: the task's end says that it waits, and `agent_cancel` is the way
+  out. A status text it sends while it works is taken as progress, which
+  only `agent_read` shows. What it makes is told before the end only when it
+  streams and marks the last chunk, and otherwise comes with the result.
 
 When a session starts, each agent's card is read, within five seconds and
 up to 1 MiB, from `/.well-known/agent-card.json` under `url`, then, where
