@@ -23,6 +23,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -555,7 +556,7 @@ func (h *hub) agentResume(ctx context.Context, started agenttool.Background) (ag
 		return nil, err
 	}
 	// Found, it takes its place with no room asked.
-	return c.agentTask(ctx, e, work{agent: name, found: true, over: func(agenttool.Task) {}}, task, false), nil
+	return c.agentTask(ctx, e, work{agent: name, found: true, over: func(agenttool.Task) string { return "" }}, task, false), nil
 }
 
 // made says whether the loop made or was given an agent called name, built or
@@ -593,10 +594,10 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 	l.begin(c)
 	go func() {
 		<-t.Done()
-		h.left = c.leftBy(m.rec, e, t)
+		left := c.leftBy(m.rec, e, t)
 		l.end(c)
 		c.forget(m)
-		w.over(t)
+		h.left = strings.TrimSpace(w.over(t) + "\n" + left)
 		close(h.done)
 	}()
 	return h
@@ -627,8 +628,8 @@ func (c *peerSet) leftBy(ctx context.Context, e *entry, t agenttool.Task) string
 type heardTask struct {
 	agenttool.Task
 	done chan struct{}
-	// left is what the result says after the agent's (leftBy), set before done
-	// is closed.
+	// left is what the end says after the agent's words, of the work it had given on
+	// (landed) and the commands it left running (leftBy), set before done is closed.
 	left string
 	// found says the task was found again after a restart: when it began is not
 	// known, and what found it says that it was then.
@@ -646,7 +647,12 @@ func (t *heardTask) State(ctx context.Context) (agenttool.TaskState, error) {
 	}
 	select {
 	case <-t.done:
-		if t.left != "" && st.Result != nil {
+		switch {
+		case t.left == "":
+		case st.Status == agenttool.TaskCancelled:
+			// All a cancelled task's late result says is its message.
+			st.Message += "\n" + t.left
+		case st.Result != nil:
 			res := *st.Result
 			res.Output.Parts = slices.Clone(res.Output.Parts)
 			appendText(&res, t.left)

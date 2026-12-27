@@ -128,12 +128,13 @@ func (e *entry) allows(args json.RawMessage) error {
 }
 
 // work is one message to an agent: what it names, the owner its runs carry, and
-// over, which is called once the work is over, with its task when there was one.
+// over, which is called once the work is over, with its task when there was one, and
+// is what is to be said beside its end (landed).
 // found says it is a task found again after a restart, and not a message.
 type work struct {
 	agent, context, task, owner string
 	found                       bool
-	over                        func(agenttool.Task)
+	over                        func(agenttool.Task) string
 }
 
 // work notes the work of a message to e whose arguments are *args. For a made
@@ -145,7 +146,7 @@ type work struct {
 func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 	var ids agentIDs
 	_ = json.Unmarshal(*args, &ids) // the server refuses what it cannot read
-	w := work{task: ids.Task, context: ids.Context, over: func(agenttool.Task) {}}
+	w := work{task: ids.Task, context: ids.Context, over: func(agenttool.Task) string { return "" }}
 	if e == nil {
 		return w, nil
 	}
@@ -185,13 +186,14 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 	}
 	w.owner = p.c.ownerOf(w.context)
 	rest := p.startedBy(ctx, w.context)
-	w.over = func(t agenttool.Task) {
-		p.landed(w.context, t)
+	w.over = func(t agenttool.Task) string {
+		said := p.landed(w.context, t)
 		rest()
 		if fresh {
 			p.unbegun(w.context)
 		}
 		done()
+		return said
 	}
 	return w, nil
 }

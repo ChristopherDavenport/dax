@@ -947,6 +947,12 @@ itself given agents, or one past `max_subagent_depth`.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.
+- Work such an agent had given another agent dax made ends with its own,
+  however that ends. At a configured agent it goes on when the one that gave
+  it failed, its answer then reaching nobody by itself, and is cancelled when
+  that one is cancelled or closed. The end of the agent's task names whose
+  work was cancelled with it and whose goes on. After an interrupt it says
+  `aborted` alone.
 
 ### Telling the sender
 

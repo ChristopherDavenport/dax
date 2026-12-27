@@ -814,6 +814,7 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 	// (Env.ChildPolicy): what an agent it sends to says while its task works
 	// wakes this peer as one wakes the main agent.
 	cfg.Consent = peerConsent(c.env.ChildConsent())
+	cfg.ToolRecorder = c.endedWith(cfg.ToolRecorder)
 	cfg = withMade(cfg, c.env, p.holder)
 	// The session says who decided an approval (WithChosenBy), and the peer and
 	// its tasks end with the session.
@@ -827,11 +828,10 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 		// A conversation is read from its child session when nothing in
 		// memory holds it, which is the case after a resume.
 		fronta2a.WithConversationStore(p.store),
-		// What the peer gave agents of its own ends with its task, a cancelled
-		// one's among them; a command it left running does not. The session's
-		// close ends itself what ends with it, and nothing at an agent the user
-		// configured (hub.close).
-		fronta2a.WithEndedTasks(func(k agentturn.KeptTask) bool { return k.Tool == AgentSendTool && p.c.hub.ended() == nil }),
+		// What the peer gave agents dax made ends with its task, however that
+		// ends; a command it left running does not, nor work at an agent the user
+		// configured.
+		fronta2a.WithEndedTasks(c.endsWith),
 		// Escalation needs a principal for each request. The handler is
 		// reachable from this process alone, through the client below,
 		// so every request is the session's: no scheme, no token.
