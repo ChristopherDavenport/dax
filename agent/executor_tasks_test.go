@@ -104,7 +104,7 @@ func TestAServedBackgroundTaskIsListedAndCancelledThroughTheExecutor(t *testing.
 	if id == "" {
 		t.Fatalf("the start names no task: %q", outs[0])
 	}
-	if !strings.Contains(outs[1], id) {
+	if !strings.Contains(outs[1], id[len(id)-8:]+"    0s  \"") {
 		t.Errorf("tasks lists %q, want task %s", outs[1], id)
 	}
 	if !strings.Contains(outs[2], "cancelled") {

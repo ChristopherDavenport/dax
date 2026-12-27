@@ -767,15 +767,13 @@ type Session struct {
 	// taskCalls is what the background note says of the calls that
 	// handed back the main agent's open tasks, by call ID, and told the
 	// set the last note told (taskKey), empty for none; both under
-	// noteMu. words are the extensions' TaskWords, by tool name, set at
-	// start.
+	// noteMu.
 	noteMu    sync.Mutex
 	taskCalls map[string]taskCall
 	// shared is the one list of the tasks of workspace tools, whichever
 	// agent's call made them (shared.go).
 	shared sharedList
 	told   string
-	words  map[string]func(string, json.RawMessage) string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -1249,7 +1247,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// child agent's among them, in every placement (outputcap.go).
 	// A read's image is shown only to a model that takes images (images.go).
 	xenv := &sessionEnv{s: s, a: a, te: te, eng: &engine, unmetered: unmetered}
-	s.frames, s.words = a.frames, a.words
+	s.frames = a.frames
 	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
 	// may answer at once and go on as a task, whose end comes back as
 	// the call's late result. An abort cancels the run's tasks.

@@ -33,6 +33,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -156,6 +157,9 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 				return nil, err
 			}
 			does += " When an agent sent you the message you are working on, the agent " + SenderPeer + " is that one: what you send it, input alone, reaches it while you go on."
+		}
+		if d.name != AgentsTool {
+			does += " Where you no longer have the result that gave a task's id, " + taskguide.ListTool + " lists what runs and the first line of " + taskguide.OutputTool + " gives the ids for here."
 		}
 		is := agenttool.AnnotationsOf(t)
 		is.OpenWorld = is.OpenWorld && len(h.remotes) > 0
@@ -508,6 +512,12 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		appendText(&res, why)
 	}
 	if res.Task != nil {
+		if rec, err := agenttool.RecordOf(res.Details); err == nil && rec != nil && rec.NS == a2amcp.ReachedNS && w.context == "" {
+			// A configured agent's context is its own to choose.
+			var at a2amcp.Reached
+			_ = json.Unmarshal(rec.Data, &at)
+			w.context = at.Context
+		}
 		res.Task = c.agentTask(ctx, e, w, res.Task, going == nil)
 		return res, err
 	}
@@ -588,7 +598,7 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 	if l == nil { // closed since the call
 		l = &agentLink{}
 	}
-	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found}
+	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found, context: w.context}
 	m := &mirror{agent: e.name, context: w.context, owner: w.owner, loop: c.key, kept: e.kept, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
 	c.track(m, placed)
 	l.begin(c)
@@ -634,7 +644,29 @@ type heardTask struct {
 	// found says the task was found again after a restart: when it began is not
 	// known, and what found it says that it was then.
 	found bool
+	// context is the A2A context's id, "" when it is not known.
+	context string
 }
+
+// Names implements extension.NamedTask. An id that is not of a2a-mcp's form
+// names no task: an empty one given to agent_send would begin other work.
+func (t *heardTask) Names() string {
+	var ids []string
+	if _, task, ok := a2amcp.SplitTaskID(t.ID()); ok {
+		ids = append(ids, "task "+strconv.Quote(task))
+	}
+	if t.context != "" {
+		ids = append(ids, "context "+strconv.Quote(t.context))
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return "for " + AgentSendTool + ", " + AgentReadTool + " and " + AgentCancelTool + ": " + strings.Join(ids, ", ")
+}
+
+// About implements agenttool.TaskAbout, which a wrapped task's does not show by
+// itself.
+func (t *heardTask) About() string { return agenttool.AboutOf(t.Task) }
 
 // Done implements agenttool.Task.
 func (t *heardTask) Done() <-chan struct{} { return t.done }
@@ -940,14 +972,4 @@ func (e *entry) asked(a a2amcp.Approval) agentturn.AskedCall {
 	}
 	return agentturn.AskedCall{CallID: id, Name: name, Args: args, Callee: a.Agent,
 		Decision: &agentturn.ToolDecision{Action: agentturn.Defer, Reason: reason}}
-}
-
-// agentWords is what a task of agent_send's is doing
-// (extension.Extension.TaskWords): the agent's name.
-func agentWords(tool string, args json.RawMessage) string {
-	name, err := agentArg(args)
-	if tool != AgentSendTool || err != nil || name == "" {
-		return ""
-	}
-	return "the agent " + strconv.Quote(name)
 }

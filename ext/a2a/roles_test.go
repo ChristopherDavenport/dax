@@ -379,9 +379,8 @@ func openUp(t *testing.T, gate string) {
 func commandsOf(t *testing.T, s *agent.Session, peer string) (ids []string) {
 	t.Helper()
 	for line := range strings.SplitSeq(toolOf(t, s, "tasks", `{}`), "\n") {
-		if strings.Contains(line, "] background (call ") && strings.Contains(line, "(started by the agent "+peer+")") {
-			id, _, _ := strings.Cut(strings.TrimPrefix(line, "["), "]")
-			ids = append(ids, id)
+		if m := commandLine.FindStringSubmatch(line); m != nil && strings.Contains(line, "(started by the agent "+peer+")") {
+			ids = append(ids, m[1])
 		}
 	}
 	return ids

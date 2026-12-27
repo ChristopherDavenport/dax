@@ -390,6 +390,15 @@ ssh (where the remote runs this dax or a later one), and its end comes as the ca
 the last 16 KiB it printed that the call had not shown. What it printed is
 not read back once it has ended.
 
+`tasks` is a line for each task that runs, the longest first: the end of its id,
+which `task_output` and `task_cancel` take, how long it has run, what it is about
+(the command, or the agent and what it was sent), and where it is: its last line
+of output, the last thing the agent said, that it waits for an approval. Its own
+tasks that ended are a number, each result being delivered once, by itself. The last five
+whose result does not come to it are listed: other agents', and one of its own
+whose connection was lost. `task_output` also gives the ids by
+which `agent_send`, `agent_read` and `agent_cancel` know an agent's task.
+
 **What runs belongs to the workspace.** An agent that holds the tool that
 started a command can see it with `tasks`, read it with `task_output` and
 stop it with `task_cancel`, whoever started it: a command a sub-agent started

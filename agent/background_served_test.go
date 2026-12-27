@@ -66,7 +66,7 @@ func TestTheNoteListsABackgroundCommandOfAServedTool(t *testing.T) {
 		t.Fatalf("the start names no task: %q", outputs(s))
 	}
 	notes := model.told()
-	line := regexp.MustCompile(`^- background ` + regexp.QuoteMeta(id) + ` "sleep 30" since \d\d:\d\d:\d\d$`)
+	line := regexp.MustCompile(`^- ` + regexp.QuoteMeta(id[len(id)-8:]) + ` "sleep 30" since \d\d:\d\d:\d\d$`)
 	if len(notes) != 1 {
 		t.Fatalf("notes = %q, want one", notes)
 	}

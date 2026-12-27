@@ -14,6 +14,7 @@ import (
 
 	dtasks "github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // dax-tasks' tools are the session's and its A2A callers' alike: given the
@@ -131,7 +132,7 @@ func TestAResumedSessionListsATaskTakenUpAgain(t *testing.T) {
 	}
 	model.script()
 	outs := outputs(r)
-	if got := outs[len(outs)-1]; task == "" || !strings.HasPrefix(got, "["+task+"] job (call ") || strings.Contains(got, "started by") {
+	if got := outs[len(outs)-1]; task == "" || !strings.HasPrefix(got, "1 running\n  "+foreign.Short(task, nil)+"  ") || !strings.Contains(got, ` job "{`) || strings.Contains(got, "started by") {
 		t.Errorf("tasks = %q, want the task %q taken up again", got, task)
 	}
 	board.finish("found")

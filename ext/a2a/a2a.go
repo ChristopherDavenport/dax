@@ -322,7 +322,6 @@ func New(o Options) extension.Extension {
 	// words.
 	e.EventConsent = true
 	e.FrameEvent = frameReport
-	e.TaskWords = agentWords
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
 			e.Secrets = append(e.Secrets, r.TokenEnv)
