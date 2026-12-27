@@ -1,5 +1,3 @@
-//go:build oldroute
-
 package a2a_test
 
 import (
@@ -18,7 +16,7 @@ import (
 )
 
 // NoCreate, dax's agents setting off, leaves peer_create out, whatever
-// the sub-agent default, and keeps peer_send and peers.
+// the sub-agent default, and keeps the tools that reach an agent.
 func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 	model := &toolsSeen{}
 	sess, err := agent.New(t.Context(), agent.Options{
@@ -39,7 +37,7 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 	if _, ok := model.tools[daxa2a.CreateTool]; ok {
 		t.Errorf("%s is offered under NoCreate", daxa2a.CreateTool)
 	}
-	for _, name := range []string{daxa2a.SendTool, daxa2a.ListTool} {
+	for _, name := range agentTools {
 		if _, ok := model.tools[name]; !ok {
 			t.Errorf("%s is not offered, want it offered", name)
 		}
@@ -52,9 +50,9 @@ func TestNoCreateLeavesPeerCreateOut(t *testing.T) {
 func TestTheGuideFollowsThePeersTheSessionHas(t *testing.T) {
 	const (
 		create     = "let peers do the reading"
-		create2    = "peer_create, then peer_send to its default conversation"
+		create2    = "peer_create, then agent_send."
 		configured = "Agents the user configured are reached with agent_send"
-		converse   = "Name the conversation when you keep several with one peer"
+		converse   = "to the peer that has it in a context"
 	)
 	remote := []daxa2a.Remote{{Name: "staging", URL: "https://agents.example"}}
 	noDefault := agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "m", Use: "hard work"}}}

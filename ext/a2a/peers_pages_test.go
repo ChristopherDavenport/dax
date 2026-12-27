@@ -1,5 +1,3 @@
-//go:build oldroute
-
 package a2a_test
 
 // A server's URL question in a created peer's call goes up to the person as a
@@ -7,8 +5,6 @@ package a2a_test
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,18 +86,14 @@ func TestAPeersURLQuestionReachesThePerson(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			url, heard := pageServer(t)
-			made := func(name, role string, tools ...string) [2]string {
-				a, _ := json.Marshal(map[string]any{"name": name, "description": "d", "instructions": "You are ROLE-" + role + ".", "tools": tools})
-				return createCall(string(a))
-			}
 			model := &onceScript{calls: map[string][][2]string{
-				"main": {made("ay", "A", tc.tool), sendCall("ay", "go")},
+				"main": {makesWith("ay", "A", tc.tool), sendAgent("ay", "go")},
 				"A":    {{tc.tool, `{}`}},
 			}}
 			if tc.nested {
 				model.calls = map[string][][2]string{
-					"main": {made("ay", "A", "peer_create", "peer_send", tc.tool), sendCall("ay", "go")},
-					"A":    {made("bee", "B", tc.tool), sendCall("bee", "go")},
+					"main": {makesWith("ay", "A", "peer_create", "agent_send", tc.tool), sendAgent("ay", "go")},
+					"A":    {makesWith("bee", "B", tc.tool), sendAgent("bee", "go")},
 					"B":    {{tc.tool, `{}`}},
 				}
 			}

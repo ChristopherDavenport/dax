@@ -119,7 +119,7 @@ func TestAPeerIsGivenTheToolsItsCreationNames(t *testing.T) {
 	if def != "read,write,edit,glob,grep,ls,bash,background,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("a peer given no tools was sent %s, want the default alone", def)
 	}
-	if out := outputs(s); len(out) != 6 || out[1] != "done" || out[3] != "done" {
+	if out := outputs(s); len(out) != 6 || !strings.HasSuffix(out[1], "\n  | done") || !strings.HasSuffix(out[3], "\n  | done") {
 		t.Errorf("outputs = %q", out)
 	}
 }
@@ -163,7 +163,7 @@ func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 			{daxa2a.AgentSendTool, `{"agent":"x","input":"x"}`},
 		}}}
 		s := runGrant(t, model, &ran)
-		if out := outputs(s); len(out) != 2 || !strings.Contains(out[0], want) || !strings.Contains(out[1], `no peer named "x"`) {
+		if out := outputs(s); len(out) != 2 || !strings.Contains(out[0], want) || !strings.Contains(out[1], `there is no agent "x"`) {
 			t.Errorf("%s: outputs %q, want %q and no peer to send to", tools, out, want)
 		}
 		if got := model.toolsOf("x"); got != "(never started)" {
