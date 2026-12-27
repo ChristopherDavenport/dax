@@ -165,6 +165,7 @@ func (l listOffer) ServersDigest() string { return l.digest }
 // A list is known by its declaration's digest when its workspace says one,
 // and otherwise by what it lists; neither is ever the other.
 func TestOfferedHash(t *testing.T) {
+	t.Parallel()
 	a := MCPServer{declared: "a", Description: "one"}
 	b := MCPServer{declared: "b"}
 	hash := func(digest string, l ...MCPServer) string { return offeredHash(listOffer{digest: digest}, l) }
@@ -539,6 +540,7 @@ func TestATrustFileThatCannotBeReadTrustsNoOfferedList(t *testing.T) {
 // Two entries of one project and workspace in a file each trust their list,
 // and recording one replaces both.
 func TestTwoEntriesOfOneKey(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "dax", "mcp-trust.json")
 	project := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/src/p"}
 	entry := func(hash string) trustedOffered {
@@ -564,6 +566,7 @@ func TestTwoEntriesOfOneKey(t *testing.T) {
 
 // A record that holds a name that is no server's is refused.
 func TestARecordedNameThatIsNoServersIsAnError(t *testing.T) {
+	t.Parallel()
 	// The name and the origin are quoted, since the record holds what it
 	// was given.
 	for raw, want := range map[string]string{

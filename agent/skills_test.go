@@ -16,6 +16,7 @@ import (
 // unasked under --trust-skills, the record says the read was made for
 // the person, and the next message ends the grant (#230).
 func TestASkillThePersonInvokesIsReadForThem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"bash", `{"command":"echo hello"}`}}}
 	o := trustSkills(options(t, model))
@@ -75,6 +76,7 @@ func TestASkillThePersonInvokesIsReadForThem(t *testing.T) {
 // A project's skill is the repository's text: listed as untrusted, sent
 // marked so, and it grants nothing even under --trust-skills.
 func TestAProjectsSkillInvokedIsUntrustedAndGrantsNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &scripted{calls: [][2]string{{"bash", `{"command":"echo hello"}`}}}
 	o := trustSkills(options(t, model))

@@ -13,6 +13,7 @@ import (
 // its messages are sent marked as the server's prompt and untrusted,
 // never as the person's words (#176).
 func TestAnMCPPromptIsSentAsTheServers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.MCP = []MCPServer{{Name: "team", Command: testServer()}}

@@ -107,6 +107,7 @@ func TestAServersWorkspaceBesideTheSessions(t *testing.T) {
 // what the server keeps. So are one that offers
 // no servers and one that is the session's own workspace.
 func TestAServersWorkspaceIsRefused(t *testing.T) {
+	t.Parallel()
 	offered := func(t *testing.T, scopes ...remote.Scope) remote.Workspace {
 		return serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), scopes...)
 	}
@@ -239,6 +240,7 @@ func TestAServersWorkspaceThatDrops(t *testing.T) {
 // client reports (config.ServersAlone): a workspace that is not served
 // reports none, and is refused even when it offers servers.
 func TestAServersWorkspaceThatIsNotServedIsRefused(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	local, err := workspace.NewLocal(t.TempDir(), nil)
 	if err != nil {
@@ -288,6 +290,7 @@ func (namedOffer) StartServer(context.Context, string, io.Writer) (workspace.Pro
 // own: "u_" would have tools mcp__u___<tool>, which a rule for unit u's
 // mcp__u__* would take.
 func TestAnOfferedNameThatIsNoServersIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"u_", "U", "a__b", ""} {
 		o := options(t, &scripted{})
 		local, err := workspace.NewLocal(o.Dir, nil)
@@ -369,6 +372,7 @@ func serversFileNamed(t *testing.T, name string) string {
 // in name order; a server name both offer is renamed for one, and one
 // workspace given twice and a name that is no DNS label are refused.
 func TestSeveralServersWorkspaces(t *testing.T) {
+	t.Parallel()
 	offered := func(t *testing.T, name string) remote.Workspace {
 		return serveWS(t, offeringOf(t, t.TempDir(), serversFileNamed(t, name)), remote.ScopeServers)
 	}

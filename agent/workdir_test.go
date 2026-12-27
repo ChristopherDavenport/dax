@@ -17,6 +17,7 @@ import (
 // commands start there, its instructions say so, and the file it writes lands
 // in the directory. It is focus, not isolation: the same workspace.
 func TestAPeerWithAWorkdirWorksFromIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &twoModels{
 		parent: scripted{calls: askPeer("write the file", map[string]any{"workdir": "sub"})},
@@ -83,6 +84,7 @@ func (m *instructionsSeen) CreateStream(ctx context.Context, req openresponses.R
 // sub/locked/** refuses the write of locked/a.txt by a peer working from sub,
 // and the same relative path from the workspace's root is another file.
 func TestARulesPathAppliesToAPeersRelativePathInItsWorkdir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	run := func(t *testing.T, args map[string]any) (*twoModels, Options) {
 		model := &twoModels{
@@ -123,6 +125,7 @@ func TestARulesPathAppliesToAPeersRelativePathInItsWorkdir(t *testing.T) {
 // A workdir that is not a directory of the workspace is refused, naming why,
 // and creates no peer.
 func TestAPeerIsRefusedAWorkdirOutsideOrMissingOrAFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, workdir, want string
@@ -156,6 +159,7 @@ func TestAPeerIsRefusedAWorkdirOutsideOrMissingOrAFile(t *testing.T) {
 // The workdir is the workspace's: through an executor the peer works from a
 // directory of the workspace the executor serves, not of this machine's.
 func TestAPeerWithAWorkdirOverAnExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "sub", "keep"), "")
@@ -207,6 +211,7 @@ func (m *roleModel) CreateStream(ctx context.Context, req openresponses.Request,
 // A peer that creates a peer with a workdir names it relative to its own, and
 // one that names none works from its creator's.
 func TestAPeersPeerWorksFromItsCreatorsWorkdirOrOneRelativeToIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, inner string
@@ -267,6 +272,7 @@ func (m *inputsSeen) CreateStream(ctx context.Context, req openresponses.Request
 // root down to it as a session started there would be, and a relative path it
 // touches brings the nearer ones, resolved against its directory.
 func TestAPeersWorkdirGetsItsAgentsMDAndItsRelativePathsBringTheNearerOnes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &twoModels{
 		parent: scripted{calls: askPeer("look", map[string]any{"workdir": "sub"})},

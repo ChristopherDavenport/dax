@@ -22,6 +22,7 @@ import (
 // permission a run stops on and the question a peer's call asks
 // while it runs, and the work both were about is done.
 func TestAControllerHoldingOnlyTheControlDrivesASession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &twoModels{
 		parent: scripted{calls: append([][2]string{{"bash", `{"command":"touch by-parent"}`}}, askPeer("look around")...)},

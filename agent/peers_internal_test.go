@@ -16,6 +16,7 @@ import (
 // A reply that came before the last view went stands; only a question
 // given up for want of a view is nobody's to answer.
 func TestAReplyBeforeTheLastViewWentStands(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(errNoOne)
 	accept := agenttool.Answer{Action: agenttool.ActionAccept}
@@ -36,6 +37,7 @@ func TestAReplyBeforeTheLastViewWentStands(t *testing.T) {
 // session's recorder, and a caller's configuration, a copy of the
 // session's, must not carry that.
 func TestACallersLateResultIsQueuedInItsOwnSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}

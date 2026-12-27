@@ -193,6 +193,7 @@ func TestMCPToolsAreNamedMcpServerTool(t *testing.T) {
 }
 
 func TestMCPNamesAreChecked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)
@@ -483,6 +484,7 @@ func (s *syncBuffer) String() string {
 // An MCP server's command line is split as the executor's and the key
 // command's are: quotes keep a space in a word, nothing is expanded.
 func TestAnMCPServersCommandIsSplitAsAShellSplitsWords(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want []string

@@ -23,6 +23,7 @@ import (
 // as one a command starts is; nothing listening there is an error that says
 // so.
 func TestURLWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	b := newRemoteBox(t)

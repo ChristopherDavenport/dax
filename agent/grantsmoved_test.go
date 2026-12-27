@@ -12,6 +12,7 @@ import (
 // A name means another server now when the record does not show it for that
 // server, offered or configured.
 func TestMovedNames(t *testing.T) {
+	t.Parallel()
 	offered := func(from, name, final string) offeredName { return offeredName{offeredKey{from, name}, final} }
 	config := []MCPServer{{Name: "gh"}, {Name: "mine"}}
 	was := []ServersBeside{{Name: "s", Servers: []string{"gh"}}}

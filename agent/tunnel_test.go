@@ -31,6 +31,7 @@ import (
 // and the record names the workspace by the tunnel's ref, never the
 // token, by which dax sessions list finds it without dialing or listening.
 func TestASessionThroughAHub(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	servedDir := t.TempDir()
 	write(t, filepath.Join(servedDir, "README.md"), "# served\n")

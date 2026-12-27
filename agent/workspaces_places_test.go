@@ -57,6 +57,7 @@ func TestAWorkspacesPropertiesCannotBeForged(t *testing.T) {
 // A box's unit runs in a container of its own, so it is a workspace of its
 // own; a server another workspace offers runs in that workspace.
 func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
+	t.Parallel()
 	place := madePlace(nil)
 	const shares = "A path in one workspace may mean nothing in another: send content, not paths."
 	for _, c := range []struct {
@@ -121,6 +122,7 @@ func TestABoxsUnitIsAWorkspaceOfItsOwn(t *testing.T) {
 // The words a question starts with are dax's, and another agent's cannot
 // pass for them.
 func TestAQuestionSaysWhereItsCallActsFirst(t *testing.T) {
+	t.Parallel()
 	o := overExecutor(t, &scripted{}, boxExecutor(t))
 	two, err := New(t.Context(), o)
 	if err != nil {

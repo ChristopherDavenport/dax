@@ -16,6 +16,7 @@ import (
 // a command, and the output is not the person's words, which a fold
 // keeps (#169, #183).
 func TestAUserCommandReachesTheModelWithTheNextPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &seeing{}
 	o := options(t, m)
@@ -77,6 +78,7 @@ func TestAUserCommandReachesTheModelWithTheNextPrompt(t *testing.T) {
 // cut short with its own status (agentworkspace v0.0.12's
 // ErrCutShort), which reaches the model and the record, not 0.
 func TestAUserCommandCutShortKeepsItsStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &seeing{})
 	s, err := New(ctx, o)

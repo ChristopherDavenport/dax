@@ -21,6 +21,7 @@ import (
 // find no such task, and the person's do the same with a caller's. They
 // reached each other's until the registry kept the callers apart.
 func TestACallerAndThePersonCannotReachEachOthersTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	board := &jobBoard{jobs: map[string]chan struct{}{}}
 	model := &heard{}
@@ -92,6 +93,7 @@ func TestACallerAndThePersonCannotReachEachOthersTasks(t *testing.T) {
 // is found where the tool's server outlives the session, an executor the
 // caller keeps: a local session's server ends with the session.
 func TestAResumedSessionListsATaskTakenUpAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	board := &jobBoard{jobs: map[string]chan struct{}{}}
 	ex := inMemoryExecutor(t, Workspace{}, inMemoryServe(), func(toolset.Env) (toolset.Set, error) {

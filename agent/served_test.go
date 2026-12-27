@@ -217,6 +217,7 @@ func TestAServedWorkspaceWithoutExec(t *testing.T) {
 // the session, saying why, where your own still runs here; and a trust
 // given while they ran there does not hold for running here.
 func TestAProjectsServersDoNotMoveHere(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	local, err := workspace.NewLocal(dir, nil)

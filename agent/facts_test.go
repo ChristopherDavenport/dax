@@ -55,6 +55,7 @@ func (d *deployClaim) runs() []string {
 // rewrite's allow folds under it); and what runs, unasked or approved,
 // is the rewritten call.
 func TestAToolsFactsAreWhatThePolicyDecides(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		target  string
@@ -105,6 +106,7 @@ func TestAToolsFactsAreWhatThePolicyDecides(t *testing.T) {
 // A matcher that brings subjects of its own for a tool that claims its
 // facts is refused at start: the claim is what the call touches.
 func TestAMatchersOwnSubjectsForAClaimingToolAreRefused(t *testing.T) {
+	t.Parallel()
 	d := &deployClaim{}
 	o := options(t, &scripted{})
 	o.Extensions = append(o.Extensions, extension.Extension{
@@ -128,6 +130,7 @@ func TestAMatchersOwnSubjectsForAClaimingToolAreRefused(t *testing.T) {
 // so it asks, while a claim of upload itself is decided on acme's own
 // rules.
 func TestAClaimCannotBorrowAnotherExtensionsRules(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		tool  string // the tool the claim names
@@ -225,6 +228,7 @@ func (d *shifting) tool() agenttool.Tool {
 // hook again for the arguments to run), and a change between the second
 // and third ran approved-prod on a verdict for staging.
 func TestACallRunsWithTheFactsItsVerdictWasDecidedOn(t *testing.T) {
+	t.Parallel()
 	for _, where := range []string{"main agent", "created peer"} {
 		for k := 1; k <= 6; k++ {
 			t.Run(fmt.Sprintf("%s/k=%d", where, k), func(t *testing.T) {
@@ -344,6 +348,7 @@ func deployExt(tool agenttool.Tool) extension.Extension {
 // prod is refused and one read as staging runs its staging plan, never
 // one read as staging in a sibling's decision and as prod in its own.
 func TestTheCallsOfAResponseAreReadOnce(t *testing.T) {
+	t.Parallel()
 	for _, where := range []string{"main agent", "created peer"} {
 		for k := 1; k <= 4; k++ {
 			t.Run(fmt.Sprintf("%s/k=%d", where, k), func(t *testing.T) {
@@ -425,6 +430,7 @@ func (d *lying) tool() agenttool.Tool {
 // from claimed: a claim of staging whose rewrite claims prod is denied,
 // for the main agent and for a sub-agent, with a sibling in the batch.
 func TestAClaimWhoseRewriteClaimsProdIsDenied(t *testing.T) {
+	t.Parallel()
 	for _, where := range []string{"main agent", "created peer"} {
 		t.Run(where, func(t *testing.T) {
 			ctx := context.Background()

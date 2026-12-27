@@ -112,6 +112,7 @@ const (
 // With tools on two machines the prompt says which acts where; with one it
 // is what it was.
 func TestTheWorkspacesSection(t *testing.T) {
+	t.Parallel()
 	lint := MCPServer{Name: "lint", Command: testServer()}
 	gh := MCPServer{Name: "gh", Command: testServer(), Host: true}
 	const apart = "Each tool acts in the workspace that lists it.\nWorkspaces do not share files: send content, not paths."
@@ -299,6 +300,7 @@ func (w describedWS) Root() string                     { return w.d.Root }
 // A server added in the session leaves the prompt as it was, and the model
 // is told where its tools act once there are two workspaces.
 func TestAnAddedServersWorkspaceIsToldInAMessage(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		opts   func(t *testing.T, m openresponses.Streamer) Options
@@ -362,6 +364,7 @@ func TestAnAddedServersWorkspaceIsToldInAMessage(t *testing.T) {
 // With two or more workspaces a permission question names, first, the one
 // the call acts in, the working one's too.
 func TestAPermissionNamesTheWorkspace(t *testing.T) {
+	t.Parallel()
 	calls := [][2]string{{"bash", `{"command":"make deploy"}`}, {"memory_save", `{"scope":"user","name":"a","description":"d","content":"c"}`}}
 	for _, c := range []struct {
 		name         string
@@ -409,6 +412,7 @@ func TestAPermissionNamesTheWorkspace(t *testing.T) {
 // A created peer is told of the tools it is offered, and an A2A caller of none it may
 // not call.
 func TestEachAgentsWorkspacesAreItsTools(t *testing.T) {
+	t.Parallel()
 	lint := MCPServer{Name: "lint", Command: testServer()}
 	o := overExecutor(t, &scripted{}, boxExecutor(t))
 	o.MCP = []MCPServer{lint}
@@ -455,6 +459,7 @@ func TestEachAgentsWorkspacesAreItsTools(t *testing.T) {
 
 // A created peer's requests carry the section of its own tools.
 func TestACreatedPeerReadsItsWorkspaces(t *testing.T) {
+	t.Parallel()
 	model := &taskModels{parent: scripted{calls: askPeer("look")}}
 	o := withAgents(overExecutor(t, model, boxExecutor(t)), "")
 	s, err := New(t.Context(), o)
@@ -480,6 +485,7 @@ func TestACreatedPeerReadsItsWorkspaces(t *testing.T) {
 }
 
 func TestAWorkspaceNameOrAMachineToolThatIsWrongFailsNew(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(*Options){
 		"a name out of the alphabet": func(o *Options) { o.WorkspaceName = "my laptop" },
 		"a machine tool not owned": func(o *Options) {
@@ -499,6 +505,7 @@ func TestAWorkspaceNameOrAMachineToolThatIsWrongFailsNew(t *testing.T) {
 
 // Families are shortened only where every tool with the prefix acts there.
 func TestFamiliesOfTools(t *testing.T) {
+	t.Parallel()
 	all := func(string) bool { return true }
 	for _, c := range []struct {
 		in   []string

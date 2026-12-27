@@ -15,6 +15,7 @@ import (
 // /mcp add of the name with another command does not inherit it, and the
 // same server added back has it again. A bash grant is untouched.
 func TestASessionGrantIsItsServersAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	command := testServer()
 	calls := [][2]string{{"bash", `{"command":"echo hello"}`}, {"mcp__p__ping", `{}`}}
@@ -67,6 +68,7 @@ func TestASessionGrantIsItsServersAlone(t *testing.T) {
 // alone, as the record names it, and /resume keeps one of a server /mcp
 // add started.
 func TestASessionGrantResumesWithItsServerAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	command := testServer()
 	project := func(command string) []MCPServer {
@@ -261,6 +263,7 @@ func TestASessionGrantWaitsForItsServer(t *testing.T) {
 
 // A sub-agent's own grant is its server's alone too.
 func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -310,6 +313,7 @@ func TestASubagentsOwnGrantIsItsServersAlone(t *testing.T) {
 // session alone: a resume, where another such server may have the name,
 // asks again.
 func TestAnUnidentifiedServersGrantIsNotResumed(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
 		Command: workspace.Command{Args: testServerArgv()}}})

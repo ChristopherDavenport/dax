@@ -15,6 +15,7 @@ import (
 // untrusted, so the record never reads it as the person's words
 // (#168).
 func TestAPromptTemplateIsSentAndRecordedAsComposed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	write(t, filepath.Join(o.UserDir, "prompts", "review.md"), "Review $ARGUMENTS for races; start with $1.\n")

@@ -25,6 +25,7 @@ func unrenamed(names ...string) []offeredName {
 }
 
 func TestFinalNames(t *testing.T) {
+	t.Parallel()
 	ws := func(names ...string) offeredList { return offeredList{from: "", by: "the workspace", names: names} }
 	from := func(f string, names ...string) offeredList {
 		return offeredList{from: f, by: "the servers workspace " + f, names: names}
@@ -177,6 +178,7 @@ func TestFinalNames(t *testing.T) {
 // The header holds every offered server's names, renamed or not, and
 // nothing for a session offered none.
 func TestServerNamesRecord(t *testing.T) {
+	t.Parallel()
 	if raw := serverNamesRecord(nil); raw != nil {
 		t.Errorf("no server offered, recorded %s", raw)
 	}
@@ -204,6 +206,7 @@ func TestServerNamesRecord(t *testing.T) {
 // names them the same when the clash is gone, and is refused when a
 // configured server has taken a recorded name.
 func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	o.TrustMCP = true
 	o.Workspace = serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeRead, remote.ScopeWrite, remote.ScopeExec, remote.ScopeServers)
@@ -316,6 +319,7 @@ func TestAClashRenamesAnOfferedServerAndAResumeKeepsItsName(t *testing.T) {
 // map, which the next resume goes by; one that decides nothing new writes
 // nothing.
 func TestAResumeRecordsTheNamesItDecides(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	o.TrustMCP = true
 	one := serveWS(t, offeringOf(t, t.TempDir(), serversFile(t)), remote.ScopeServers)

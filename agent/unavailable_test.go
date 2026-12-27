@@ -120,6 +120,7 @@ func lineWith(text, sub string) string {
 // What a program says the session could not have is one line each, once, however it is
 // named twice, cleaned of control and bidirectional characters and capped.
 func TestUnavailableProvidersAreLinesOfTheStatement(t *testing.T) {
+	t.Parallel()
 	model := &watchedModel{}
 	o := options(t, model)
 	o.Unavailable = []Unavailable{
@@ -209,6 +210,7 @@ func TestAnMCPServerThatIsGoneIsOneEventNotOnePerCall(t *testing.T) {
 
 // The dropped connection to the workspace is told once, whatever more calls fail.
 func TestAnExecutorThatIsGoneIsOneEventNotOnePerCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
 	if err != nil {
@@ -267,6 +269,7 @@ func TestAnExecutorThatIsGoneIsOneEventNotOnePerCall(t *testing.T) {
 // The frame of a notice is every event's: its header names dax and the provider,
 // with no ID, and the sentence is between the markers.
 func TestAProviderNoticeIsFramedAsAnEvent(t *testing.T) {
+	t.Parallel()
 	s := &Session{}
 	data, _ := json.Marshal(map[string]string{"provider": "MCP server srv", "words": "MCP server srv " + wordsRestarted})
 	item, err := s.frameEvent(agentturn.DeliveredEvent{
@@ -312,6 +315,7 @@ func TestAProvidersWordsAreQuotedAndRedacted(t *testing.T) {
 // The part is true at any time: a loss adds the line, a recovery takes it away; a
 // skipped server added later loses its line.
 func TestTheLineFollowsTheProvider(t *testing.T) {
+	t.Parallel()
 	s := &Session{providers: &providerNotices{}}
 	s.mcpNotice("srv", false)
 	if got := s.unavail.text(); got != "Not available:\n  mcp srv: ended and could not be started again" {
@@ -339,6 +343,7 @@ func TestTheLineFollowsTheProvider(t *testing.T) {
 // At most three notices of one provider, the third says it is the last; and a changed
 // executor is told once, for good.
 func TestNoticesOfOneProviderAreCapped(t *testing.T) {
+	t.Parallel()
 	s := &Session{providers: &providerNotices{}}
 	for i := 0; i < 6; i++ {
 		s.mcpNotice("flap", true)
@@ -360,6 +365,7 @@ func TestNoticesOfOneProviderAreCapped(t *testing.T) {
 
 // The notices' watch starts at a run's start with a run in progress without deadlock.
 func TestTheWatchStartsWhileARunIsInProgress(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir, command := restartable(t, "where")
 	model := &watchedModel{}

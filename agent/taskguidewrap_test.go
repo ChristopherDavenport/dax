@@ -18,6 +18,7 @@ import (
 // back a task and does not name it, after its text or its parts, and
 // leaves every other result, and an error, as they are.
 func TestTheTaskGuideTellsTheModelOfATaskItWasNotTold(t *testing.T) {
+	t.Parallel()
 	guide := taskguide.Started("The work of slow", "t-1")
 	task := jobTask{id: "t-1", done: make(chan struct{})}
 	withTask := func(r agenttool.Result) agenttool.Result { r.Task = task; return r }
@@ -72,6 +73,7 @@ func TestTheTaskGuideTellsTheModelOfATaskItWasNotTold(t *testing.T) {
 // A task ID a remote server chose is quoted in the guidance, and a text
 // that names it quoted is not told it again.
 func TestTheTaskGuideQuotesARemotesID(t *testing.T) {
+	t.Parallel()
 	task := jobTask{id: hostileID, done: make(chan struct{})}
 	run := func(said string) string {
 		inner := agenttool.NewFunc("slow", "A slow tool.", nil, func(context.Context, agenttool.Call) (agenttool.Result, error) {

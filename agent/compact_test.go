@@ -42,6 +42,7 @@ func (m *folds) CreateStream(ctx context.Context, req openresponses.Request, sin
 // instructions given for that fold alone, and the fold is noted and
 // recorded as any other (#165).
 func TestCompactFoldsTheNextRequestWithItsInstructions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &folds{}
 	o := options(t, model)
@@ -82,6 +83,7 @@ func TestCompactFoldsTheNextRequestWithItsInstructions(t *testing.T) {
 // With compaction off there is nothing to fold with, which Compact
 // says rather than doing nothing.
 func TestCompactWithoutCompactionIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)
@@ -113,6 +115,7 @@ func (m *pausing) CreateStream(ctx context.Context, req openresponses.Request, s
 // Compact waits for the run: the kit's next request of any agent
 // would take the fold, a sub-agent's among them (review L4).
 func TestCompactWaitsForTheRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := &pausing{in: make(chan struct{}), out: make(chan struct{})}
 	o := options(t, m)

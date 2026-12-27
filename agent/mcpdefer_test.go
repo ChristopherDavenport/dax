@@ -26,6 +26,7 @@ func sized(name string, n int) agenttool.Tool {
 // says, whatever its size; the answer is kept for the session; and
 // nothing but an MCP server is ever held.
 func TestDeferMCPDecidesBySizeUnlessTheConfigSays(t *testing.T) {
+	t.Parallel()
 	yes, no := true, false
 	s := &Session{servers: []MCPServerInfo{
 		{Name: "small"}, {Name: "big"}, {Name: "bigoff", deferSet: &no}, {Name: "smallon", deferSet: &yes},
@@ -85,6 +86,7 @@ func (m *requestLog) CreateStream(ctx context.Context, req openresponses.Request
 // tool's call is still decided by the policy, which asks. Info and the
 // listings say which servers are held and what is loaded.
 func TestADeferredServersToolIsLoadedAndStillAsks(t *testing.T) {
+	t.Parallel()
 	yes := true
 	model := &requestLog{scripted: &scripted{calls: [][2]string{
 		{agentkit.ToolSearchTool, `{"query":"select:mcp__held__where"}`},
@@ -151,6 +153,7 @@ func TestADeferredServersToolIsLoadedAndStillAsks(t *testing.T) {
 // before the first prompt, and the first request carries it after
 // tool_search.
 func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	yes := true
 	model := &requestLog{scripted: &scripted{calls: [][2]string{
@@ -220,6 +223,7 @@ func TestALoadBeforeAStopIsKeptOnResume(t *testing.T) {
 // conversation's own tool list, which a load would have changed, stays
 // as it was.
 func TestADeferredServersToolIsGivenToASubagentUnloaded(t *testing.T) {
+	t.Parallel()
 	yes := true
 	parent := &requestLog{scripted: &scripted{calls: askPeer("find where it runs", map[string]any{"tools": []string{"read", "mcp__held__where"}})}}
 	model := &taskModels{child: scripted{calls: [][2]string{{"mcp__held__where", `{}`}}}}

@@ -312,6 +312,7 @@ func checkAsked(t *testing.T, asked []agentturn.Question) {
 // Mid-call and from a task, the person's yes, no and dismissal reach the
 // server, and the model is shown neither the address nor the server's words.
 func TestAURLQuestionIsAskedOfThePerson(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"mcp__ci__ask", "mcp__ci__deploy"} {
 		for _, action := range []agenttool.Action{agenttool.ActionAccept, agenttool.ActionDecline, agenttool.ActionCancel} {
 			t.Run(tool+" "+string(action), func(t *testing.T) {
@@ -339,6 +340,7 @@ func TestAURLQuestionIsAskedOfThePerson(t *testing.T) {
 // A server before 2026-07-28 asks in the middle of the call, over its
 // session, and its question is the person's too.
 func TestAURLQuestionOfAnOlderConnection(t *testing.T) {
+	t.Parallel()
 	older := serveHTTP(t, pageServer(t, pageURL), false)
 	r := newPageRig(t, pageURL, func(o *Options) { o.MCP = []MCPServer{{Name: "ci", URL: older}} })
 	defer r.answer(agenttool.ActionAccept)()
@@ -352,6 +354,7 @@ func TestAURLQuestionOfAnOlderConnection(t *testing.T) {
 // With nobody there, or under -p whatever its input says, the question is
 // cancelled at once and the person told in a line.
 func TestAURLQuestionNobodyCanAnswer(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"mcp__ci__ask", "mcp__ci__deploy"} {
 		for _, oneShot := range []bool{false, true} {
 			// A task's question waits for a front that may yet come.
@@ -385,6 +388,7 @@ func TestAURLQuestionNobodyCanAnswer(t *testing.T) {
 // meanwhile the tasks tool shows the model neither the address nor the words;
 // a front that comes is asked.
 func TestAHeldTasksURLQuestionWaits(t *testing.T) {
+	t.Parallel()
 	r := newPageRig(t, pageURL, nil)
 	r.run(t, "mcp__ci__deploy")
 	for deadline := time.Now().Add(15 * time.Second); len(r.asks(t)) == 0; time.Sleep(10 * time.Millisecond) {
@@ -412,6 +416,7 @@ func TestAHeldTasksURLQuestionWaits(t *testing.T) {
 // Nothing that answers a permission answers a URL question: not the mode
 // that asks nothing, nor an allow rule of the tool.
 func TestNoModeOrRuleAnswersAURLQuestion(t *testing.T) {
+	t.Parallel()
 	loose := func(o *Options) {
 		o.Policy = &policy.Settings{Builtin: true, Fallback: "ask", Mode: policy.ModeBypass, User: policy.Rules{Allow: []string{"mcp__ci__ask"}}}
 	}
@@ -439,6 +444,7 @@ const pageNoteTyped = "use the work account"
 // A note typed with the answer goes to the server, and to the model in the
 // person's words.
 func TestANoteWithAPageAnswerReachesTheServerAndTheModel(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"mcp__ci__ask", "mcp__ci__deploy"} {
 		t.Run(tool, func(t *testing.T) {
 			r := newPageRig(t, pageURL, nil)
@@ -463,6 +469,7 @@ func TestANoteWithAPageAnswerReachesTheServerAndTheModel(t *testing.T) {
 
 // An address that is not what it looks like is shown to nobody.
 func TestAnOddAddressIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newPageRig(t, "https://bank.example.com@evil.example.net/SECRETSTATE", nil)
 	defer r.answer(agenttool.ActionAccept)()
 	r.run(t, "mcp__ci__ask")
@@ -478,6 +485,7 @@ func TestAnOddAddressIsRefused(t *testing.T) {
 }
 
 func TestOddAddress(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ address, why string }{
 		{"https://example.com/auth?a=1&b=%20#frag", ""},
 		{"http://localhost:8080/a", ""},
@@ -537,6 +545,7 @@ func fromCI(ctx context.Context, s *Session) context.Context {
 // Only a server the person set up may ask for a page. A made workspace's may
 // not: its tools act where the model's commands do.
 func TestAMadeWorkspaceIsShownNoPage(t *testing.T) {
+	t.Parallel()
 	r := &pageRig{model: &pager{}, log: &notes{}}
 	o := options(t, r.model)
 	o.Log = r.log.log
@@ -596,6 +605,7 @@ func addPageTool(srv *mcp.Server) {
 // The servers the person set up beside their config's URLs may ask too:
 // /mcp add's, and those a workspace offers, a servers workspace's among them.
 func TestThePersonsOtherServersMayAskForAPage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, tool string
 		placed     Placement
@@ -662,6 +672,7 @@ func signSet(toolset.Env) (toolset.Set, error) {
 // Nor may the executor, where the model's own commands run: its tool's
 // question crosses the connection and is cancelled there.
 func TestTheExecutorIsShownNoPage(t *testing.T) {
+	t.Parallel()
 	ex := inMemoryExecutor(t, Workspace{}, inMemoryServe(), signSet)
 	r := &pageRig{model: &pager{}, log: &notes{}}
 	o := offeredOptions(t, r.model, ex)
@@ -687,6 +698,7 @@ func TestTheExecutorIsShownNoPage(t *testing.T) {
 
 // A question whose tool is not known is nobody's server's.
 func TestAPageWithNoKnownToolIsCancelled(t *testing.T) {
+	t.Parallel()
 	s, asked, closed := waitingSession(t)
 	defer s.Answering()()
 	defer s.Subscribe(follow(asked, closed))()
@@ -705,6 +717,7 @@ func TestAPageWithNoKnownToolIsCancelled(t *testing.T) {
 // An outside A2A caller's question is cancelled, a view attached or not,
 // mid-call or from a task.
 func TestAnA2ACallersURLQuestionIsCancelled(t *testing.T) {
+	t.Parallel()
 	s, asked, closed := waitingSession(t)
 	defer s.Answering()()
 	defer s.SubscribeView(follow(asked, closed))()
@@ -720,6 +733,7 @@ func TestAnA2ACallersURLQuestionIsCancelled(t *testing.T) {
 
 // What the server wrote stays its own, on one line and short, after dax's.
 func TestAURLQuestionsWordsAreTheServers(t *testing.T) {
+	t.Parallel()
 	s, asked, closed := waitingSession(t)
 	defer s.Answering()()
 	defer s.Subscribe(follow(asked, closed))()

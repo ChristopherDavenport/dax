@@ -92,6 +92,7 @@ func TestAServerThatCannotStartIsSkipped(t *testing.T) {
 
 // What is refused before anything starts still ends the session.
 func TestARefusedServerStillEndsTheSession(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	o.MCP = []MCPServer{{Name: "p", Command: "x", SecretEnv: []string{"S"}}}
 	if s, err := New(t.Context(), o); err == nil {

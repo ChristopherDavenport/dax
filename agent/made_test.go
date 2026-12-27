@@ -422,6 +422,7 @@ func TestAResumeDropsAMadeWorkspacesGrants(t *testing.T) {
 // A peer's call makes the grant under the conversation's scope, not its own, so the main
 // agent's calls, and every peer's, have it.
 func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -446,6 +447,7 @@ func TestAGrantIsTheConversationsWhoeverAsked(t *testing.T) {
 // A peer that makes one, from its own run: the grant is the conversation's, so the main
 // agent's call of the workspace's tool runs unasked.
 func TestAPeersCreateGrantsTheConversation(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	parent := scripted{calls: append(askPeer("make it", map[string]any{"tools": []string{"make_ws"}}), [2]string{"mcp__w__bash", `{}`})}
 	// The main agent calls the made tool once its peer has answered.
@@ -476,6 +478,7 @@ func TestAPeersCreateGrantsTheConversation(t *testing.T) {
 // An A2A caller is not offered a made workspace's tool, from before its place is made, and
 // a call of one is refused.
 func TestAnA2ACallerHasNoMadeWorkspacesTool(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	model := &requestLog{scripted: &scripted{calls: [][2]string{{"mcp__early__bash", `{}`}, {"mcp__late__bash", `{}`}}}}
 	o := options(t, model)
@@ -556,6 +559,7 @@ func TestAnA2ACallerHasNoMadeWorkspacesTool(t *testing.T) {
 // A made workspace is in no list of workspaces, and nothing says where its tools act,
 // this machine least of all.
 func TestNothingSaysWhereAMadeWorkspaceActs(t *testing.T) {
+	t.Parallel()
 	ex, _ := newRemoteBox(t).dial(t)
 	s := newSession(t, remoteOptions(t, &scripted{}, ex))
 	if s.spaces == nil || s.spaces.section == "" {
@@ -591,6 +595,7 @@ func (noConnection) Connect(context.Context) (mcp.Connection, error) {
 
 // A join that fails leaves no server, no grant and the name free.
 func TestAFailedJoinLeavesNothing(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -638,6 +643,7 @@ func TestAFailedJoinLeavesNothing(t *testing.T) {
 // A joined workspace is found as it was made until it is closing, which names those
 // working in it, each once, and gives their tools.
 func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	s := newSession(t, options(t, &scripted{}))
 	spaces := (&sessionEnv{s: s}).Workspaces()
@@ -680,6 +686,7 @@ func TestAJoinedWorkspaceKeepsWhoWorksInIt(t *testing.T) {
 // The connection's own options go before the session's: what they ask of the server is
 // sent, and the session's MCP Tasks are not lost to it.
 func TestAMadeWorkspacesOptionsKeepTasks(t *testing.T) {
+	t.Parallel()
 	f := &fakeWorkspace{}
 	o := options(t, &scripted{})
 	s := newSession(t, o)
@@ -708,6 +715,7 @@ func TestAMadeWorkspacesOptionsKeepTasks(t *testing.T) {
 // A peer is given a tool of a server added after the conversation has had a turn, which
 // no resolve of the kit's outside a run has listed yet.
 func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, tool string
 		add        func(*testing.T, *Session)
@@ -742,6 +750,7 @@ func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
 
 // A removed server's tool is found no more, though it was found before.
 func TestARemovedServersToolIsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newSession(t, options(t, &scripted{}))
 	env := &sessionEnv{s: s}
 	join(t, s, (&fakeWorkspace{}).spec(t, "w", "p1"))
@@ -759,6 +768,7 @@ func TestARemovedServersToolIsNotFound(t *testing.T) {
 // The listing of held-back tools goes to every conversation, so a session that serves A2A
 // callers holds back none of a made workspace's; any other session decides by their size.
 func TestAMadeWorkspacesToolsAreHeldBackUnlessCallersAreServed(t *testing.T) {
+	t.Parallel()
 	big := []agenttool.Tool{agenttool.New("mcp__w__bash", strings.Repeat("x", MCPDeferBytes+1),
 		func(context.Context, struct{}) (agenttool.Result, error) { return agenttool.Result{}, nil })}
 	for _, serves := range []bool{false, true} {
@@ -779,6 +789,7 @@ func TestAMadeWorkspacesToolsAreHeldBackUnlessCallersAreServed(t *testing.T) {
 // A held-back tool of a made workspace, in no list the session offers until loaded, is
 // still found by name, which is how the main agent gives the workspace to a peer.
 func TestAHeldBackWorkspaceToolIsFoundByName(t *testing.T) {
+	t.Parallel()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "ws", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "big", Description: strings.Repeat("big. ", MCPDeferBytes/4)},
 		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {

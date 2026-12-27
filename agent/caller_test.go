@@ -14,6 +14,7 @@ import (
 // separator gone when nothing is left, and a request still naming a
 // file of theirs (a guard rewrote the part) refused.
 func TestACallersAgentsMDLeavesOutThePersons(t *testing.T) {
+	t.Parallel()
 	mine := agentsmd.File{Path: "/home/me/.dax/AGENTS.md", Content: "personal\n"}
 	proj := agentsmd.File{Path: "AGENTS.md", Content: "project\n"}
 	both := newCallerMD([]agentsmd.File{mine, proj}, []string{"/home/me/.dax/./AGENTS.md"})

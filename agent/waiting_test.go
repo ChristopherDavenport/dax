@@ -95,6 +95,7 @@ func ended(t *testing.T, got chan answered) answered {
 }
 
 func TestAHeldPermissionIsAskedWhenAFrontStartsAnswering(t *testing.T) {
+	t.Parallel()
 	s, asked, closed := waitingSession(t)
 	defer s.Subscribe(follow(asked, closed))()
 	got := elicitHeld(t.Context(), s)
@@ -121,6 +122,7 @@ func TestAHeldPermissionIsAskedWhenAFrontStartsAnswering(t *testing.T) {
 }
 
 func TestAWithdrawnHeldPermissionStopsWaiting(t *testing.T) {
+	t.Parallel()
 	s, asked, closed := waitingSession(t)
 	defer s.Subscribe(follow(asked, closed))()
 	ctx, withdraw := context.WithCancel(t.Context())
@@ -136,6 +138,7 @@ func TestAWithdrawnHeldPermissionStopsWaiting(t *testing.T) {
 // policy at once, a front answering not being one, and when the last view goes
 // while it is shown, it is closed and cancelled, and no later view is asked it.
 func TestAnA2ACallersHeldPermissionIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
 	s, asked, closed := waitingSession(t)
 	// As dax serve holds it, for as long as the session is served.
 	defer s.Answering()()

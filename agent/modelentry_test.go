@@ -38,6 +38,7 @@ func (w *warnBuf) String() string {
 // records that one in its header, and /new keeps the entry the person
 // switched to by its name, not the first entry with its id.
 func TestTwoEntriesOfOneIDKeepTheirNames(t *testing.T) {
+	t.Parallel()
 	twins := append(catalogue(), ModelEntry{Name: "start-max", Provider: "claude-cli", Model: "echo", Effort: "high"})
 	for _, tc := range []struct {
 		name, start, switchTo, want string

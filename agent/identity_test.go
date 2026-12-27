@@ -43,6 +43,7 @@ func headerOf(t *testing.T, root string, s *Session) (agentsession.Header, strin
 // tools run through an executor the address that reached it, hashed:
 // the command's argv or the URL, never written out.
 func TestTheHeaderRecordsTheWorkspaceAndTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	type made struct {
@@ -140,6 +141,7 @@ func TestTheHeaderRecordsTheWorkspaceAndTheExecutor(t *testing.T) {
 // An address is the same executor however it is spelled where the
 // spelling cannot matter, and another in every other way.
 func TestAnExecutorsAddressIsItsArgvOrItsURL(t *testing.T) {
+	t.Parallel()
 	same := [][2]string{
 		{executorURLID("http://127.0.0.1:7777"), executorURLID("HTTP://127.0.0.1:7777/")},
 		{executorURLID("https://Box.example:7000/mcp"), executorURLID(" https://box.example:7000/mcp ")},
@@ -174,6 +176,7 @@ func TestAnExecutorsAddressIsItsArgvOrItsURL(t *testing.T) {
 // disk hold them: a resume finds them by these. Each is the SHA-256 of the
 // JSON beside it.
 func TestTheRecordedAddressHashesDoNotChange(t *testing.T) {
+	t.Parallel()
 	argv := []string{"ssh", "box", "dax execute"}
 	const endpoint = " HTTPS://Box.Example:7000/ "
 	target, err := connect.ParseSSH("ssh://me@box.example:2222/srv/app/")
@@ -212,6 +215,7 @@ func TestTheRecordedAddressHashesDoNotChange(t *testing.T) {
 // and a session recorded before dax wrote one is this machine's at its
 // cwd.
 func TestAListingKeepsTheSessionsOfItsWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := agentsession.NewMemoryStore()
 	box := workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}
@@ -269,6 +273,7 @@ func TestAListingKeepsTheSessionsOfItsWorkspace(t *testing.T) {
 // directory's place, its sessions, and a container named otherwise. A
 // listing with no ref lists no place.
 func TestAListingKeepsTheBoxPlaceMadeOverItsDir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const placeRoot = "/work"
 	projDir, otherDir := t.TempDir(), t.TempDir()

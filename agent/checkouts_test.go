@@ -12,6 +12,7 @@ import (
 // sequence (an OSC 52 clipboard write, say) reaches it without its ESC or
 // BEL, and the text around it is kept.
 func TestACheckoutProblemIsCleanedBeforeItIsLogged(t *testing.T) {
+	t.Parallel()
 	const osc52 = "\x1b]52;c;ZXZpbA==\x07"
 	cases := []struct {
 		name   string

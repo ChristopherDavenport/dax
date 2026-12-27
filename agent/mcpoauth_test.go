@@ -236,6 +236,7 @@ func TestAnMCPServerSignsInWithOAuth(t *testing.T) {
 // metadata and to the authorization servers that metadata names, and
 // nowhere else; a redirect off them is not followed (#175).
 func TestTheOAuthGuardHoldsDiscoveryToTheNamedServer(t *testing.T) {
+	t.Parallel()
 	var got []string
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		got = append(got, r.URL.Host)
@@ -278,6 +279,7 @@ func TestTheOAuthGuardHoldsDiscoveryToTheNamedServer(t *testing.T) {
 // that is itself on loopback, so a hosted server cannot make dax POST
 // a registration or a code to a local service (#175, review M1).
 func TestARemoteServerCannotNameALoopbackAuthorizationServer(t *testing.T) {
+	t.Parallel()
 	prmNaming := func(as ...string) http.RoundTripper {
 		return roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			body := `{}`
@@ -356,6 +358,7 @@ func TestAServerThatRefusesStreamableHTTPIsReachedOverSSE(t *testing.T) {
 // one path stand in for the two processes, since an flock is held by
 // the open file, not the process (#175, review M2).
 func TestTwoWritersOfTheTokensFileKeepEachOthersGrants(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "dax", "mcp-tokens.json")
 	a, b := &fileTokens{path: path}, &fileTokens{path: path}
@@ -499,6 +502,7 @@ func TestTheClientSecretFromTheEnvironmentIsNotKept(t *testing.T) {
 // the session has opened, so no other process takes it between the
 // registration that names it and the consent (review low 7).
 func TestTheCallbackPortIsHeldFromTheStart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	s := &Session{opts: o}
@@ -534,6 +538,7 @@ func TestTheCallbackPortIsHeldFromTheStart(t *testing.T) {
 // streamable server that answers 400 for a missing credential stays on
 // streamable HTTP (review low 12).
 func TestOnlyAnSSEServerIsMovedToSSE(t *testing.T) {
+	t.Parallel()
 	streamable400 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			http.Error(w, "no", http.StatusMethodNotAllowed)

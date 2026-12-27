@@ -36,6 +36,7 @@ func omittedText(s *Session) string {
 // not read, even when the executor says its workspace is a local
 // directory and names that directory.
 func TestASessionReadsTheProjectThroughTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name string
@@ -121,6 +122,7 @@ func TestASessionReadsTheProjectThroughTheExecutor(t *testing.T) {
 // with a link out of the skills directory (to the workspace's .env,
 // #38), are left out and reported, never read.
 func TestTheExecutorsProjectIsScreened(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string
@@ -175,6 +177,7 @@ func TestTheExecutorsProjectIsScreened(t *testing.T) {
 // it, saying so, rather than leaving the project's AGENTS.md and skills
 // out unsaid.
 func TestAnExecutorWhoseFilesCannotBeReadFailsTheStart(t *testing.T) {
+	t.Parallel()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "AGENTS.md"), "Remote rule.\n")
 	ex, ss := box.dial(t)

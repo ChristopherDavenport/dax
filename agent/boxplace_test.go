@@ -164,6 +164,7 @@ func placeSession(t *testing.T, trust bool, place *workspace.Place, statements m
 // A server whose tools would be named as a unit's is refused, so a rule for
 // a unit's tools is always the unit's.
 func TestAServerCannotTakeAUnitsName(t *testing.T) {
+	t.Parallel()
 	s, _ := placeSession(t, true, nil, nil, []string{"files"}, nil)
 	for _, name := range []string{"files", "files_"} {
 		if _, err := s.AddMCP(context.Background(), name, "server"); err == nil || !strings.Contains(err.Error(), "server files") {

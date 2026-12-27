@@ -69,6 +69,7 @@ func servedTaskID(out string) string {
 // it through the executor, and its end is on the record. The box is an
 // executor served in this process over the connection Remote takes.
 func TestAServedBackgroundTaskIsListedAndCancelledThroughTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	ex, _ := box.dial(t)

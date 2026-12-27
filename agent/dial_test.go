@@ -289,6 +289,7 @@ func remoteOptions(t *testing.T, model openresponses.Streamer, ex *Executor) Opt
 // one, name the executor's workspace, and this directory's AGENTS.md is
 // not read, by the main agent or for the peer.
 func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "notes.txt"), "remote notes\n")
@@ -402,6 +403,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 // question lets its batch go, so the calls after it are read in one
 // batch more.
 func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
+	t.Parallel()
 	reads := [][2]string{{"read", `{"path":"a.txt"}`}, {"read", `{"path":"b.txt"}`}, {"read", `{"path":"c.txt"}`}}
 	asking := append([][2]string{{"read", `{"path":".env"}`}}, reads[1:]...)
 	peer := askPeer("read them")
@@ -451,6 +453,7 @@ func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
 // A file swapped for a link after the decision and before the call is
 // caught where the file is: the executor checks the stamp and refuses.
 func TestASwapBeforeTheCallIsRefusedByTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "notes.txt"), "notes\n")
@@ -487,6 +490,7 @@ func TestASwapBeforeTheCallIsRefusedByTheExecutor(t *testing.T) {
 // update can trail the result, and agenttool's batch executor drops an
 // update that comes after its job's result.
 func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	ex, _ := box.dial(t)
@@ -551,6 +555,7 @@ func TestProgressQuestionsAndReplayCrossFromTheExecutor(t *testing.T) {
 // blocked, the main agent's and a sub-agent's alike, however the policy
 // would have decided it, and nothing runs.
 func TestAnExecutorThatCannotAnswerBlocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
@@ -620,6 +625,7 @@ func TestAnExecutorThatCannotAnswerBlocks(t *testing.T) {
 // configured or added, is not refused: it starts in the executor
 // (TestMCPServersRunInTheExecutor).
 func TestASessionWithAnExecutorRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	for _, tc := range []struct {
@@ -684,6 +690,7 @@ func TestASessionWithAnExecutorRefuses(t *testing.T) {
 // runs is refused, and the refusal names both versions: the coding set
 // is workspace-mcp's standard set, at the version dax was built for.
 func TestAnExecutorsSetAtAnotherVersionIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ws, err := workspace.NewLocal(t.TempDir(), tool.DefaultEnv(nil))
 	if err != nil {
@@ -773,6 +780,7 @@ func TestCommandWorkspaceKeepsTheKeyHere(t *testing.T) {
 // names, credentials included, and PassEnv's; the key's variable never,
 // and naming it in LauncherEnv is refused before anything starts.
 func TestTheLaunchersEnvironment(t *testing.T) {
+	t.Parallel()
 	base := []string{"PATH=/bin", "SSH_AUTH_SOCK=/tmp/agent.sock", "AWS_SESSION_TOKEN=aws", "GITHUB_TOKEN=gh", "MODELKEY=sk", "OPENAI_API_KEY=sk-openai", "PLAIN=p"}
 	for _, tc := range []struct {
 		name string
@@ -894,6 +902,7 @@ exec "$0" ` + testExecutorArg + ` "$1"`
 // or in the executor; its Exec and its processes run in the executor, at
 // its root. Its files are the executor's, read-only.
 func TestTheExecutorsViewReadsStartsAndRunsCommands(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	write(t, filepath.Join(box.dir, "AGENTS.md"), "remote\n")

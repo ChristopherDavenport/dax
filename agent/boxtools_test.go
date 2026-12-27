@@ -171,6 +171,7 @@ func boxSession(t *testing.T, made bool, placeMode workspace.MakeMode, edit func
 // agent's and a sub-agent's, but for what a deny or an ask of the person's or
 // the project's names, and in plan mode; anywhere else nothing changes.
 func TestACloneBoxsToolsRunUnasked(t *testing.T) {
+	t.Parallel()
 	inMode := func(m string) func(*Options) { return func(o *Options) { o.Policy.Mode = m } }
 	// today is what the default mode decides where there is no box.
 	today := map[string]agentturn.ToolAction{
@@ -275,6 +276,7 @@ func TestACloneBoxsToolsRunUnasked(t *testing.T) {
 // An A2A caller's call, and its sub-agent's, is decided in a clone box as it
 // is with no box, in every mode: the box's allow is the person's.
 func TestAnA2ACallerGetsNothingOfTheBoxsAllow(t *testing.T) {
+	t.Parallel()
 	caller := context.WithValue(context.Background(), peerKey{}, "A2A caller alice")
 	for _, builtin := range []bool{true, false} {
 		for _, mode := range policy.Modes {
@@ -297,6 +299,7 @@ func TestAnA2ACallerGetsNothingOfTheBoxsAllow(t *testing.T) {
 // A caller's skill grant of a tool that is not the box's decides as before;
 // one of a box's tool asks in a clone box.
 func TestACallersSkillGrantInACloneBox(t *testing.T) {
+	t.Parallel()
 	ctx := agentpolicy.ContextWithGrantScope(context.WithValue(context.Background(), peerKey{}, "A2A caller alice"), "alice")
 	s, _ := boxSession(t, true, workspace.ModeClone, nil)
 	_, refused := s.Kit.Engine().GrantSet(ctx, agentpolicy.RuleSet{
@@ -317,6 +320,7 @@ func TestACallersSkillGrantInACloneBox(t *testing.T) {
 // A created peer in a clone box, read-only as it is by default, runs a command
 // that writes in the box with nobody asked: only the policy held it to looking.
 func TestACreatedPeerInACloneBoxIsNotAsked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	model := &twoModels{
 		parent: scripted{calls: askPeer("make the file")},
@@ -345,6 +349,7 @@ func TestACreatedPeerInACloneBoxIsNotAsked(t *testing.T) {
 // allows is refused, and the person's own allow still allows. A project's
 // deny tightens the person's ask to the same.
 func TestAFallbackOfDenyHoldsInACloneBox(t *testing.T) {
+	t.Parallel()
 	user, err := config.Parse([]byte(`{"policy":{"fallback":"ask"}}`), "/u/config.json", false)
 	if err != nil {
 		t.Fatal(err)
@@ -381,6 +386,7 @@ func TestAFallbackOfDenyHoldsInACloneBox(t *testing.T) {
 // A peer an A2A caller created is held as the caller is: with no view
 // attached, its command that writes is not run in a clone box, as with no box.
 func TestACallersCreatedPeerInACloneBoxIsNotAllowed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	said := map[bool][]string{}
 	for _, boxed := range []bool{false, true} {
@@ -444,6 +450,7 @@ func TestACallersCreatedPeerInACloneBoxIsNotAllowed(t *testing.T) {
 
 // A box's unit is not the box's own tools: it asks.
 func TestABoxsUnitAsksInACloneBox(t *testing.T) {
+	t.Parallel()
 	place := madePlace(nil)
 	s, counted := placeSession(t, true, &place, map[string]workspace.Place{"files": madePlace(nil)}, []string{"files"}, func(o *Options) {
 		o.Executor.SetPlaceMode(workspace.ModeClone)

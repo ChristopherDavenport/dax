@@ -10,6 +10,7 @@ import (
 // What counts as the person's (extension.Env.PersonPrompts): what is under
 // the person's trigger, and nothing that claims nobody.
 func TestWhatCountsAsThePersons(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		by   agentturn.Trigger
@@ -33,6 +34,7 @@ func TestWhatCountsAsThePersons(t *testing.T) {
 // A command the person runs counts, though its output is queued under no
 // trigger, as words that are not theirs.
 func TestAUserCommandCountsAsThePersons(t *testing.T) {
+	t.Parallel()
 	s, err := New(t.Context(), options(t, &seeing{}))
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,7 @@ import (
 )
 
 func TestGrantsInForce(t *testing.T) {
+	t.Parallel()
 	a := grantServer{Origin: originAdd, Name: "p", Declaration: "a"}
 	b := grantServer{Origin: originAdd, Name: "p", Declaration: "b"}
 	kept := func(allow []string, mcp ...mcpGrant) keptGrants { return keptGrants{allow: allow, mcp: mcp} }
@@ -96,6 +97,7 @@ func (x side) ask(t *testing.T, o Options, tool string, grant GrantKind) (asked,
 // A saved grant holds for its server and no other, whichever of two
 // servers of one name it was given to.
 func TestASavedGrantIsItsServersAlone(t *testing.T) {
+	t.Parallel()
 	command := testServer()
 	configured := func(m MCPServer) side {
 		return side{under: func(o *Options) { o.MCP, o.TrustMCP = []MCPServer{m}, true }}
@@ -154,6 +156,7 @@ func TestASavedGrantIsItsServersAlone(t *testing.T) {
 			x, y side
 		}{{"", c.a, c.b}, {", the other way", c.b, c.a}} {
 			t.Run(c.name+dir.way, func(t *testing.T) {
+				t.Parallel()
 				o := options(t, nil)
 				o.Policy = confirmPolicy(t)
 				const tool = "mcp__p__ping"
@@ -179,6 +182,7 @@ func TestASavedGrantIsItsServersAlone(t *testing.T) {
 // a transport with no address is granted for the session alone, and a
 // server of yours of the same name is neither.
 func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
+	t.Parallel()
 	box := newRemoteBoxOffering(t, []workspace.OfferedServer{{Server: workspace.Server{Name: "p"},
 		Command: workspace.Command{Args: testServerArgv()}}})
 	bare := newRemoteBox(t)
@@ -208,6 +212,7 @@ func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
 		{"an offered server, then a box's unit", one, unit},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			o := remoteOptions(t, &scripted{}, nil)
 			o.Policy = confirmPolicy(t)
 			if asked, always := c.x.ask(t, o, tool, GrantSaved); !asked || !always {
@@ -222,6 +227,7 @@ func TestASavedGrantOfABoxsOrAnExecutorsServer(t *testing.T) {
 		})
 	}
 	t.Run("a program's transport", func(t *testing.T) {
+		t.Parallel()
 		o := remoteOptions(t, &scripted{}, nil)
 		o.Policy = confirmPolicy(t)
 		if asked, always := over("", false).ask(t, o, tool, GrantSaved); !asked || always {
@@ -249,6 +255,7 @@ func savedOf(e *agentpolicy.Engine) []string {
 // Env.Rules hold the grant only while the server it was given to has the
 // name. A bash grant stays throughout.
 func TestSavedGrantsFollowTheServers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	command := testServer()
 	o := options(t, &scripted{calls: [][2]string{{"bash", `{"command":"echo hello"}`}, {"mcp__p__ping", `{}`}}})
@@ -366,6 +373,7 @@ func TestSavedGrantsFollowTheServers(t *testing.T) {
 // held back and asked again, saving one anew takes the old one's place,
 // and its bash rule holds as before.
 func TestAnOlderGrantsFile(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
 	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true}}

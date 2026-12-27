@@ -22,6 +22,7 @@ import (
 // for the user's own, the name and the URL, not the command; for every
 // other declarer, the command, the URL and the placement too.
 func TestADeclaredServersIdentity(t *testing.T) {
+	t.Parallel()
 	user := MCPServer{Name: "p", Command: "srv 1.0", URL: ""}
 	project := MCPServer{Name: "p", Command: "srv 1.0", Project: true}
 	id := func(m MCPServer) grantServer { return declaredServer(m) }
@@ -57,6 +58,7 @@ func TestADeclaredServersIdentity(t *testing.T) {
 // at and its declared name; a box's unit by its name; and one offered over
 // a program's own transport, with no address, by nothing.
 func TestAnOfferedServersIdentity(t *testing.T) {
+	t.Parallel()
 	at := func(from, address string) workspaceServers { return workspaceServers{from: from, address: address} }
 	id := func(o Options, l workspaceServers, name string) *grantServer { return offeredIdentity(o, l, name) }
 	var o Options
@@ -83,6 +85,7 @@ func TestAnOfferedServersIdentity(t *testing.T) {
 }
 
 func TestNamesMCPTool(t *testing.T) {
+	t.Parallel()
 	for rule, want := range map[string]bool{
 		"mcp__p__ping": true, "mcp__p__*": true, "mcp__*": true, "*": true, "m*": true, "mcp__p": true,
 		"bash(rm *)": false, "task": false, "bash(echo mcp__p__x)": false, "read*": false, "peer(mcp__p__x)": false,
@@ -97,6 +100,7 @@ func TestNamesMCPTool(t *testing.T) {
 // place of the one saved by name alone, leaves the other rules in allow,
 // and writes no command or URL.
 func TestTheGrantsFileKeepsTheServer(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "kept", "grants.json")
 	d := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/w"}
 	write(t, file, `{"projects":[{"workspace":{"kind":"local","root":"/w"},"allow":["mcp__p__ping","mcp__p__*","bash(make *)"]}]}`)
@@ -145,6 +149,7 @@ func TestTheGrantsFileKeepsTheServer(t *testing.T) {
 // for the tool of a server dax cannot identify, one a program connects
 // over a transport of its own, which is offered for the session alone.
 func TestAGrantRecordsItsServer(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "ping", Description: "ping"},
@@ -221,6 +226,7 @@ func TestAGrantRecordsItsServer(t *testing.T) {
 // a name another server has, whatever its tools, so the identity kept
 // under the name is that server's, and removing it is what frees it.
 func TestOneNameIsOneConnectedServers(t *testing.T) {
+	t.Parallel()
 	command := testServer()
 	// Another server, with other tools.
 	dir, other := restartable(t, "other")

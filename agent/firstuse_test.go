@@ -138,6 +138,7 @@ func load(ctx context.Context, s *Session, query string) (string, error) {
 // resumed session that loaded one of its tools starts it before the first
 // request.
 func TestAnOfferedServerStartsAtItsFirstUse(t *testing.T) {
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing, [2]string{"mcp__p__ping", `{}`})
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -190,6 +191,7 @@ func TestAnOfferedServerStartsAtItsFirstUse(t *testing.T) {
 // Without tool_search nothing could load a server, and it is connected when
 // the session opens.
 func TestWithoutToolSearchAnOfferedServerIsConnectedAtOpen(t *testing.T) {
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	o.Extensions = o.Extensions[:len(o.Extensions)-1]
 	s, err := New(t.Context(), o)
@@ -204,6 +206,7 @@ func TestWithoutToolSearchAnOfferedServerIsConnectedAtOpen(t *testing.T) {
 
 // Two loads at once start a server once.
 func TestTwoLoadsStartAServerOnce(t *testing.T) {
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -294,6 +297,7 @@ func TestAChangedServerIsNotStarted(t *testing.T) {
 // What is not trusted is never given to the kit: no listing, no load and no
 // resume starts it.
 func TestAnUntrustedServerIsNeverGivenToTheKit(t *testing.T) {
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing)
 	s, err := New(t.Context(), o)
 	if err != nil {
@@ -393,6 +397,7 @@ func TestClosingWhileAServerStarts(t *testing.T) {
 // A resume does not start a server for tools loaded from another that had
 // its name; a load after does.
 func TestAMovedNamesLoadedToolsAreNotStarted(t *testing.T) {
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing)
 	yes := true
 	o.MCP = []MCPServer{{Name: "p", Command: testServer(), Host: true, Defer: &yes}}
@@ -432,6 +437,7 @@ func TestAMovedNamesLoadedToolsAreNotStarted(t *testing.T) {
 // An A2A caller's conversation, attached again, has the servers of its
 // loaded tools started before its run.
 func TestACallersConversationStartsWhatItLoaded(t *testing.T) {
+	t.Parallel()
 	o, ws, model := firstUseOptions(t, loadPing)
 	var id string
 	for i := range 2 {
@@ -461,6 +467,7 @@ func TestACallersConversationStartsWhatItLoaded(t *testing.T) {
 // that does not start, a name it has no tool of, and one the policy leaves
 // out of what is offered are said as such, the last starting nothing.
 func TestAGrantStartsAnOfferedServer(t *testing.T) {
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	parent := &requestLog{scripted: &scripted{calls: askPeer("ping it", map[string]any{"tools": []string{"read", "mcp__p__ping"}})}}
 	child := &taskModels{child: scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}}}
@@ -497,6 +504,7 @@ func TestAGrantStartsAnOfferedServer(t *testing.T) {
 }
 
 func TestStartTool(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		deny     []string
@@ -678,6 +686,7 @@ func TestAResumeSaysWhichLoadedToolsAreGone(t *testing.T) {
 // A created peer built again from the record is not given a tool of a server
 // whose name means another one now; one created after the resume may be.
 func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	offering := o.Workspace
 	yes := true
@@ -730,6 +739,7 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 // another server of a name, and starts no server for them, until it loads
 // one again: that is the new server's, and stays.
 func TestACallersConversationGoesOnWithoutAMovedNamesTools(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		// mapped has the record name another offered server, so that it
@@ -848,6 +858,7 @@ func (m *roleModels) CreateStream(ctx context.Context, req openresponses.Request
 // A peer's own peer is given a tool of an offered server it holds the name
 // of.
 func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	models := &roleModels{
 		parent: scripted{calls: [][2]string{
@@ -899,6 +910,7 @@ var (
 // A peer's own peer, built again from the peer's record, is not given a tool
 // of a server whose name means another one now.
 func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
+	t.Parallel()
 	o, ws, _ := firstUseOptions(t)
 	offering := o.Workspace
 	yes := true
@@ -969,6 +981,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 // Two peer_creates that both pass the first check, one while the other
 // resolves its tools, are told apart by the second.
 func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		seeded int    // peers the record holds already

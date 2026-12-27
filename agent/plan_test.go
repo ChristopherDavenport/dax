@@ -21,6 +21,7 @@ import (
 // recorded as the plan's approval, and to act_model, before the Resume,
 // and the next call runs. (#147)
 func TestPlanModeHandsOverToActingOnApproval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const planText = "1. add retries to client.go\n2. go test ./..."
 	o := options(t, &scripted{calls: [][2]string{
@@ -75,6 +76,7 @@ func TestPlanModeHandsOverToActingOnApproval(t *testing.T) {
 // Outside plan mode exit_plan_mode is denied bare, asking no one; and
 // Shift-Tab's cycle passes through plan. (#147)
 func TestExitPlanModeIsDeniedOutsidePlanMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, mode := range []string{policy.ModeDefault, policy.ModeAcceptEdits, policy.ModeDontAsk, policy.ModeBypass} {
 		o := options(t, &scripted{calls: [][2]string{{"exit_plan_mode", `{"plan":"x"}`}}})
@@ -107,6 +109,7 @@ func TestExitPlanModeIsDeniedOutsidePlanMode(t *testing.T) {
 // mode moved it to plan_model; a model the person chose while in plan
 // mode stays. (#147)
 func TestLeavingPlanModeRestoresTheModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.Policy = confirmPolicy(t)
@@ -174,6 +177,7 @@ func (m *modelsSeen) CreateStream(ctx context.Context, req openresponses.Request
 // on the model the session had before plan mode, from the request after
 // the approval; a model the person chose in plan mode stays. (#147)
 func TestAnApprovedPlanWithoutActModelGoesBackToTheEarlierModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, chosen string
 	}{

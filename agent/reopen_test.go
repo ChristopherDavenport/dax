@@ -14,6 +14,7 @@ import (
 // #13: /new opens a fresh session over what the person changed during
 // this one: the server /mcp add started, /model, /think and the mode.
 func TestReopenKeepsWhatThePersonChanged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	o.Policy = confirmPolicy(t)

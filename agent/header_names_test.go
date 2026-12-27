@@ -18,6 +18,7 @@ import (
 // read as a setting; the settings that shape its requests stay
 // dax.<name> (agenteval#69, agentsession#299).
 func TestTheHeaderNamesARunsIdentityWithAColon(t *testing.T) {
+	t.Parallel()
 	o := options(t, &echo.Adapter{})
 	o.Compact, o.CompactFrom, o.Window, o.WindowFrom = 1000, "flag", 65536, "ollama /api/ps"
 	s, err := New(context.Background(), o)
@@ -50,6 +51,7 @@ func TestTheHeaderNamesARunsIdentityWithAColon(t *testing.T) {
 // still read: its workspace, its servers workspaces, its origin, and
 // the executor dax sessions list finds it by.
 func TestAnOldHeadersDottedMembersAreRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := workspace.Descriptor{Kind: workspace.KindContainer, Ref: "box", Root: "/work"}
 	ws, _ := json.Marshal(recordedWorkspace{Kind: box.Kind, Ref: box.Ref, Root: box.Root})

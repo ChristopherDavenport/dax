@@ -12,6 +12,7 @@ import (
 // #164: Reopen with an ID resumes that session over the live settings,
 // on the model its record last ran; this session's own ID is refused.
 func TestReopenResumesAnotherSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	a, err := New(ctx, o)
@@ -59,6 +60,7 @@ func TestReopenResumesAnotherSession(t *testing.T) {
 // #164: /name writes an info entry the session's name reads back and
 // this project's listing shows; a name is one line, not empty.
 func TestASessionsNameIsListed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)
@@ -105,6 +107,7 @@ func TestASessionsNameIsListed(t *testing.T) {
 // and /resume neither lists nor continues it: its text is not the
 // person's (#164).
 func TestResumeLeavesOutACallersConversation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &echo.Adapter{})
 	s, err := New(ctx, o)

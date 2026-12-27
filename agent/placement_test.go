@@ -90,6 +90,7 @@ func TestAnMCPServerAtAURL(t *testing.T) {
 // The guard sends the token to the server's origin and nothing to any
 // other: a request elsewhere is refused, and so is a redirect off it.
 func TestTheURLGuardHoldsTheTokenToItsOrigin(t *testing.T) {
+	t.Parallel()
 	var got []string
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		got = append(got, r.URL.Host+" "+r.Header.Get("Authorization"))
@@ -124,6 +125,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // A server placed on the host runs on this machine even with an
 // executor, where every other command's server runs in the executor.
 func TestAHostServerRunsHereBesideAnExecutor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := newRemoteBox(t)
 	ex, _ := box.dial(t)
@@ -154,6 +156,7 @@ func TestAHostServerRunsHereBesideAnExecutor(t *testing.T) {
 // keeps it and the offered one is renamed, and /mcp add takes no offered
 // server's name.
 func TestTheWorkspacesOwnServers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	local, err := workspace.NewLocal(dir, os.Environ())
@@ -320,6 +323,7 @@ func TestATrustFileOthersCouldWriteTrustsNothing(t *testing.T) {
 // --mcp flag's "cli" beside a configured "cli", or "a" beside "a_"; and
 // /mcp add may not take a configured server's name.
 func TestServersNamedAlikeAreRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// A name and an underscore is no longer a name at all (#149), so it
 	// is refused before any two are compared.
@@ -352,6 +356,7 @@ func TestServersNamedAlikeAreRefused(t *testing.T) {
 // origin alone, and one /mcp add started in the workspace with the
 // label /mcp remove takes, until it is removed.
 func TestInfoListsTheMCPServers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &scripted{})
 	o.MCP = []MCPServer{{Name: "here", Command: testServer(), Host: true, Description: "runs here"}}

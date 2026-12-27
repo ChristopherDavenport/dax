@@ -281,6 +281,7 @@ func secretPlacements(secret string) []placement {
 // by one, and offered through a hub, and each time its tools are the
 // same, named mcp__p__<tool>, and a call answers the same.
 func TestOneMCPServerInEveryPlacement(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, pl := range placements() {
 		t.Run(pl.name, func(t *testing.T) {
@@ -476,6 +477,7 @@ func TestASecretIsGivenOnlyToTheServerNamingIt(t *testing.T) {
 // and one that is another credential's variable or one PassEnv hands
 // every child.
 func TestSecretEnvRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		set  func(*Options)
@@ -532,6 +534,7 @@ func TestSecretEnvRefusals(t *testing.T) {
 // servers' tools work, the file tools fail with the refusal, and bash
 // is offered no process.
 func TestAServersOnlyWorkspace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		serve func(*testing.T, workspace.Workspace, ...remote.Scope) remote.Workspace
@@ -610,6 +613,7 @@ func (twiceOffered) StartServer(context.Context, string, io.Writer) (workspace.P
 // A workspace that offers one name twice is refused: two servers under
 // one prefix would answer to one set of rules.
 func TestAWorkspaceOfferingOneNameTwiceIsRefused(t *testing.T) {
+	t.Parallel()
 	o := options(t, &scripted{})
 	local, err := workspace.NewLocal(o.Dir, nil)
 	if err != nil {
@@ -639,6 +643,7 @@ func (holdingOffered) StartServer(context.Context, string, io.Writer) (workspace
 // A server the workspace says it gives a secret is listed so, for /mcp
 // (agentworkspace's Server.Secrets); one it says nothing of is not.
 func TestAnOfferedSecretHolderIsMarked(t *testing.T) {
+	t.Parallel()
 	list, err := offeredServers(context.Background(), holdingOffered{}, "the workspace", PlacedOffered, "remote x")
 	if err != nil {
 		t.Fatal(err)
