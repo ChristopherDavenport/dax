@@ -476,6 +476,8 @@ type sessionEnv struct {
 	a   *assembly
 	te  extension.ToolEnv
 	eng *atomic.Pointer[agentpolicy.Engine]
+	// unmetered is the session's model past its limits (UnmeteredModel).
+	unmetered openresponses.Streamer
 	// agentOpts and agentOwn are what the extensions give an agent the
 	// session makes (extension.Extension.Agent, forAgents).
 	agentOpts []agentkit.Option
@@ -587,10 +589,11 @@ func (e *sessionEnv) CarryCaller(from, to context.Context) context.Context {
 	}
 	return to
 }
-func (e *sessionEnv) Model() openresponses.Streamer        { return e.s.opts.Streamer }
-func (e *sessionEnv) Omit(o agentkit.Omission)             { e.s.refused = append(e.s.refused, o) }
-func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", logText(format, args...)) }
-func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
+func (e *sessionEnv) Model() openresponses.Streamer          { return e.s.opts.Streamer }
+func (e *sessionEnv) UnmeteredModel() openresponses.Streamer { return e.unmetered }
+func (e *sessionEnv) Omit(o agentkit.Omission)               { e.s.refused = append(e.s.refused, o) }
+func (e *sessionEnv) Log(format string, args ...any)         { e.s.opts.log("%s", logText(format, args...)) }
+func (e *sessionEnv) SystemPrompt(except ...string) string   { return e.s.systemPrompt(except...) }
 
 // WithWorkspaces implements extension.Env (workspaces.go).
 func (e *sessionEnv) WithWorkspaces(prompt string, tools []string) string {

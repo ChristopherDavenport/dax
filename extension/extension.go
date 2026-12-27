@@ -392,8 +392,8 @@ type Extension struct {
 }
 
 // PolicyHooks are an extension's hooks in the policy engine's decision
-// of a call. Either may be nil. Each must decide a call the same way
-// however often it is asked, since the engine asks again for a
+// of a call. Any may be nil. Decide and Answer must decide a call the same
+// way however often they are asked, since the engine asks again for a
 // sibling of the call being decided.
 type PolicyHooks struct {
 	// Decide is folded into the policy's decision strictest-wins, deny
@@ -408,6 +408,12 @@ type PolicyHooks struct {
 	// rules, a deny, an ask a Decide hook raised, nor any call of an
 	// A2A caller's conversation, which is asked as before.
 	Answer func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// Observe is told of each verdict of the engine's once it is made, on
+	// the context of the decision (agentpolicy's WithObserver): a call's,
+	// the main agent's or a sub-agent's, with the rules that allowed it, and
+	// a grant's. It changes nothing, and must not wait, since the call does.
+	// With the policy off there are no verdicts and it is not called.
+	Observe func(context.Context, agentpolicy.Verdict)
 }
 
 // Run is a run of the person's main agent that ended, as AfterRun
@@ -699,6 +705,11 @@ type Env interface {
 	// while the session runs.
 	Model() openresponses.Streamer
 	Live() (model string, think bool)
+	// UnmeteredModel is Model, whose calls do not count towards the
+	// session's limits (max_tokens, max_cost) and are not refused once one is
+	// reached. It is for work beside the conversation that must not change it,
+	// and an extension that uses it has a cap of its own.
+	UnmeteredModel() openresponses.Streamer
 	// SubagentLive is the name of the sub-agent model in force now: the
 	// one the session started with (agent.Options.SubagentModel), a
 	// resumed session's recorded one, or what /model subagent last set.

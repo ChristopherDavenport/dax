@@ -1124,6 +1124,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// A resumed session goes on from what its record says it spent.
 		m.seed(ctx, r, resume, o.Model)
 	}
+	unmetered := o.Streamer
 	o.Streamer, o.SubagentStreamer = m.wrap(o.Streamer), m.wrap(o.SubagentStreamer)
 	// A read's and the person's images reach only a model that takes
 	// them, each request judged by the model it names: the session's
@@ -1244,7 +1245,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// Every tool's result is cut to its cap, an MCP server's and a
 	// child agent's among them, in every placement (outputcap.go).
 	// A read's image is shown only to a model that takes images (images.go).
-	xenv := &sessionEnv{s: s, a: a, te: te, eng: &engine}
+	xenv := &sessionEnv{s: s, a: a, te: te, eng: &engine, unmetered: unmetered}
 	s.frames, s.words = a.frames, a.words
 	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
 	// may answer at once and go on as a task, whose end comes back as
@@ -1329,7 +1330,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.spaces = newWorkspaces(o, ws, s.place, beside, boxUnits(ctx, o, offered))
 	s.spaces.bindTools(a, o.Extensions)
 	// The extensions' hooks in the policy's decision (policyhooks.go).
-	decide, answer, err := policyHooks(o.Extensions, xenv)
+	decide, answer, observe, err := policyHooks(o.Extensions, xenv)
 	if err != nil {
 		return nil, err
 	}
@@ -1465,6 +1466,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 			agentpolicy.WithObserver(s.childVerdicts),
 		}
+		hooks = append(hooks, observe...)
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
 		if h := a.hook(); h != nil {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
