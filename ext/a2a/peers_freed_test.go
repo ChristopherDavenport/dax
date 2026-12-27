@@ -20,14 +20,10 @@ func TestAClosedAgentIsLetGoOf(t *testing.T) {
 		calls [][2]string
 		// answered closes the agent from the run that its late result starts.
 		answered bool
-		// waits says it is not let go of until the ten minutes are over for which
-		// a2a-mcp's server keeps the task that ended: the follow of a task keeps
-		// the agent it was of, forgotten or not. Once it does not, take it away.
-		waits bool
 	}{
 		{name: "sent nothing"},
-		{name: "sent a message", calls: [][2]string{sendAgent("one", "go")}, waits: true},
-		{name: "closed as its answer arrives", calls: [][2]string{sendAgent("one", "go")}, answered: true, waits: true},
+		{name: "sent a message", calls: [][2]string{sendAgent("one", "go")}},
+		{name: "closed as its answer arrives", calls: [][2]string{sendAgent("one", "go")}, answered: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := script(map[string][][2]string{"main": append([][2]string{makesWith("one", "A")}, tc.calls...)})
@@ -58,8 +54,8 @@ func TestAClosedAgentIsLetGoOf(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			if h := held(); (len(h) != 0) != tc.waits {
-				t.Errorf("of the closed agent %q are held; waits for a2a-mcp: %v", h, tc.waits)
+			if h := held(); len(h) != 0 {
+				t.Errorf("of the closed agent %q are held", h)
 			}
 		})
 	}
