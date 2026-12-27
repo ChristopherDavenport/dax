@@ -54,6 +54,16 @@ type ending struct {
 	// counts, by loop, the messages being sent that have none yet (room).
 	mirrors map[*mirror]struct{}
 	sending map[string]int
+	// given is, by loop, the work it had given agents that was still going when its
+	// own task ended, until whoever waits for that task is told (tellGiven).
+	given map[string][]givenOn
+}
+
+// givenOn is work a made agent had given the agent called agent, by the id of its task,
+// and whether it was cancelled as the giver's own task ended.
+type givenOn struct {
+	agent, id string
+	cut       bool
 }
 
 // mirror is one task of a loop's that mirrors one at an agent.
@@ -78,6 +88,8 @@ type mirror struct {
 	link  *agentLink
 	inbox agenttool.EventSink
 	told  int
+	// cut says the task was cancelled as its loop's own ended (outlived).
+	cut bool
 }
 
 // errClosed is what a call gets once the session is closing.
@@ -211,10 +223,63 @@ func (c *hub) endsWith(k agentturn.KeptTask) bool {
 	}
 	for _, m := range c.mirrored() {
 		if m.task.ID() == k.TaskID {
+			c.outlived(m, !m.kept)
 			return !m.kept
 		}
 	}
 	return true
+}
+
+// outlived notes that the work m was still going when the task of the agent that gave it
+// ended, and whether it was cancelled then: noted once, but for work left going that is
+// cancelled later.
+func (c *hub) outlived(m *mirror, cut bool) {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	if m.cut {
+		return
+	}
+	m.cut = cut
+	id, of := m.task.ID(), c.given[m.loop]
+	if i := slices.IndexFunc(of, func(g givenOn) bool { return g.id == id }); i >= 0 {
+		of[i].cut = cut
+		return
+	}
+	if c.given == nil {
+		c.given = map[string][]givenOn{}
+	}
+	c.given[m.loop] = append(of, givenOn{agent: m.agent, id: id, cut: cut})
+}
+
+// tellGiven is what is said of the work that the agent whose conversations are the loops
+// had given on and that was still going when its own task ended, "" for none. It is
+// said once.
+func (c *hub) tellGiven(loops ...string) string {
+	var of []givenOn
+	c.endMu.Lock()
+	for _, loop := range loops {
+		of = append(of, c.given[loop]...)
+		delete(c.given, loop)
+	}
+	c.endMu.Unlock()
+	names := func(cut bool) string {
+		var out []string
+		for _, g := range of {
+			if g.cut == cut && !slices.Contains(out, g.agent) {
+				out = append(out, g.agent)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, ", ")
+	}
+	var says []string
+	if n := names(true); n != "" {
+		says = append(says, "The work it had given "+n+" was cancelled with it.")
+	}
+	if n := names(false); n != "" {
+		says = append(says, "The work it had given "+n+" goes on there, and nobody is told of its end.")
+	}
+	return strings.Join(says, " ")
 }
 
 // close is the session's close hook. The session has closed its agent's

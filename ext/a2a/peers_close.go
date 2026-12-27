@@ -167,7 +167,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		return refuse(fmt.Errorf("%sthe agent %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
 	}
 	p.cutRuns()
-	c.finishClose(ctx, p)
+	gave := c.finishClose(ctx, p)
 	c.mu.Lock()
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
@@ -177,6 +177,9 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	}
 	if working {
 		out += " Its running work was cancelled; what it answers from now on is discarded."
+	}
+	if gave != "" {
+		out += " " + gave
 	}
 	if note := c.leftNote(ctx, a.Name); note != "" {
 		out += " " + note
@@ -318,8 +321,9 @@ func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 
 // finishClose ends what is left of a peer that is out of the set, whose work is over:
 // its place among the loop's agents, its executor, the
-// loops its conversations were, and its record, which says it was closed.
-func (c *peerSet) finishClose(ctx context.Context, p *peer) {
+// loops its conversations were, and its record, which says it was closed. It is what
+// is said of the work it had left going at agents the user configured, which ends now.
+func (c *peerSet) finishClose(ctx context.Context, p *peer) string {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer cancel()
 	c.agentsMu.Lock()
@@ -330,8 +334,10 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	p.mu.Lock()
 	contexts := slices.Clone(p.contexts)
 	p.mu.Unlock()
-	for _, id := range contexts {
-		c.endLoop(wctx, c.ownerOf(id))
+	owners := make([]string, len(contexts))
+	for i, id := range contexts {
+		owners[i] = c.ownerOf(id)
+		c.endLoop(wctx, owners[i])
 	}
 	ectx, end := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer end()
@@ -340,6 +346,7 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	}
 	p.endScopes()
 	c.recordClosed(ctx, p.name)
+	return c.tellGiven(owners...)
 }
 
 // endScopes ends what each conversation of the peer was granted, and its folds,

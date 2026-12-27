@@ -134,18 +134,20 @@ func (g *giving) painted(t *testing.T) string {
 //
 // Serial: a wrong cancel has 300 ms to come, which under load it might not do.
 func TestWhatEndsWithTheAgentThatGaveIt(t *testing.T) {
+	const cut, on = "The work it had given painter was cancelled with it.", "The work it had given painter goes on there, and nobody is told of its end."
 	for _, tc := range []struct {
 		how        string
 		configured bool
 		cancels    int
 		painted    string
+		told       string
 	}{
-		{"cancel", true, 1, ""},
-		{"failure", true, 0, ""},
-		{"answer", true, 0, ""},
-		{"cancel", false, 0, "interrupted"},
-		{"failure", false, 0, "interrupted"},
-		{"answer", false, 0, "done"},
+		{"cancel", true, 1, "", cut},
+		{"failure", true, 0, "", on},
+		{"answer", true, 0, "", ""},
+		{"cancel", false, 0, "interrupted", cut},
+		{"failure", false, 0, "interrupted", cut},
+		{"answer", false, 0, "done", ""},
 	} {
 		at := "made"
 		if tc.configured {
@@ -156,6 +158,17 @@ func TestWhatEndsWithTheAgentThatGaveIt(t *testing.T) {
 			read := g.end(t, tc.how)
 			if want := map[string]string{"cancel": "canceled", "failure": "the model is gone", "answer": "A says:"}[tc.how]; !strings.Contains(read, want) {
 				t.Errorf("the main agent read %q, want %q in it", read, want)
+			}
+			if n := strings.Count(read, "The work it had given"); tc.told == "" && n > 0 || tc.told != "" && (n != 1 || !strings.HasSuffix(read, "\n"+tc.told)) {
+				t.Errorf("the main agent read %q, want it to end in %q", read, tc.told)
+			}
+			// lateOf is of the transcript: the record has it, and a request had it.
+			main, err := g.o.Store.Open(t.Context(), g.s.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(entriesOf(t, main), tc.told) || !strings.Contains(strings.Join(g.model.of("main").everRead, "\n"), tc.told) {
+				t.Errorf("%q is not on the main agent's record, or was in no request", tc.told)
 			}
 			if !tc.configured {
 				waitUntil(t, "the made painter's run to end "+tc.painted, func() bool { return g.painted(t) == tc.painted })
@@ -173,4 +186,17 @@ func TestWhatEndsWithTheAgentThatGaveIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Work left going at a configured agent is cancelled when the agent that gave it is
+// closed, and the close says so: what was said of it before no longer holds.
+func TestACloseSaysTheWorkLeftGoingIsCancelled(t *testing.T) {
+	t.Parallel()
+	g := givesOn(t, true)
+	g.end(t, "failure")
+	g.model.then(map[string][][2]string{"main": {{daxa2a.CloseTool, `{"name":"ay"}`}}})
+	if got, want := answered(t, g.s, agent.Rules{})[0], "Closed the agent ay. The work it had given painter was cancelled with it."; got != want {
+		t.Errorf("the close said %q, want %q", got, want)
+	}
+	waitUntil(t, "the cancel to arrive", func() bool { return g.up.count("tasks/cancel") == 1 })
 }
