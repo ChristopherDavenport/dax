@@ -158,12 +158,11 @@ func (tr *trails) follow(t *testing.T) (came, broken []string) {
 					return slices.ContainsFunc(s.Entries(), func(e agentsession.Entry) bool { return wrote(e, word) })
 				})
 				if !slices.ContainsFunc(tr.trace(t, s, it.ID), func(st agentsession.TraceStep) bool {
-					if !here {
-						// An event names its call, whose link says where.
-						return st.From == s.ID() && elsewhere(st) && (st.Entry == it.ID || it.Source != nil && it.Source.Ref == st.CallID)
-					}
 					if st.From != s.ID() || st.Entry != it.ID {
 						return false
+					}
+					if !here {
+						return elsewhere(st)
 					}
 					to := slices.IndexFunc(tr.all, func(s *agentsession.Session) bool { return s.ID() == st.Session })
 					if st.Err != nil || to < 0 {
@@ -266,8 +265,6 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 		// came is what must have come in, so that the case shows something:
 		// "answer" is an output of agent_send, late or not.
 		came []string
-		// broken is what is known not to be traced yet.
-		broken []string
 	}{
 		{
 			name: "a late answer",
@@ -446,10 +443,6 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				return s, a.store
 			},
 			came: []string{"main: output of agent_send: WORD-painter", "main: output of agent_read: WORD-painter"},
-			// a2a-mcp puts a record beside a read's words only when the agent
-			// gave their origin, which one elsewhere does not, so nothing but the
-			// call's own arguments says whose they are.
-			broken: []string{"main: output of agent_read: WORD-painter: nothing names where it was written"},
 		},
 		{
 			name: "an agent elsewhere whose task is found again after a restart",
@@ -489,14 +482,7 @@ func TestEveryWordIsTracedToItsWriter(t *testing.T) {
 				}
 			}
 			for _, b := range broken {
-				if !slices.Contains(tc.broken, b) {
-					t.Errorf("the trail breaks at %s", b)
-				}
-			}
-			for _, b := range tc.broken {
-				if !slices.Contains(broken, b) {
-					t.Errorf("the trail no longer breaks at %s: take the mark away", b)
-				}
+				t.Errorf("the trail breaks at %s", b)
 			}
 			for _, one := range tr.all {
 				verifies(t, tr.names[one.ID()], one, store)

@@ -3946,8 +3946,6 @@ one was made from in turn. An entry is named by its hash or the beginning of
 it, as the lines show it. Where the trail stops the line says `STOPS` and why:
 an agent of your config is followed to its address, task and context, and no
 further, and a session an older dax recorded may not say where words came from.
-Of an agent dax made, the line a message returned while the work went on stops
-too, though the answer itself is followed.
 
 A session keeps its media apart from its log (agentsession's sidecar
 media, the header's `"media": "sidecar"`): an image a `read` returned

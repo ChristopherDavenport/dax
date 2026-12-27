@@ -59,10 +59,7 @@ func TestSessionsTrace(t *testing.T) {
 	holds(raw,
 		"- session ID: answer ID \"all done\"\n",
 		"\n  - late result of agent_send ID written in the agent \"worker\"'s session ID: answer ID \"all done\"\n",
-		// Known: Trace takes the line that the work goes on, which the call
-		// returned, for words of an agent in another system, though what the same
-		// link brought in later was found here. Once it does not, the trail is whole.
-		"\nThe trail stops at 1 of 3 steps.\n")
+		"\nThe trail is whole.\n")
 	child := regexp.MustCompile(`"worker"'s session ([0-9a-f-]+):`).FindStringSubmatch(raw)
 	if child == nil {
 		t.Fatalf("the trace names no session of the agent's:\n%s", raw)
