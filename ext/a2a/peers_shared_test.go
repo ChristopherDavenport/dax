@@ -22,6 +22,9 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/ext/coding"
+	"github.com/ChristopherDavenport/dax/ext/tasks"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
@@ -350,4 +353,61 @@ func TestAParkedCallersCommandStopsWhenItsParkEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the command to end with the park", func() bool { return !runs(pid) })
+}
+
+// The ids that agent_send, agent_read and agent_cancel take are found again once
+// the result that first gave them is folded away: tasks lists the work, the first
+// line of task_output has them, and a message with them joins that work. So with an
+// agent made here and a configured one.
+func TestAnAgentsTaskIsFoundAgainAfterAFold(t *testing.T) {
+	t.Parallel()
+	working := make(reporting)
+	up := serve(t, working)
+	t.Cleanup(func() { close(working) })
+	for _, name := range []string{"scout", "painter"} {
+		t.Run(name, func(t *testing.T) {
+			calls := [][2]string{sendAgent(name, "look around")}
+			if name == "scout" {
+				calls = append([][2]string{made(name, "S", "")}, calls...)
+			}
+			model := script(map[string][][2]string{"main": calls, "S": nil})
+			s, _, free := heldAt(t, model, "S", always, func(o *agent.Options) {
+				o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
+				o.Extensions = []extension.Extension{coding.New(0), tasks.New(),
+					daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: patience})}
+			})
+			defer free()
+			sent := begun(t, s)
+			if name == "painter" {
+				waitUntil(t, "what it said so far", func() bool { return model.told("main", "so far") })
+			}
+			if err := s.Agent().WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			first := sent[len(sent)-1]
+			if err := s.Agent().SetTranscript(nil); err != nil {
+				t.Fatal(err)
+			}
+			// The agent works on, so no call waits for the session to rest.
+			call := func(tool, args string) string {
+				model.then(map[string][][2]string{"main": {{tool, args}}})
+				return begun(t, s)[0]
+			}
+			row := regexp.MustCompile(`(?m)^  (\w{8})  +\d+s  "` + name + `: look around"`).FindStringSubmatch(call("tasks", `{}`))
+			if row == nil {
+				t.Fatalf("tasks does not list the work: %q", model.of("main").read)
+			}
+			head, _, _ := strings.Cut(call("task_output", `{"id":"`+row[1]+`"}`), "\n")
+			task, at := taskID.FindStringSubmatch(head), contextID.FindStringSubmatch(head)
+			if task == nil || at == nil || task[1] != taskID.FindStringSubmatch(first)[1] || at[1] != contextID.FindStringSubmatch(first)[1] {
+				t.Fatalf("the first line of task_output is %q, want the ids of %q", head, first)
+			}
+			if name == "painter" {
+				// The agent behind it takes one message at a time.
+				has(t, "agent_read", call(daxa2a.AgentReadTool, `{"agent":"painter","task":"`+task[1]+`"}`), `task "`+task[1]+`" working`)
+				return
+			}
+			has(t, "agent_send", call(daxa2a.AgentSendTool, agentCall(name, "and more", `,"task":"`+task[1]+`"`)), "Sent. The answer comes with the task already running.")
+		})
+	}
 }

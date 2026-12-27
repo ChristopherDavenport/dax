@@ -347,7 +347,7 @@ func TestFind(t *testing.T) {
 		{"call id", "call_2", "zzzzzz-1"},
 		{"unique prefix", "zzzzzz", "zzzzzz-1"},
 		{"padded", " zzzzzz-1\n", "zzzzzz-1"},
-		{"ambiguous prefix", "abcdef", "ERR is ambiguous"},
+		{"ambiguous prefix", "abcdef", "ERR fits 2 tasks"},
 		{"prefix too short", "zzzzz", "ERR no task"},
 		{"unknown", "nope", "ERR no task"},
 	} {

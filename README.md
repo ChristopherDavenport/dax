@@ -393,9 +393,11 @@ not read back once it has ended.
 `tasks` is a line for each task that runs, the longest first: the end of its id,
 which `task_output` and `task_cancel` take, how long it has run, what it is about
 (the command, or the agent and what it was sent), and where it is: its last line
-of output, the last thing the agent said, that it waits for an approval. Of those
-that ended it gives the number, and how the last one did while its result is
-still on its way.
+of output, the last thing the agent said, that it waits for an approval. Its own
+tasks that ended are a number, their results coming by themselves. The last five
+whose result does not come to it are listed: other agents', and one of its own
+whose connection was lost. `task_output` also gives the ids by
+which `agent_send`, `agent_read` and `agent_cancel` know an agent's task.
 
 **What runs belongs to the workspace.** An agent that holds the tool that
 started a command can see it with `tasks`, read it with `task_output` and
@@ -409,7 +411,7 @@ main agent's run still stops what that run started, a command or a check
 whose call had not answered among them (not through an executor that runs
 an older dax). Only the agent that
 started a command is told its end: once a sub-agent is closed, the end of a
-command it left running is told to nobody, and `tasks` says it once. The work
+command it left running is told to nobody; read it in `tasks`. The work
 of each caller from outside is that caller's alone, and is stopped when
 the caller's task ends or is cancelled.
 
@@ -890,7 +892,7 @@ conversations end (they stay on the record) and its name is free for
 still working is refused ("wait for it or cancel its task");
 `drop_work: true` closes it anyway, cancels what it is doing, and so it
 **asks you**. A command it left running in your workspace is not stopped
-by the close, and nobody is told of its end: `tasks` says it once. Dropping
+by the close, and nobody is told of its end: read it in `tasks`. Dropping
 is claimed as `peer:drop:<name>`, which no shipped rule allows, where a
 plain close, claimed as `peer:close:<name>`, runs unasked wherever a
 message to an agent dax made does (the rule `agent_close(peer:close:*)`). A

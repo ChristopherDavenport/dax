@@ -20,19 +20,19 @@ func TestTheTaskListIsDrawn(t *testing.T) {
 		{name: "none", out: "no tasks", head: "no tasks"},
 		{name: "many", out: "3 running\n" +
 			`  4WZNP0AD  1h05m  "dax-worker: A small view"  "it waits for an approval"` + "\n" +
-			`  9QK2M7TX   22m  "links-worker: First \"land\" it"  "said 40s ago: 'make check is green'"  (its owner refused the cancel)` + "\n" +
+			`  9QK2M7TX   22m  "links-worker: First \"land\" it"  "said 40s ago: \"make check is green\""` + "\n" +
 			`  83de1f02    1m  mcp__ci__deploy "{\"env\":\"prod\"}"  (started by the agent bee)` + "\n" +
-			"just ended\n" +
+			"ended or out of reach, with no result coming to you, the latest first\n" +
 			`  "a b\nc"  "make lint"  failed  "it panicked"` + "\n" +
-			"45 ended; their results have come to you",
+			"45 of yours ended. A result you do not have yet comes by itself.",
 			head: "3 running",
 			body: []string{
 				"dax-worker: A small view · 1h05m · it waits for an approval · 4WZNP0AD",
-				`links-worker: First "land" it · 22m · said 40s ago: 'make check is green'  (its owner refused the cancel) · 9QK2M7TX`,
+				`links-worker: First "land" it · 22m · said 40s ago: "make check is green" · 9QK2M7TX`,
 				`mcp__ci__deploy {"env":"prod"} · 1m · (started by the agent bee) · 83de1f02`,
-				"just ended",
+				"ended or out of reach, with no result coming to you, the latest first",
 				"make lint · failed  it panicked · a b c",
-				"45 ended; their results have come to you",
+				"45 of yours ended. A result you do not have yet comes by itself.",
 			}},
 		{name: "an older one", out: "[abc] background (call c1) working for 3s", declined: true},
 	} {

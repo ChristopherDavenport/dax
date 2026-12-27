@@ -555,6 +555,15 @@ type SharedTask struct {
 	Task agenttool.Task
 }
 
+// NamedTask is implemented by a task that the tools of the extension that made it
+// know by ids of their own, as dax-a2a's know an agent's. Names says them in a few
+// words, for the model, which task_output shows: what first told the model may be
+// folded away. What another chose in it is quoted.
+type NamedTask interface {
+	agenttool.Task
+	Names() string
+}
+
 // agentNameKey carries the name of the agent whose run it is.
 type agentNameKey struct{}
 

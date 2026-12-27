@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -154,6 +156,9 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 				return nil, err
 			}
 			does += " When an agent sent you the message you are working on, the agent " + SenderPeer + " is that one: what you send it, input alone, reaches it while you go on."
+		}
+		if d.name != AgentsTool {
+			does += " Where you no longer have the result that gave a task's id, " + taskguide.ListTool + " lists what runs and the first line of " + taskguide.OutputTool + " gives the ids for here."
 		}
 		is := agenttool.AnnotationsOf(t)
 		is.OpenWorld = is.OpenWorld && len(h.remotes) > 0
@@ -506,6 +511,12 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 		appendText(&res, why)
 	}
 	if res.Task != nil {
+		if rec, err := agenttool.RecordOf(res.Details); err == nil && rec != nil && rec.NS == a2amcp.ReachedNS && w.context == "" {
+			// A configured agent's context is its own to choose.
+			var at a2amcp.Reached
+			_ = json.Unmarshal(rec.Data, &at)
+			w.context = at.Context
+		}
 		res.Task = c.agentTask(ctx, e, w, res.Task, going == nil)
 		return res, err
 	}
@@ -586,7 +597,7 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 	if l == nil { // closed since the call
 		l = &agentLink{}
 	}
-	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found}
+	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found, context: w.context}
 	m := &mirror{agent: e.name, context: w.context, owner: w.owner, loop: c.key, kept: e.kept, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
 	c.track(m, placed)
 	l.begin(c)
@@ -632,6 +643,18 @@ type heardTask struct {
 	// found says the task was found again after a restart: when it began is not
 	// known, and what found it says that it was then.
 	found bool
+	// context is the A2A context's id, "" when it is not known.
+	context string
+}
+
+// Names implements extension.NamedTask.
+func (t *heardTask) Names() string {
+	_, task, _ := a2amcp.SplitTaskID(t.ID())
+	names := "for " + AgentSendTool + ", " + AgentReadTool + " and " + AgentCancelTool + ": task " + strconv.Quote(task)
+	if t.context != "" {
+		names += ", context " + strconv.Quote(t.context)
+	}
+	return names
 }
 
 // About implements agenttool.TaskAbout, which a wrapped task's does not show by

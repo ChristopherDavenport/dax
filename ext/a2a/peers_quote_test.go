@@ -5,6 +5,7 @@ package a2a
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -70,5 +71,19 @@ func TestTheCloseNoticeQuotesAndCutsTheIDs(t *testing.T) {
 	}
 	if got := quotedID("7c1d"); got != strconv.Quote("7c1d") {
 		t.Errorf("quotedID of a plain ID = %s", got)
+	}
+}
+
+// So with the ids task_output gives of an agent's task, which its agent chose and
+// the agent tools take as they are.
+func TestTheIDsOfATaskAreQuoted(t *testing.T) {
+	t.Parallel()
+	h := &heardTask{Task: namedTask{id: "scout/" + url.PathEscape(hostile) + "/OWN"}, context: hostile + "\u202e\x1b"}
+	got := h.Names()
+	if bare := quotedValue.ReplaceAllString(got, `""`); bare != `for agent_send, agent_read and agent_cancel: task "", context ""` || strings.ContainsAny(got, "\n\u202e\x1b") {
+		t.Errorf("Names is %q", got)
+	}
+	if !strings.Contains(got, "task "+strconv.Quote(hostile)+",") {
+		t.Errorf("the task's id is not whole in %q", got)
 	}
 }
