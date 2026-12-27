@@ -1126,9 +1126,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	o.Streamer, o.SubagentStreamer = m.wrap(o.Streamer), m.wrap(o.SubagentStreamer)
 	// A read's and the person's images reach only a model that takes
 	// them, each request judged by the model it names: the session's
-	// requests in its BeforeModelCall, so the record holds what was
-	// sent; a fold's summary and a server's compaction, which no hook
-	// sees, here (images.go).
+	// requests in its BeforeModelCall and a fold's where it is made, so
+	// the record holds what was sent, and any other here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws), ready: make(chan struct{})}
 	s.place = sessionPlace(ctx, o, ws)
@@ -1591,7 +1590,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			// (window.go).
 			if c, ok := model.(compact.Compactor); ok {
 				s.serverCompaction = true
-				kopts = append(kopts, agentkit.WithCompactor(c, o.Compact, compact.WithPin(s.tasks.pin)), fold)
+				kopts = append(kopts, agentkit.WithCompactor(c, o.Compact, compact.WithPin(s.tasks.pin), compact.WithCompactRequest(func(r *openresponses.CompactRequest) {
+					r.Input = foldInput(o.TakesImages, r.Model, r.Input)
+				})), fold)
 			} else if o.Compact > 0 {
 				return nil, errors.New("--compact-server: this provider has no compaction endpoint")
 			} else {
@@ -1606,14 +1607,15 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			// took 3.4 times as long. So the summary stays at none.
 			// Fitted to the model the summary is asked of, which may be
 			// one that always reasons.
-			none := compact.WithRequest(func(r *openresponses.Request) {
+			asked := compact.WithRequest(func(r *openresponses.Request) {
+				r.Input = foldInput(o.TakesImages, r.Model, r.Input)
 				r.Reasoning = o.fit(context.Background(), r.Model, openresponses.ReasoningConfig{Effort: openresponses.ReasoningEffortNone})
 			})
 			// The person's own messages are kept through every fold
 			// (agentturn's compact default), and an autonomous run's
 			// task beside them (tasks), each recorded in the compaction
 			// entry.
-			kopts = append(kopts, agentkit.WithCompaction(o.Compact, none, compact.WithPin(s.tasks.pin)), fold)
+			kopts = append(kopts, agentkit.WithCompaction(o.Compact, asked, compact.WithPin(s.tasks.pin)), fold)
 		}
 	}
 	switch {
