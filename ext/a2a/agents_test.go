@@ -243,7 +243,7 @@ func (a agentsSession) options(t *testing.T) agent.Options {
 		MaxSubagents: a.concurrent,
 		Policy:       &policy.Settings{Builtin: true, Fallback: "ask", User: a.rules},
 		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: a.remotes,
-			CardTimeout: 5 * time.Second})},
+			CardTimeout: patience})},
 	}
 }
 
@@ -267,7 +267,7 @@ func allowed(names ...string) policy.Rules {
 
 func run(t *testing.T, s *agent.Session, r agent.Rules) []string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := driven(t, ctx, s, r, openresponses.UserText("go"))
 	if err != nil {
@@ -279,6 +279,7 @@ func run(t *testing.T, s *agent.Session, r agent.Rules) []string {
 // An agent that answers in the call: its answer is the call's output, and
 // agents lists it with what its card says.
 func TestASendToAnAgentIsAnsweredAtOnce(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	s := agentsSession{
 		model: &chaining{calls: [][2]string{
@@ -299,8 +300,10 @@ func TestASendToAnAgentIsAnsweredAtOnce(t *testing.T) {
 // The card of an agent whose URL has a path is under it, or, where there is
 // none, at the URL itself.
 func TestAnAgentAtAPathIsReached(t *testing.T) {
+	t.Parallel()
 	for _, card := range []string{"/team/painter" + a2asrv.WellKnownAgentCardPath, "/team/painter"} {
 		t.Run(card, func(t *testing.T) {
+			t.Parallel()
 			rpc := a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(echoing{}))
 			up := serveWith(t, echoing{}, serveOpts{route: func(w http.ResponseWriter, req *http.Request) bool {
 				switch {
@@ -326,6 +329,7 @@ func TestAnAgentAtAPathIsReached(t *testing.T) {
 // A send whose work goes on returns once the agent has named the task, and
 // the answer is the call's late result, marked as the agent's words.
 func TestASendThatGoesOnEndsAsALateResult(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	up := frontAgent(t, gated{release})
 	var once sync.Once
@@ -359,6 +363,7 @@ func TestASendThatGoesOnEndsAsALateResult(t *testing.T) {
 // deny or are asked about; a read claims nothing, and a name no agent has or
 // written in another case reaches nobody.
 func TestThePolicyOfAnAgentsCall(t *testing.T) {
+	t.Parallel()
 	const send, cancel, read = daxa2a.AgentSendTool, daxa2a.AgentCancelTool, daxa2a.AgentReadTool
 	const sendArgs, taskArgs = `{"agent":"painter","input":"x"}`, `{"agent":"painter","task":"nope"}`
 	deny := policy.Rules{Deny: []string{"peer(painter)"}}
@@ -381,6 +386,7 @@ func TestThePolicyOfAnAgentsCall(t *testing.T) {
 		{"a name no agent has", send, `{"agent":"nobody","input":"x"}`, policy.Rules{}, "", false, `there is no agent "nobody"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var mu sync.Mutex
 			requests := 0
 			up := serveWith(t, echoing{}, serveOpts{route: func(_ http.ResponseWriter, req *http.Request) bool {
@@ -423,6 +429,7 @@ func TestThePolicyOfAnAgentsCall(t *testing.T) {
 // An agent whose card cannot be fetched is named with the plain reason, to
 // the model, by agents and by a call of it.
 func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
@@ -468,6 +475,7 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 // The messages being worked on are at most max_subagents, and a message to a
 // task already going takes no place.
 func TestAnAgentsTasksAreCounted(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	up := frontAgent(t, gated{release})
 	var once sync.Once
@@ -482,7 +490,7 @@ func TestAnAgentsTasksAreCounted(t *testing.T) {
 		},
 		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter"), concurrent: 1,
 	}.open(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil {
@@ -535,6 +543,7 @@ func joining(t *testing.T, up *served, said chan<- string) *agent.Session {
 // answer comes with a task already running, as it would be were the loops'
 // tasks one.
 func TestEachLoopFollowsItsOwnTasks(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	up := frontAgent(t, gated{release})
 	said := make(chan string, 1)
@@ -568,11 +577,12 @@ func TestEachLoopFollowsItsOwnTasks(t *testing.T) {
 // A message to a working task the loop does not follow returns while the
 // task works, as one to a task it does follow does.
 func TestASendToAWorkingTaskTheLoopDoesNotFollowReturns(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	up := frontAgent(t, gated{release})
 	said := make(chan string, 1)
 	s := joining(t, up, said)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	ran := make(chan struct{})
 	go func() {
@@ -584,7 +594,7 @@ func TestASendToAWorkingTaskTheLoopDoesNotFollowReturns(t *testing.T) {
 		if strings.Contains(out, "was not taken") {
 			t.Errorf("the peer's send = %q", out)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Errorf("the peer's send has not returned while the agent works (it was sent %d messages)", up.sent())
 	}
 	close(release)
@@ -600,6 +610,7 @@ func (f modelFunc) CreateStream(ctx context.Context, req openresponses.Request, 
 // An A2A caller's conversation has none of the configured agents: agents
 // lists none, a send finds none, nobody is asked and nothing is sent.
 func TestACallersLoopHasNoConfiguredAgents(t *testing.T) {
+	t.Parallel()
 	open := make(chan struct{})
 	close(open)
 	up := frontAgent(t, gated{open})
@@ -615,7 +626,7 @@ func TestACallersLoopHasNoConfiguredAgents(t *testing.T) {
 		read = slices.Clone(outs)
 	}
 	s := agentsSession{model: caller, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}}.open(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	exec := fronta2a.New(s.PeerConfig(), fronta2a.WithRecorderFor(func(ctx context.Context, _ string, a *agentturn.Agent) (context.Context, func(), error) {
 		p, err := s.OpenPeer(ctx, "")
@@ -645,6 +656,8 @@ func TestACallersLoopHasNoConfiguredAgents(t *testing.T) {
 // A task still going when the session closes goes on at the agent: nothing
 // is cancelled there, the resumed session finds it again, a second close
 // cancels nothing either, and its answer arrives.
+//
+// Serial: a wrong cancel has 300 ms to come, which under load it might not do.
 func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 	release := make(chan struct{})
 	up := frontAgent(t, gated{release})
@@ -656,7 +669,7 @@ func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter"),
 		store: agentsession.NewMemoryStore(), dir: t.TempDir(), udir: t.TempDir(),
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	s := a.open(t)
 	if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
@@ -733,6 +746,8 @@ func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 
 // An interrupt cancels at the agent the task the interrupted run handed
 // back, and leaves an earlier run's task going.
+//
+// Serial: a wrong cancel has 300 ms to come, which under load it might not do.
 func TestAnInterruptCancelsTheRunsTaskAtTheAgent(t *testing.T) {
 	up := frontAgent(t, gated{make(chan struct{})})
 	handed := make(chan struct{})
@@ -767,7 +782,7 @@ func TestAnInterruptCancelsTheRunsTaskAtTheAgent(t *testing.T) {
 	}()
 	select {
 	case <-handed:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the second run was handed no task")
 	}
 	if n := up.count("tasks/cancel"); n != 0 {
@@ -795,13 +810,14 @@ func TestAnInterruptCancelsTheRunsTaskAtTheAgent(t *testing.T) {
 
 // task_cancel cancels the agent's task and frees its place.
 func TestAnAgentsTaskIsCancelledByTaskCancel(t *testing.T) {
+	t.Parallel()
 	up := frontAgent(t, gated{make(chan struct{})})
 	model := &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"painter","input":"one"}`}}}
 	s := agentsSession{
 		model:   turnEnding{Streamer: model},
 		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter"), concurrent: 1,
 	}.open(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)

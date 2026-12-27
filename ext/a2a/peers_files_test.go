@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -169,7 +168,7 @@ func filesSession(t *testing.T, model openresponses.Streamer, dir string, user p
 	o := agent.Options{
 		Model: "scripted", Streamer: model, Dir: dir, UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 		Policy:      &policy.Settings{Builtin: true, Fallback: "ask", User: user},
-		Extensions:  []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes})},
+		Extensions:  []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience, Remotes: remotes})},
 		TakesImages: func(context.Context, string) bool { return true },
 	}
 	s, err := agent.New(t.Context(), o)
@@ -180,7 +179,7 @@ func filesSession(t *testing.T, model openresponses.Streamer, dir string, user p
 	asked = new([]string)
 	return func(yes ...func()) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
 		defer cancel()
 		end, err := driven(t, ctx, s, agent.Rules{Permit: func(_ *openresponses.FunctionCall, reason string) agent.PermitAnswer {
 			*asked = append(*asked, reason)
@@ -206,6 +205,7 @@ const goFile = "file \"a.go\", 1 line, the file's content and not the sender's w
 // A file sent reaches a created peer's model, text as text and an image as an
 // image, once, and under the default rules an ordinary file asks nothing.
 func TestAFileReachesACreatedPeer(t *testing.T) {
+	t.Parallel()
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "p.png": png(12)})
 	s := &fileScript{calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
@@ -223,6 +223,7 @@ func TestAFileReachesACreatedPeer(t *testing.T) {
 
 // A message carries its files, and so does one into the working task.
 func TestFilesGoIntoAWorkingTask(t *testing.T) {
+	t.Parallel()
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "b.go": []byte("package b\n")})
 	s := &fileScript{release: make(chan struct{}), after: 3, calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
@@ -244,6 +245,7 @@ func TestFilesGoIntoAWorkingTask(t *testing.T) {
 
 // A refusal names the file and the limit, and nothing is sent.
 func TestAFileThatIsNotSent(t *testing.T) {
+	t.Parallel()
 	const mib = 1 << 20
 	many := make([]string, 11)
 	for i := range many {
@@ -315,6 +317,7 @@ func TestAFileThatIsNotSent(t *testing.T) {
 // A file turned into a link while the person is asked is not followed: it is
 // judged again at the read.
 func TestAFileMadeALinkWhileAskedIsNotSent(t *testing.T) {
+	t.Parallel()
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("A\n"), "key": []byte("K\n")})
 	k := &keeps{AgentExecutor: echoing{}}
 	up := serve(t, k)
@@ -338,6 +341,7 @@ func TestAFileMadeALinkWhileAskedIsNotSent(t *testing.T) {
 // under the rules of where they are, those of a peer handed on to it too,
 // and none when it holds no read.
 func TestAPeerSendsItsOwnFiles(t *testing.T) {
+	t.Parallel()
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package main\n"), "sub/a.go": []byte("package sub\n"), "sub/secret.txt": []byte("s\n")})
 	s := &fileScript{calls: map[string][][2]string{
 		"main": {
@@ -379,8 +383,10 @@ func TestAPeerSendsItsOwnFiles(t *testing.T) {
 // from its tools or with the agents it was handed. A denied file of the same name
 // above it is not sent in its place.
 func TestTheFileSentIsTheOneThatWasJudged(t *testing.T) {
+	t.Parallel()
 	for name, tools := range map[string]string{"agent_send from tools": `["read","agent_send"]`, "agent_send from peers": `["read"]`} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := filesDir(t, map[string][]byte{"a.txt": []byte("DENIED\n"), "sub/a.txt": []byte("its own\n")})
 			s := &fileScript{calls: map[string][][2]string{
 				"main": {made("s", "S", ""), made("w", "W", `,"workdir":"sub","tools":`+tools+`,"peers":["s"]`), sendAgent("w", "go")},
@@ -399,6 +405,7 @@ func TestTheFileSentIsTheOneThatWasJudged(t *testing.T) {
 
 // An A2A caller's conversation sends the session's files, held to read's rules.
 func TestAnOutsideCallerSendsFiles(t *testing.T) {
+	t.Parallel()
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("package a\n"), "secret.txt": []byte("s\n")})
 	s := &fileScript{calls: map[string][][2]string{"main": {
 		made("r", "R", ""),
@@ -454,6 +461,7 @@ func (k *keeps) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q ev
 // for one file is for that file and that peer. An answer to its question
 // takes files too.
 func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
+	t.Parallel()
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("A\n"), "b.go": []byte("B\n")})
 	cases := []struct {
 		name  string
@@ -474,6 +482,7 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			k := &keeps{AgentExecutor: echoing{}}
 			up := serve(t, k)
 			s := &fileScript{calls: map[string][][2]string{"main": {agentFiles("painter", "paint", tc.files...)}}}
@@ -491,6 +500,7 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 		})
 	}
 	t.Run("the answer to its question", func(t *testing.T) {
+		t.Parallel()
 		k := &keeps{AgentExecutor: asking{}}
 		up := serve(t, k)
 		s := &fileScript{calls: map[string][][2]string{"main": {
@@ -510,6 +520,7 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 // requests of the model and the question to the person hold its path. A path is
 // of the loop's own directory.
 func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
+	t.Parallel()
 	const body, theirs = "BYTES-OF-THE-FILE", "BYTES-OF-THE-PEERS"
 	dir := filesDir(t, map[string][]byte{"a.txt": []byte(body), "sub/a.txt": []byte(theirs)})
 	k := &keeps{AgentExecutor: echoing{}}
@@ -525,7 +536,7 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 	store := agentsession.NewMemoryStore()
 	o := peerOptions(model, store, dir, t.TempDir())
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
-	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
 	s, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -533,7 +544,7 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	var mu sync.Mutex
 	var asked []string
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if _, err := driven(t, ctx, s, agent.Rules{
 		Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
@@ -585,6 +596,7 @@ func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
 // What agent_send refuses of files is refused before anybody is asked, and an
 // agent there is none of is sent nothing.
 func TestAFileThatIsNotSentToAnAgent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, args, want string }{
 		{"no such file", `{"agent":"painter","input":"x","files":["none.txt"]}`, "none.txt"},
 		{"out of the workspace", `{"agent":"painter","input":"x","files":["../a.txt"]}`, "files: "},
@@ -594,6 +606,7 @@ func TestAFileThatIsNotSentToAnAgent(t *testing.T) {
 		{"an agent there is none of", `{"agent":"nobody","input":"x","files":["a.txt"]}`, `there is no agent "nobody"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := filesDir(t, map[string][]byte{"a.txt": []byte("A\n"), "empty.txt": nil})
 			k := &keeps{AgentExecutor: echoing{}}
 			up := serve(t, k)
@@ -611,6 +624,7 @@ func TestAFileThatIsNotSentToAnAgent(t *testing.T) {
 // agent_cancel takes no files: a call that names some claims what any cancel
 // does, and is refused by the server with nothing read.
 func TestACancelClaimsNoFiles(t *testing.T) {
+	t.Parallel()
 	const args = `{"agent":"painter","task":"t1","files":["a.txt"]}`
 	dir := filesDir(t, map[string][]byte{"a.txt": []byte("BYTES-OF-THE-FILE")})
 	k := &keeps{AgentExecutor: echoing{}}
@@ -618,7 +632,7 @@ func TestACancelClaimsNoFiles(t *testing.T) {
 	model := &fileScript{calls: map[string][][2]string{"main": {{daxa2a.AgentCancelTool, args}}}}
 	o := peerOptions(model, agentsession.NewMemoryStore(), dir, t.TempDir())
 	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
-	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
 	s, err := agent.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)

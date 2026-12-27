@@ -23,6 +23,7 @@ func readsAll(role string, m *roles) {
 }
 
 func TestAPeerMadeUnderAClosedNamesIsNotTheClosedOnes(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{"main": {
 		reviewer, sendAgent("reviewer", "one"), closeCall("reviewer"),
 		reviewer, sendAgent("reviewer", "two"), goOn("reviewer", "three"),
@@ -67,6 +68,7 @@ func TestAPeerMadeUnderAClosedNamesIsNotTheClosedOnes(t *testing.T) {
 // A peer_close with drop_work while a message is being worked on cuts the agent's
 // run, and the message comes to nothing the agent said.
 func TestPeerCloseWithDropWorkCutsAMessageBeingWorkedOn(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{"main": {reviewer, sendAgent("reviewer", "hang")}})
 	started, cut := make(chan struct{}, 1), make(chan struct{}, 1)
 	model.hook = func(ctx context.Context, _, last string, _ []string) error {

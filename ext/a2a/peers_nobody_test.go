@@ -18,6 +18,7 @@ import (
 // answerable: the next message, sent where a person answers, has the call made again,
 // asked and run.
 func TestAPeersCallNobodyCouldApproveStaysAnswerable(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("reviewer", "R", "bash"), sendAgent("reviewer", "make x")},
 		"R":    {{"bash", `{"command":"touch x"}`}},

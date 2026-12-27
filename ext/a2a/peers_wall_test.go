@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
@@ -24,6 +23,7 @@ import (
 )
 
 func TestAPeerServesNoContextButItsOwn(t *testing.T) {
+	t.Parallel()
 	create := func(name string) [2]string {
 		return createCall(`{"name":"` + name + `","description":"d","instructions":"You are the ` + peerMarker + ` ` + name + `.","tools":["read"]}`)
 	}
@@ -41,7 +41,7 @@ func TestAPeerServesNoContextButItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	if _, err := driven(t, ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)

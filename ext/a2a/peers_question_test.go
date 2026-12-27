@@ -51,6 +51,7 @@ func askBranch(got func(string)) extension.Extension {
 // agent's model's: it is not passed up, and is cancelled by policy, at whatever level
 // it is.
 func TestAToolsQuestionInAPeersRunIsNotPassedUp(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", "ask_branch", daxa2a.CreateTool, daxa2a.AgentSendTool), sendAgent("ay", "go")},
 		"A":    {{"ask_branch", `{}`}, makesWith("bee", "B", "ask_branch"), sendAgent("bee", "go")},
@@ -97,29 +98,32 @@ var touchX = [2]string{"bash", `{"command":"touch x"}`}
 // waitingAsks waits until want questions wait for somebody, or are shown.
 func waitingAsks(t *testing.T, want int, when string) {
 	t.Helper()
-	eventually(t, fmt.Sprintf("%d waiting questions %s", want, when), func() bool { return inElicit() == want })
+	eventually(t, fmt.Sprintf("%d waiting questions %s", want, when), func() bool { return inElicit(t) == want })
 }
 
 // A permission an agent, or an agent's agent, asks with nobody there to answer,
 // however many levels down, as when the person leaves right after sending, waits:
 // whoever attaches is asked, once, and the call runs. task_cancel and the session's
 // close end the task promptly instead, and the call is not run.
+//
+// Serial: an end has five seconds, which other tests' load could use up. Its rows run side by side.
 func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
 	for levels := range 3 {
 		for _, how := range []string{"attach", "task_cancel", "close"} {
 			t.Run(fmt.Sprintf("%d levels nested, %s", levels, how), func(t *testing.T) {
+				t.Parallel()
+				ownGoroutines(t)
 				model, _ := chain(levels, []string{"bash"}, touchX)
 				s, o, w := rolesSession(t, model, depth(3))
-				before := inElicit()
 				// Nobody answers: no rules, and nobody attached.
 				begun(t, s)
-				waitingAsks(t, before+1, "with nobody there")
+				waitingAsks(t, 1, "with nobody there")
 				held := s.Agent().Tasks()
 				if len(held) != 1 {
 					t.Fatalf("%d tasks, want the message's", len(held))
 				}
 				for _, task := range held {
-					endsWaiting(t, s, o, w, task, how, before)
+					endsWaiting(t, s, o, w, task, how)
 				}
 			})
 		}
@@ -127,7 +131,7 @@ func TestATaskWaitingOnAnUnansweredPermissionEnds(t *testing.T) {
 }
 
 // endsWaiting ends a task whose agent's call of touchX waits, how says by what.
-func endsWaiting(t *testing.T, s *agent.Session, o agent.Options, w *daxa2a.Watch, task agenttool.Task, how string, before int) {
+func endsWaiting(t *testing.T, s *agent.Session, o agent.Options, w *daxa2a.Watch, task agenttool.Task, how string) {
 	t.Helper()
 	start := time.Now()
 	switch how {
@@ -157,10 +161,10 @@ func endsWaiting(t *testing.T, s *agent.Session, o agent.Options, w *daxa2a.Watc
 	}
 	select {
 	case <-task.Done():
-	case <-time.After(20 * time.Second):
+	case <-time.After(patience):
 		t.Fatalf("the task had not ended after the %s", how)
 	}
-	waitingAsks(t, before, "after the "+how)
+	waitingAsks(t, 0, "after the "+how)
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("the %s took %s", how, took)
 	}
@@ -177,15 +181,18 @@ func endsWaiting(t *testing.T, s *agent.Session, o agent.Options, w *daxa2a.Watc
 // person, naming the agent, and their answer holds. With nobody there it waits for
 // somebody, and leaves nothing waiting once its task is cancelled or the session
 // closed; under -p it is refused at once and the work goes on without it.
+//
+// Serial: an end has five seconds, which other tests' load could use up. Its rows run side by side.
 func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 	for levels, asks := range []string{"ay", "p-b"} {
 		for _, how := range []string{"allowed", "denied", "-p", "attach", "task_cancel", "close"} {
 			t.Run(asks+", "+how, func(t *testing.T) {
+				t.Parallel()
+				ownGoroutines(t)
 				gate := filepath.Join(t.TempDir(), "gate")
 				model, asker := chain(levels, []string{"bash", "background"}, startIn(onceOpen(gate, "END")))
 				model.woken = map[string][2]string{asker: touchX}
 				s, o, w := rolesSession(t, model, func(o *agent.Options) { o.OneShot = how == "-p" })
-				before := inElicit()
 				questions := make(chan agentturn.Question, 16)
 				// Somebody is there while the message runs, to allow the command
 				// started, and leaves once it is done.
@@ -223,13 +230,13 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 						t.Errorf("the message came to %q, want the refusal and the agent's answer", late)
 					}
 				default:
-					waitingAsks(t, before+1, "with nobody there")
+					waitingAsks(t, 1, "with nobody there")
 					held := s.Agent().Tasks()
 					if len(held) != 1 {
 						t.Fatalf("%d tasks, want the message's", len(held))
 					}
 					for _, task := range held {
-						endsWaiting(t, s, o, w, task, how, before)
+						endsWaiting(t, s, o, w, task, how)
 					}
 				}
 			})
@@ -241,6 +248,7 @@ func TestANestedPeersCallAskedAfterTheSendReturned(t *testing.T) {
 // message that reached the agent, once the agent's call has answered: it is no call of
 // the interrupted run's own. The main agent lists it as the agent's and stops it.
 func TestANestedPeersProcessOutlivesThePersonsInterruptOfTheSend(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "server.pid")
 	model := nestedChain(startIn(serving(pidfile)))
 	answeredB := make(chan struct{}, 4)

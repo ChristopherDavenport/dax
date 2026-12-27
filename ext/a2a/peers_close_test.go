@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -34,6 +33,7 @@ var (
 // The tool is offered with the two arguments and a description that says what
 // closing frees and what drop_work cancels.
 func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
+	t.Parallel()
 	s, _, _ := rolesSession(t, script(nil))
 	tl, ok := s.Kit.LookupTool(daxa2a.CloseTool)
 	if !ok {
@@ -54,13 +54,14 @@ func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
 // A closed agent is no longer listed, a message to it is refused, and its name is
 // free for peer_create again. A name none has and a configured agent's are errors.
 func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
+	t.Parallel()
 	up := frontAgent(t, &told{})
 	model := script(map[string][][2]string{"main": {
 		reviewer, sendAgent("reviewer", "one"), closeCall("ghost"), closeCall("painter"), closeCall("reviewer"),
 		listThem, sendAgent("reviewer", "two"), reviewer,
 	}})
 	s, _, _ := rolesSession(t, model, func(o *agent.Options) {
-		o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second,
+		o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience,
 			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
 	})
 	out := answered(t, s, agent.Rules{})
@@ -84,6 +85,7 @@ func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 // A resumed session does not bring a closed agent back, its name is free there, and
 // one made of that name is another: its context is not the closed one's.
 func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{"main": {reviewer, sendAgent("reviewer", "one"), closeCall("reviewer")}})
 	s, o, _ := rolesSession(t, model)
 	at := contextOf(t, answered(t, s, agent.Rules{})[1])
@@ -110,6 +112,7 @@ func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
 // answered comes to nobody. The command it left running goes on, listed to the main
 // agent as its, which stops it; the name is free after.
 func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	model := script(map[string][][2]string{
 		"main": {makesWith("builder", "A", "background"), sendAgent("builder", "go")},
@@ -156,6 +159,7 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 // The shipped rules allow a plain close unasked wherever a message to a made agent
 // is, and ask the person about drop_work: no rule allows dropping work.
 func TestPeerCloseAsksOnlyForDropWork(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{"main": {reviewer, closeCall("reviewer"), reviewer, dropping("reviewer")}})
 	s, _, _ := rolesSession(t, model, allowing())
 	var mu sync.Mutex
@@ -177,6 +181,7 @@ func TestPeerCloseAsksOnlyForDropWork(t *testing.T) {
 // An agent whose call waits for the person is at work: a plain close is refused, and
 // drop_work withdraws the question, runs nothing and closes it.
 func TestPeerCloseOfAnAgentWhoseCallWaits(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("scout", "A", "bash"), sendAgent("scout", "go")},
 		"A":    {{"bash", `{"command":"touch x"}`}},
@@ -218,6 +223,7 @@ func closing(t *testing.T, s *agent.Session, args string) (string, error) {
 // A session branched at a point before an agent was closed, and resumed there, has
 // the agent: the close is not on the branch's path.
 func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{"main": {reviewer, sendAgent("reviewer", "one"), closeCall("reviewer")}})
 	s, o, _ := rolesSession(t, model)
 	answered(t, s, agent.Rules{})
@@ -264,6 +270,7 @@ func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
 // An agent that holds peer_close closes only those it made: neither itself nor
 // another of its creator's is one it can name.
 func TestAPeerCannotCloseItselfOrItsParentsOtherPeers(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("bee", "B", "read"), makesWith("ay", "A", append(reachTools, daxa2a.CloseTool)...), sendAgent("ay", "go"), listThem},
 		"A":    {closeCall("ay"), closeCall("bee")},

@@ -21,6 +21,7 @@ import (
 // an agent that waits on a check, or edits many files, asks more often than any
 // bound on rounds that a remote agent might be held to.
 func TestOneMessageToACreatedPeerAnswersManyOfItsCalls(t *testing.T) {
+	t.Parallel()
 	const n = 24
 	var calls [][2]string
 	for i := range n {

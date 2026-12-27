@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -40,8 +39,10 @@ func pausing(role string, release <-chan struct{}) func(context.Context, string,
 // every mode unasked: the message arrives framed with the agent's name while the
 // task is open, and the answer later as the call's late result.
 func TestAPeerTellsItsSenderWhileItWorks(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"", policy.ModePlan, policy.ModeDontAsk, policy.ModeBypass} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			release := make(chan struct{})
 			model := script(map[string][][2]string{
 				"main": {made("ay", "A", ""), sendAgent("ay", "go")},
@@ -83,6 +84,7 @@ func TestAPeerTellsItsSenderWhileItWorks(t *testing.T) {
 
 // The sender of an agent's agent is its creator, not the main agent.
 func TestANestedPeersSenderIsItsCreator(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", append([]string{"read"}, reachTools...)...), sendAgent("ay", "go")},
@@ -111,6 +113,7 @@ func TestANestedPeersSenderIsItsCreator(t *testing.T) {
 // none of its creator's and none it creates, unasked; and it cannot hand
 // agent_send on.
 func TestAnAgentNotGivenAgentSendReachesItsSenderAlone(t *testing.T) {
+	t.Parallel()
 	const alone = "you may send to sender alone"
 	up := serve(t, echoing{})
 	calls := []struct {
@@ -138,7 +141,7 @@ func TestAnAgentNotGivenAgentSendReachesItsSenderAlone(t *testing.T) {
 	model.answers = map[string]func([]string) string{"A": func(outs []string) string { got <- outs; return "done" }}
 	sess, _, _ := rolesSession(t, model, func(o *agent.Options) {
 		o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub,
-			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 5 * time.Second})}
+			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: patience})}
 	})
 	var mu sync.Mutex
 	var asked []string
@@ -167,6 +170,7 @@ func TestAnAgentNotGivenAgentSendReachesItsSenderAlone(t *testing.T) {
 // The name sender is no agent's (what a message to it may hold is
 // TestAnAgentSendToSender's).
 func TestTheNameSender(t *testing.T) {
+	t.Parallel()
 	sess, _, _ := rolesSession(t, script(map[string][][2]string{"main": {made("sender", "S", ""), {daxa2a.AgentsTool, `{}`}}}))
 	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], "means whoever sent you your message") || out[1] != "There are no agents." {
 		t.Errorf("outputs %q", out)
@@ -179,6 +183,7 @@ func TestTheNameSender(t *testing.T) {
 
 // A task takes 32 messages: the 33rd's error is the call's result.
 func TestAPeerTellsItsSenderAtMost32Times(t *testing.T) {
+	t.Parallel()
 	var mine [][2]string
 	for i := range 33 {
 		mine = append(mine, sendAgent("sender", fmt.Sprintf("note %d", i)))

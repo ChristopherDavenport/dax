@@ -33,6 +33,7 @@ func staysOpen(ctx context.Context, role, _ string, outs []string) error {
 // up, and the calls it left are settled in the agent's own session, a child of the
 // creating agent's.
 func TestANestedPeersCallsAreSettledInItsOwnSessionAfterAnInterrupt(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", daxa2a.CreateTool, daxa2a.AgentSendTool, "bash"), sendAgent("ay", "go")},
 		"A":    {makesWith("bee", "B", "bash"), sendAgent("bee", "make x")},

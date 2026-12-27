@@ -19,6 +19,7 @@ import (
 )
 
 func TestAPeersConsentIsForAgentSendAlone(t *testing.T) {
+	t.Parallel()
 	if peerConsent(nil) != nil {
 		t.Error("a session with no consent gives its peers one")
 	}
@@ -62,6 +63,7 @@ func (goingTask) ID() string            { return "painter/t1/x" }
 func (goingTask) Done() <-chan struct{} { return nil }
 
 func TestWhatACallIsToldOfItsTask(t *testing.T) {
+	t.Parallel()
 	h := newHub(loopEnv{}, agents.Options{})
 	c := h.main()
 	l := &agentLink{}

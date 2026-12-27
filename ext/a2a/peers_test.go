@@ -17,6 +17,7 @@ import (
 // for the context, however many messages it has, and one child session holding
 // its runs in order.
 func TestAMadeAgentsContextsAreSubsessions(t *testing.T) {
+	t.Parallel()
 	sess, o, _ := rolesSession(t, script(map[string][][2]string{"main": {
 		made("reviewer", "R", ""), sendAgent("reviewer", "one"), goOn("reviewer", "two"), sendAgent("reviewer", "three"),
 	}}))

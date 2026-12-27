@@ -32,6 +32,7 @@ import (
 )
 
 func TestARemoteIsChecked(t *testing.T) {
+	t.Parallel()
 	ok := daxa2a.Remote{Name: "reviewer", URL: "https://reviewer.example"}
 	for _, tc := range []struct {
 		name string
@@ -73,6 +74,7 @@ func TestARemoteIsChecked(t *testing.T) {
 }
 
 func TestTheExtension(t *testing.T) {
+	t.Parallel()
 	// The tools, the claim a message to an agent makes and
 	// the claim of a created peer on another model are owned in every
 	// session, with or without configured remotes; both claims ask until
@@ -167,8 +169,8 @@ func serveWith(t *testing.T, exec a2asrv.AgentExecutor, o serveOpts) *remote {
 	})
 	if o.tls {
 		r.Server = httptest.NewTLSServer(h)
-		tlsTransport = r.Client().Transport
-		t.Cleanup(func() { tlsTransport = nil })
+		trusted.Store(r.URL, r.Client().Transport)
+		t.Cleanup(func() { trusted.Delete(r.URL) })
 	} else {
 		r.Server = httptest.NewServer(h)
 	}
@@ -178,9 +180,20 @@ func serveWith(t *testing.T, exec a2asrv.AgentExecutor, o serveOpts) *remote {
 	return r
 }
 
-// tlsTransport trusts the https test server serveWith last started,
-// for open to give dax-a2a.
-var tlsTransport http.RoundTripper
+// trusted holds, by its URL, what trusts each https test server serveWith
+// started, for open to give dax-a2a.
+var trusted sync.Map
+
+// trust is the transport that trusts the first of remotes with one, nil for
+// none.
+func trust(remotes []daxa2a.Remote) http.RoundTripper {
+	for _, r := range remotes {
+		if rt, ok := trusted.Load(r.URL); ok {
+			return rt.(http.RoundTripper)
+		}
+	}
+	return nil
+}
 
 // requests is how many requests the server has had.
 func (r *remote) requests() int {
@@ -315,7 +328,7 @@ func open(t *testing.T, remotes []daxa2a.Remote, allow []string, input string, e
 		Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:      agentsession.NewMemoryStore(),
 		Policy:     &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: allow}},
-		Extensions: append([]extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: 2 * time.Second}.WithTransport(tlsTransport))}, extra...),
+		Extensions: append([]extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: remotes, CardTimeout: patience}.WithTransport(trust(remotes)))}, extra...),
 		Log:        log.log,
 	}
 	s, err := agent.New(context.Background(), o)
@@ -366,11 +379,10 @@ func output(t *testing.T, s *agent.Session) string {
 // one whose card cannot be fetched, or whose token is not set, is not
 // offered, and the session says why once, never with the token.
 func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
-	t.Setenv("PEER_TOKEN", "s3cret-token")
-	t.Setenv("UNSET_TOKEN", "")
 	s, log := open(t, []daxa2a.Remote{
 		{Name: "painter", URL: up.URL},
 		{Name: "gone", URL: down.URL},
@@ -401,12 +413,12 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 // with no URL, variable name or library error; the person's note keeps
 // the cause.
 func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	elsewhere := serveWith(t, echoing{}, serveOpts{endpoint: func(string) string { return "http://peer.invalid/rpc" }})
 	mute := serveWith(t, echoing{}, serveOpts{endpoint: func(string) string { return "" }})
-	t.Setenv("UNSET_TOKEN", "")
 	for _, c := range []struct {
 		name, plain, note string
 		remote            daxa2a.Remote
@@ -417,6 +429,7 @@ func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 		{"another address", "it could not be reached, or its description could not be read", "the card names no endpoint at", daxa2a.Remote{Name: "painter", URL: elsewhere.URL}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			model := &scripted{calls: [][2]string{{daxa2a.AgentsTool, `{}`}, {daxa2a.AgentSendTool, agentSend("painter", "hi")}}}
 			var log logged
 			s, err := agent.New(t.Context(), agent.Options{
@@ -454,6 +467,8 @@ func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 }
 
 // A card that cannot be fetched in time does not hold the session up.
+//
+// Serial: the session has three seconds to start, which load could use up.
 func TestASlowCardIsNotWaitedOn(t *testing.T) {
 	block := make(chan struct{})
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -487,6 +502,7 @@ func TestASlowCardIsNotWaitedOn(t *testing.T) {
 // anything: the run that made it is told so to an AfterRun hook, which
 // is what turns a background memory pass's auto into propose. (#160)
 func TestACallToARemoteIsOpenWorld(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	got := make(chan extension.Run, 2)
 	watcher := extension.Extension{Name: "watcher", AfterRun: func(extension.Env) (func(context.Context, extension.Run), error) {
@@ -501,7 +517,7 @@ func TestACallToARemoteIsOpenWorld(t *testing.T) {
 		if !slices.Equal(r.Calls, []string{daxa2a.AgentSendTool}) || !r.OpenWorld {
 			t.Errorf("the hook was told %+v; want the message to painter, open-world", r)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the hook was not told about the run")
 	}
 }
@@ -510,11 +526,12 @@ func TestACallToARemoteIsOpenWorld(t *testing.T) {
 // one they allow runs, carrying the token to the configured origin
 // only.
 func TestACallAsksThenCompletes(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
-	t.Setenv("PEER_TOKEN", "s3cret-token")
 	remotes := []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}
 
 	t.Run("asks by default", func(t *testing.T) {
+		t.Parallel()
 		s, _ := open(t, remotes, nil, "paint the fence")
 		var asked []string
 		end, err := driven(t, t.Context(), s, agent.Rules{Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
@@ -531,6 +548,7 @@ func TestACallAsksThenCompletes(t *testing.T) {
 	})
 
 	t.Run("allowed, it completes", func(t *testing.T) {
+		t.Parallel()
 		s, log := open(t, remotes, []string{"peer(painter)"}, "paint the fence")
 		if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
@@ -563,8 +581,8 @@ func TestACallAsksThenCompletes(t *testing.T) {
 // work to another origin (another port here, a host over http, this
 // machine for an https peer) is not offered, and nothing is sent there.
 func TestACardNamingAnotherOriginIsNotOffered(t *testing.T) {
+	t.Parallel()
 	other := serve(t, echoing{})
-	t.Setenv("PEER_TOKEN", "s3cret-token")
 	for _, tc := range []struct {
 		name string
 		o    serveOpts
@@ -575,6 +593,7 @@ func TestACardNamingAnotherOriginIsNotOffered(t *testing.T) {
 		{"another scheme at the same host and port", serveOpts{tls: true, endpoint: func(self string) string { return strings.Replace(self, "https:", "http:", 1) }}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			before := other.requests()
 			card := serveWith(t, echoing{}, tc.o)
 			s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
@@ -598,8 +617,8 @@ func TestACardNamingAnotherOriginIsNotOffered(t *testing.T) {
 // on a call, since Go's client would carry the token to a subdomain, to
 // another port, or from https to http; one within the origin is.
 func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	other := serve(t, echoing{})
-	t.Setenv("PEER_TOKEN", "s3cret-token")
 	away := func(path string) func(http.ResponseWriter, *http.Request) bool {
 		return func(w http.ResponseWriter, req *http.Request) bool {
 			if req.URL.Path != path || req.URL.Query().Get("moved") != "" {
@@ -611,6 +630,7 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 	}
 
 	t.Run("the card", func(t *testing.T) {
+		t.Parallel()
 		before := other.requests()
 		card := serveWith(t, echoing{}, serveOpts{route: away(a2asrv.WellKnownAgentCardPath)})
 		s, log := open(t, []daxa2a.Remote{{Name: "painter", URL: card.URL, TokenEnv: "PEER_TOKEN"}}, nil, "")
@@ -623,6 +643,7 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 	})
 
 	t.Run("a call", func(t *testing.T) {
+		t.Parallel()
 		before := other.requests()
 		up := serveWith(t, echoing{}, serveOpts{route: away("/")})
 		s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
@@ -645,6 +666,7 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 	})
 
 	t.Run("within the origin", func(t *testing.T) {
+		t.Parallel()
 		var up *remote
 		up = serveWith(t, echoing{}, serveOpts{route: func(w http.ResponseWriter, req *http.Request) bool {
 			if req.URL.Path != a2asrv.WellKnownAgentCardPath || req.URL.Query().Get("moved") != "" {
@@ -693,7 +715,7 @@ func (c contexts) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q 
 // it, and no person is asked. A later message goes in the context the agent
 // named.
 func TestTheRemotesQuestionIsTheCallsResult(t *testing.T) {
-	t.Setenv("PEER_TOKEN", "s3cret-token")
+	t.Parallel()
 	var mu sync.Mutex
 	var seen []string
 	agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
@@ -709,7 +731,7 @@ func TestTheRemotesQuestionIsTheCallsResult(t *testing.T) {
 		Model: "scripted", Streamer: turnEnding{Streamer: model}, Dir: t.TempDir(), UserDir: t.TempDir(),
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(painter)"}}},
-		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second,
+		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience,
 			Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}})},
 	})
 	if err != nil {
@@ -745,8 +767,9 @@ func TestTheRemotesQuestionIsTheCallsResult(t *testing.T) {
 
 // The session's close leaves an agent's task that waits on a question as it
 // is: nothing is cancelled at the agent.
+//
+// Serial: a wrong cancel has a second to come, which under load it might not do.
 func TestASessionsCloseLeavesAnAgentsWaitingTask(t *testing.T) {
-	t.Setenv("PEER_TOKEN", "s3cret-token")
 	agentSide := asking{cancelled: make(chan a2a.TaskID, 4)}
 	up := serve(t, agentSide)
 	s, _ := open(t, []daxa2a.Remote{{Name: "painter", URL: up.URL, TokenEnv: "PEER_TOKEN"}}, []string{"peer(painter)"}, "paint")
@@ -767,6 +790,7 @@ func TestASessionsCloseLeavesAnAgentsWaitingTask(t *testing.T) {
 // What the session notes of a peer is cleaned of escape sequences: a
 // card's status line is the remote's text.
 func TestANoteCarriesNoEscapes(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -800,8 +824,10 @@ func TestANoteCarriesNoEscapes(t *testing.T) {
 // fails the session's start is a name configured twice, since the name
 // is how a peer is addressed.
 func TestAPeerIsNamedOnce(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	t.Run("like another tool", func(t *testing.T) {
+		t.Parallel()
 		s, _ := open(t, []daxa2a.Remote{{Name: "read", URL: up.URL}}, []string{"peer(read)"}, "paint", coding.New(0))
 		if _, err := driven(t, t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
 			t.Fatal(err)
@@ -811,6 +837,7 @@ func TestAPeerIsNamedOnce(t *testing.T) {
 		}
 	})
 	t.Run("twice", func(t *testing.T) {
+		t.Parallel()
 		_, err := agent.New(context.Background(), agent.Options{
 			Model: "scripted", Streamer: &scripted{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "painter", URL: up.URL}}})},
@@ -823,6 +850,7 @@ func TestAPeerIsNamedOnce(t *testing.T) {
 
 // A card is read up to a bound: one past it is not offered.
 func TestABigCardIsNotRead(t *testing.T) {
+	t.Parallel()
 	big := serveWith(t, echoing{}, serveOpts{route: func(w http.ResponseWriter, req *http.Request) bool {
 		if req.URL.Path != a2asrv.WellKnownAgentCardPath {
 			return false

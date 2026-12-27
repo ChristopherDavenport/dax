@@ -11,6 +11,7 @@ import (
 )
 
 func TestAFailedMessageNamesTheCommandsLeftRunning(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("helper", "A", "background"), sendAgent("helper", "go")},
 		"A":    {startIn("sleep 43.1111")},

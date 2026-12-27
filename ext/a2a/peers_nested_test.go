@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -34,6 +33,7 @@ import (
 // main agent. Three levels deep, the fourth creation is refused with a
 // sub-agent's wording.
 func TestAPeerCreatesAPeerAndThreeLevelsDeepThenTheDepthIsRefused(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", reachTools...), sendAgent("ay", "go")},
 		"A":    {makesWith("bee", "B", reachTools...), sendAgent("bee", "from a")},
@@ -54,6 +54,7 @@ func TestAPeerCreatesAPeerAndThreeLevelsDeepThenTheDepthIsRefused(t *testing.T) 
 
 // Two loops each have an agent of one name, and each lists its own alone.
 func TestTwoLoopsMayEachHaveAPeerOfTheSameName(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {
 			makesWith("worker", "W1", "read"), makesWith("ay", "A", append(reachTools, "read")...),
@@ -101,6 +102,7 @@ func definitionsOf(t *testing.T, s *agentsession.Session) []string {
 // conversation a subsession of its own, every session verifies, and a resumed
 // session that goes on with the agent finds the agents it had.
 func TestAPeersPeersAreRecordedUnderItAndFoundAgainOnAResume(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("ay", "A", append(reachTools, "read")...), sendAgent("ay", "go")},
 		"A":    {makesWith("bee", "B", "read"), sendAgent("bee", "hello")},
@@ -183,6 +185,7 @@ func chainBegun(t *testing.T, s *agent.Session, model *roles) string {
 // A nested agent's command ends after its turn: the agent is woken, answers, and
 // the answer travels up as the late result of each message, to the main agent.
 func TestANestedPeersProcessWakesItAndTheAnswerTravelsUp(t *testing.T) {
+	t.Parallel()
 	gate := filepath.Join(t.TempDir(), "gate")
 	model := nestedChain(startIn(onceOpen(gate, "NESTED-END")))
 	s, _, _ := rolesSession(t, model)
@@ -203,6 +206,7 @@ func TestANestedPeersProcessWakesItAndTheAnswerTravelsUp(t *testing.T) {
 // answer to it is reported to the main agent. No rule names a tool of the
 // agents'.
 func TestANestedPeersReportReachesThePeerThatSentTheMessage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, gate := filepath.Join(dir, "server.pid"), filepath.Join(dir, "gate")
 	model := nestedChain(startIn(serving(pidfile)), startIn(onceOpen(gate, "NESTED-CHECK")))
@@ -224,8 +228,10 @@ func TestANestedPeersReportReachesThePeerThatSentTheMessage(t *testing.T) {
 // main agent's task for the agent that made it leaves it running, listed to the
 // main agent as the nested one's, which stops it.
 func TestANestedPeersServerDiesWithTheSessionAndOutlivesTheCancelOfItsCreatorsTask(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"task_cancel", "close"} {
 		t.Run(how, func(t *testing.T) {
+			t.Parallel()
 			pidfile := filepath.Join(t.TempDir(), "server.pid")
 			model := nestedChain(startIn(serving(pidfile)))
 			s, _, _ := rolesSession(t, model)
@@ -278,6 +284,7 @@ func goesOn(o *agent.Options) { o.Streamer = o.Streamer.(waiting).Streamer }
 // A conversation has max_subagents messages being worked on at once, 8 when not
 // set: the one past it is refused, naming the setting.
 func TestMessagesAtOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		set, most int
@@ -286,6 +293,7 @@ func TestMessagesAtOnce(t *testing.T) {
 		{"a set value", 2, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			gates := map[string]chan struct{}{}
 			calls := [][2]string{makesWith("mine", "W", "read")}
 			for i := 0; i <= tc.most+1; i++ {
@@ -312,7 +320,11 @@ func TestMessagesAtOnce(t *testing.T) {
 			// One that ends frees its place, and no more than it: the refused
 			// message is taken, the one after it refused.
 			close(gates["hold-0"])
-			waitUntil(t, "the first message's end", func() bool { return len(s.Agent().Tasks()) == tc.most-1 && !s.Agent().State().Running })
+			// Its late result starts a run of its own, which is over too: the task
+			// is gone a moment before that run is there to be seen.
+			waitUntil(t, "the first message's end", func() bool {
+				return len(s.Agent().Tasks()) == tc.most-1 && lateOf(s, out[1]) != out[1] && !s.Agent().State().Running
+			})
 			model.then(map[string][][2]string{"main": {sendAgent("mine", fmt.Sprintf("hold-%d", tc.most)), sendAgent("mine", fmt.Sprintf("hold-%d", tc.most+1))}})
 			if out = begun(t, s); len(out) != 2 {
 				t.Fatalf("outputs %q", out)
@@ -330,6 +342,7 @@ func TestMessagesAtOnce(t *testing.T) {
 // A loop has its own max_subagents messages, here 4: the main agent's and a
 // nested agent's are counted apart, and the fifth of one loop is refused.
 func TestMessagesAreCountedALoop(t *testing.T) {
+	t.Parallel()
 	gates := map[string]chan struct{}{"hold-main": make(chan struct{})}
 	var inA [][2]string
 	for i := 1; i <= 5; i++ {
@@ -362,6 +375,7 @@ func TestMessagesAreCountedALoop(t *testing.T) {
 // on the loop that calls them, and not what acts on the person's session or on the
 // main conversation's tasks, nor a tool that is gone.
 func TestACreatedPeerMayBeGivenThePeerToolsAndNotWhatActsOnThePersonsSession(t *testing.T) {
+	t.Parallel()
 	grants := []struct {
 		tool  string
 		given bool
@@ -393,6 +407,7 @@ func TestACreatedPeerMayBeGivenThePeerToolsAndNotWhatActsOnThePersonsSession(t *
 // make or reach agents: one named that it does not hold is refused, and so is the
 // default set of one that holds none of it.
 func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {
 			makesWith("ay", "A", reachTools...), sendAgent("ay", "go"),
@@ -431,11 +446,13 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 // allowed, it runs; declined, it does not, and the nested agent reads the refusal;
 // "yes, always" is the grant of the call that asked, so its second asks nothing.
 func TestANestedPeersAskedCallReachesThePersonNamingThePeer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		how   string
 		asked int // B makes two calls of one command
 	}{{"allowed", 2}, {"declined", 2}, {"always", 1}} {
 		t.Run(tc.how, func(t *testing.T) {
+			t.Parallel()
 			touch := [2]string{"bash", `{"command":"touch x"}`}
 			model := script(map[string][][2]string{
 				"main": {makesWith("ay", "A", daxa2a.CreateTool, daxa2a.AgentSendTool, "bash"), sendAgent("ay", "go")},
@@ -485,9 +502,7 @@ func TestANestedPeersAskedCallReachesThePersonNamingThePeer(t *testing.T) {
 // allows it, and an agent made on a model outside the session's asks unless
 // peer_model(<glob>) allows it.
 func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
-	up := frontAgent(t, modelFunc(func(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-		return agentSays(req, sink, "echo: "+lastSaid(req))
-	}))
+	t.Parallel()
 	far := [2]string{daxa2a.CreateTool, `{"name":"far","description":"d","model":"other-model"}`}
 	for _, tc := range []struct {
 		name   string
@@ -502,6 +517,10 @@ func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
 		{"peer_model(glob) allows it", []string{"peer_model(other-*)"}, far, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			up := frontAgent(t, modelFunc(func(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+				return agentSays(req, sink, "echo: "+lastSaid(req))
+			}))
 			b, _ := json.Marshal(append(reachTools, "read"))
 			model := script(map[string][][2]string{
 				"main": {made("ay", "A", `,"tools":`+string(b)+`,"peers":["staging"]`), sendAgent("ay", "go")},
@@ -509,7 +528,7 @@ func TestARuleOfThePersonDecidesANestedPeersCalls(t *testing.T) {
 			})
 			s, _, _ := rolesSession(t, model, func(o *agent.Options) {
 				o.Policy.User.Allow = append(o.Policy.User.Allow, tc.allow...)
-				o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second,
+				o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience,
 					Remotes: []daxa2a.Remote{{Name: "staging", URL: up.URL}}})}
 			})
 			var mu sync.Mutex

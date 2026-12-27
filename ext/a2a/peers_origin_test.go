@@ -33,6 +33,7 @@ type noTasks struct{ agenttool.Tasks }
 // nothing else of the call that sent the message: no call, elicitor,
 // tasks or transcript of it.
 func TestANestedPeersContextCarriesOnlyTheCreatingConversationsIdentity(t *testing.T) {
+	t.Parallel()
 	rec := &session.Recorder{}
 	origin := agentkit.ContextWithRecorder(context.Background(), rec)
 	origin = agentturn.ContextWithRunID(origin, "run-of-origin")

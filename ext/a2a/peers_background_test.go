@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
@@ -21,6 +20,7 @@ import (
 
 // peer_create's limits and its answer.
 func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 201)
 	big := strings.Repeat("y", 32<<10+1)
 	model := &peerScript{calls: [][2]string{
@@ -82,6 +82,7 @@ func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 // such a rule: the per-peer tools had no matcher, so a rule with a
 // specifier, painter(*), failed the session's start then as now.
 func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
+	t.Parallel()
 	up := serve(t, echoing{})
 	var mu sync.Mutex
 	var logged []string
@@ -90,7 +91,7 @@ func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask",
 			UserPath: "/home/u/.dax/config.json", User: policy.Rules{Allow: []string{"painter", "peer(painter)", "painterly"}},
 			ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Deny: []string{"painter"}}},
-		Extensions: []extension.Extension{a2a.New(a2a.Options{Subagent: scriptedSub, Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: 2 * time.Second})},
+		Extensions: []extension.Extension{a2a.New(a2a.Options{Subagent: scriptedSub, Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: patience})},
 		Log: func(format string, args ...any) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -123,6 +124,7 @@ func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
 // its place; a rule of the project's as one of the user's. The session
 // starts with a specifier on task_model, which had a matcher.
 func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
+	t.Parallel()
 	user := func(r policy.Rules) *policy.Settings {
 		return &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json", User: r}
 	}
@@ -151,6 +153,7 @@ func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
 		{name: "none", policy: user(policy.Rules{Allow: []string{"tasks", "task_output", "task_cancel", "peer_model(opus-*)"}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var mu sync.Mutex
 			var stale []string
 			s, err := agent.New(t.Context(), agent.Options{
@@ -183,6 +186,7 @@ func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
 // rule: the tool had no matcher, so a rule with a specifier failed the
 // session's start then as now.
 func TestAStaleRuleOfTheForkToolIsLogged(t *testing.T) {
+	t.Parallel()
 	const said = "names the fork tool, which has been removed, so it matches nothing: "
 	for _, tc := range []struct {
 		name   string
@@ -203,6 +207,7 @@ func TestAStaleRuleOfTheForkToolIsLogged(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var mu sync.Mutex
 			var stale []string
 			s, err := agent.New(t.Context(), agent.Options{

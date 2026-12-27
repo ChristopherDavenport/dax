@@ -16,6 +16,7 @@ import (
 )
 
 func TestTheAgentToolsAreDrawn(t *testing.T) {
+	t.Parallel()
 	model := &told{hold: make(chan struct{})}
 	s, _, _ := watched(t, model, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", `,"tools":["read"]`))
@@ -89,6 +90,7 @@ func TestTheAgentToolsAreDrawn(t *testing.T) {
 // for a context, after its first message and after a later one, that names the
 // agent.
 func TestAMadeAgentsChildIsLinkedForTheClient(t *testing.T) {
+	t.Parallel()
 	s, _, o := watched(t, &told{}, nil)
 	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
 	check := func(when, at string) {

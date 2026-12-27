@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
@@ -100,8 +99,10 @@ func mainCall(t *testing.T, s *agent.Session, model *roles, name, args string) s
 // main agent's tasks lists it as the agent's, task_output reads it, the note names it
 // once, and task_cancel stops it, promising no late result. An agent's agent's the same.
 func TestAClosedPeersCommandStaysListed(t *testing.T) {
+	t.Parallel()
 	for who, nested := range map[string]bool{"builder": false, "digger": true} {
 		t.Run(who, func(t *testing.T) {
+			t.Parallel()
 			pidfile := filepath.Join(t.TempDir(), "pid")
 			start := startIn("echo one; " + serving(pidfile))
 			calls := map[string][][2]string{
@@ -150,6 +151,7 @@ func TestAClosedPeersCommandStaysListed(t *testing.T) {
 // An agent sees another's task only when it holds the tool that started it, and two
 // agents that read one task each get the whole of its output.
 func TestAPeerSeesWhatItHoldsTheToolOf(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	model := script(map[string][][2]string{
 		"main": {startIn("echo one; " + serving(pidfile)), makesWith("reader", "A", "read"), makesWith("runner", "B", "background")},
@@ -184,6 +186,7 @@ func TestAPeerSeesWhatItHoldsTheToolOf(t *testing.T) {
 // Two A2A callers and the person each see their own work alone, a caller's agent's
 // command among the caller's; and none reads or stops another's.
 func TestCallersAndThePersonSeeTheirOwnTasks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	start := func(who string) [2]string { return startIn("echo of " + who + "; " + serving(filepath.Join(dir, who))) }
 	list := [2]string{"tasks", `{}`}
@@ -253,7 +256,7 @@ func callerFront(t *testing.T, s *agent.Session, opts ...fronta2a.Option) *front
 
 func callerSends(t *testing.T, h a2asrv.RequestHandler, blocking bool) *a2a.Task {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	res, err := h.OnSendMessage(ctx, &a2a.MessageSendParams{
 		Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.TextPart{Text: "ALICE go"}),
@@ -272,8 +275,10 @@ func callerSends(t *testing.T, h a2asrv.RequestHandler, blocking bool) *a2a.Task
 // What an A2A caller's agent left running is stopped when the caller's task ends, and
 // when it is cancelled.
 func TestACallersEndStopsWhatItsPeerLeftRunning(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"ended", "cancelled"} {
 		t.Run(how, func(t *testing.T) {
+			t.Parallel()
 			pidfile := filepath.Join(t.TempDir(), "pid")
 			model := script(map[string][][2]string{
 				"ALICE": {makesWith("helper", "A", "background"), sendAgent("helper", "go")},
@@ -320,6 +325,7 @@ func TestACallersEndStopsWhatItsPeerLeftRunning(t *testing.T) {
 // A caller's task whose agent waits for an answer is parked with its work; when the
 // park ends, what that agent left running is stopped.
 func TestAParkedCallersCommandStopsWhenItsParkEnds(t *testing.T) {
+	t.Parallel()
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	model := script(map[string][][2]string{"ALICE": {startIn(serving(pidfile)), {"ask_me", `{}`}}})
 	s, _, _ := rolesSession(t, model, executing(t))

@@ -76,6 +76,7 @@ func everRead(m *roles, role string) string { return strings.Join(m.of(role).eve
 // The worker asks the reviewer itself, in a conversation of its own with a reviewer of
 // its own; agents says of both what each may know.
 func TestAPeerAsksAPeerItWasGiven(t *testing.T) {
+	t.Parallel()
 	model := handing(map[string][][2]string{
 		"main": {given("rev", "R", nil), sendAgent("rev", "SECRET of main"), given("worker", "W", []string{"rev"}), sendAgent("worker", "go"), goOn("rev", "again")},
 		"W":    {listThem, sendAgent("rev", "from worker"), listThem},
@@ -143,6 +144,7 @@ func TestAPeerAsksAPeerItWasGiven(t *testing.T) {
 
 // Two holders and the creator each have a conversation of their own.
 func TestEachHolderHasAConversationOfItsOwn(t *testing.T) {
+	t.Parallel()
 	model := handing(map[string][][2]string{
 		"main": {
 			given("rev", "R", nil), sendAgent("rev", "m1"), given("one", "A", []string{"rev"}), given("two", "B", []string{"rev"}),
@@ -167,6 +169,7 @@ func TestEachHolderHasAConversationOfItsOwn(t *testing.T) {
 // The instance has the original's tools, not the holder's, and its calls go through
 // the policy, naming it. The holder cannot make or close an agent of the name.
 func TestAnInstanceHasTheOriginalsGrantAndTheHolderCannotChangeIt(t *testing.T) {
+	t.Parallel()
 	model := handing(map[string][][2]string{
 		"main": {given("rev", "R", nil, "bash"), given("worker", "W", []string{"rev"}, "read", daxa2a.CreateTool, daxa2a.CloseTool), sendAgent("worker", "go")},
 		"W":    {given("rev", "X", nil, "read"), closeCall("rev"), given("sub", "X", []string{"rev"}, "read"), sendAgent("rev", "run it")},
@@ -211,6 +214,7 @@ func TestAnInstanceHasTheOriginalsGrantAndTheHolderCannotChangeIt(t *testing.T) 
 
 // What peer_create refuses of peers, and that a refusal makes no agent.
 func TestPeersThatCannotBeHandedOn(t *testing.T) {
+	t.Parallel()
 	down := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(down.Close)
 	for _, tc := range []struct {
@@ -225,9 +229,10 @@ func TestPeersThatCannotBeHandedOn(t *testing.T) {
 		{"one of two", []string{"rev", "nobody"}, `"nobody" is not an agent you reach`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := script(map[string][][2]string{"main": {given("rev", "R", nil), given("holder", "H", []string{"rev"}), given("worker", "W", tc.peers), sendAgent("worker", "go")}})
 			s, _, _ := rolesSession(t, model, func(o *agent.Options) {
-				o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: 2 * time.Second,
+				o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, CardTimeout: patience,
 					Remotes: []daxa2a.Remote{{Name: "staging", URL: down.URL}}})}
 			})
 			out := answered(t, s, agent.Rules{})
@@ -244,6 +249,7 @@ func TestPeersThatCannotBeHandedOn(t *testing.T) {
 // level is past the one max_subagent_depth allows. A creator hands on from the main
 // conversation or from an agent's.
 func TestTheDepthOfAPeerHandedOn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		nested bool
@@ -256,6 +262,7 @@ func TestTheDepthOfAPeerHandedOn(t *testing.T) {
 		{"an agent, at two", true, 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			calls := [][2]string{given("rev", "R", nil, "read"), given("worker", "W", []string{"rev"}, "read"), sendAgent("worker", "go")}
 			by, all := "main", map[string][][2]string{"main": calls, "W": {sendAgent("rev", "ask")}}
 			if tc.nested {
@@ -279,6 +286,7 @@ func TestTheDepthOfAPeerHandedOn(t *testing.T) {
 
 // A creator that cannot send to agents gives none.
 func TestACreatorThatCannotSendGivesNoPeers(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {given("ay", "A", nil, "read", daxa2a.CreateTool, daxa2a.AgentsTool), sendAgent("ay", "go")},
 		"A":    {given("rev", "R", nil, "read"), given("worker", "W", []string{"rev"}, "read"), listThem},
@@ -330,6 +338,7 @@ func deploys(t *testing.T) agent.MCPServer {
 // the creator holds now: no tool it does not hold, none marked a made workspace's, and
 // no agents or events of the instance's own.
 func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
+	t.Parallel()
 	ci := deploys(t)
 	// The creator, ay, holds read and grep, and no bash.
 	worker := `{"name":"worker","description":"d","instructions":"You are ROLE-W.","model":"","tools":["read"],"events":["ci/deploy"],` +
@@ -392,6 +401,7 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 
 // A question about a peer_create names the agents it hands on.
 func TestTheQuestionAboutACreateNamesThePeersHandedOn(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{"main": {given("rev", "R", nil), given("worker", "W", []string{"rev"})}})
 	s, _, _ := rolesSession(t, model, func(o *agent.Options) { o.Policy.User.Ask = []string{daxa2a.CreateTool} })
 	var asked []string
@@ -404,6 +414,7 @@ func TestTheQuestionAboutACreateNamesThePeersHandedOn(t *testing.T) {
 
 // An agent an earlier dax gave a copy of the session's place is not handed on.
 func TestAPeerWithACopyOfItsOwnIsNotHandedOn(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{})
 	s, o, _ := rolesSession(t, model)
 	answered(t, s, agent.Rules{})
@@ -417,6 +428,7 @@ func TestAPeerWithACopyOfItsOwnIsNotHandedOn(t *testing.T) {
 
 // Closing the original leaves the instance, which ends with its holder.
 func TestAnInstanceOutlivesItsOriginalAndEndsWithItsHolder(t *testing.T) {
+	t.Parallel()
 	model := handing(map[string][][2]string{
 		"main": {given("rev", "R", nil), given("worker", "W", []string{"rev"}), sendAgent("worker", "first"), closeCall("rev")},
 		"W":    {sendAgent("rev", "ask")},
@@ -443,6 +455,7 @@ func TestAnInstanceOutlivesItsOriginalAndEndsWithItsHolder(t *testing.T) {
 // no longer holds is dropped from what was handed on, and with none left the instance
 // is not run.
 func TestAResumedHolder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		tools []string
@@ -453,6 +466,7 @@ func TestAResumedHolder(t *testing.T) {
 		{"every tool gone", []string{"probe"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := handing(map[string][][2]string{
 				"main": {given("rev", "R", nil, tc.tools...), given("worker", "W", []string{"rev"}, "read"), sendAgent("worker", "first")},
 				"W":    {sendAgent("rev", "ask")},
@@ -493,7 +507,7 @@ func probing() extension.Extension {
 // what it sends.
 func callerRuns(t *testing.T, s *agent.Session, text string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	t.Cleanup(cancel)
 	p, err := s.OpenPeer(ctx, "")
 	if err != nil {
@@ -520,6 +534,7 @@ func callerRuns(t *testing.T, s *agent.Session, text string) {
 // An A2A caller's agents are handed on within the caller's conversation, and the
 // person's are not the caller's to hand on.
 func TestAnOutsideCallersPeersAreHandedOnWithinItsOwn(t *testing.T) {
+	t.Parallel()
 	model := handing(map[string][][2]string{
 		"main":  {given("mine", "M", nil)},
 		"ALICE": {given("thief", "T", []string{"mine"}), given("rev", "R", nil), given("worker", "W", []string{"rev"}), sendAgent("worker", "go")},

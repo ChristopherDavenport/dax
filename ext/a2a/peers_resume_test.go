@@ -24,6 +24,7 @@ import (
 // record holds it, and the conversation goes on in the one child session under the
 // one link.
 func TestACreatedPeerSurvivesAResume(t *testing.T) {
+	t.Parallel()
 	create := makesWith("reviewer", "R", "read")
 	model := script(map[string][][2]string{"main": {create, sendAgent("reviewer", "one")}})
 	readsAll("R", model)
@@ -86,6 +87,7 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 // reason, keeps its name until it is closed, which does not build it, and is gone from
 // the session once it is.
 func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
+	t.Parallel()
 	model := script(map[string][][2]string{})
 	s, o, _ := rolesSession(t, model)
 	answered(t, s, agent.Rules{})
@@ -114,6 +116,7 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 // An agent's conversation cut in a tool call goes on when it is read from the record,
 // also where the agent no longer has that tool: a resume with a changed tool set.
 func TestACutCallOnTheRecordDoesNotStopTheConversation(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 1)
 	hold := extension.Extension{Name: "hold", Policy: policy.Rules{Allow: []string{"hold"}},
 		Tools: func(extension.ToolEnv) []agenttool.Tool {

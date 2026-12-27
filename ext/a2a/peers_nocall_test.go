@@ -13,6 +13,7 @@ import (
 // A permission with no call waiting on the peer has nobody to ask; any
 // other question is not passed up at all.
 func TestAPeersQuestionWithNoCallWaiting(t *testing.T) {
+	t.Parallel()
 	c := &peerSet{hub: &hub{env: kitEnv{}}, key: "main"}
 	ctx := extension.WithOwner(context.Background(), c.ownerOf(SpawnIDGen("bee", 0, "main")))
 	ans, err := c.hub.asking(ctx, agenttool.Elicitation{Message: "m"})

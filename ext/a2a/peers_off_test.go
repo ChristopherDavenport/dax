@@ -3,7 +3,6 @@ package a2a_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/openresponses"
@@ -20,6 +19,7 @@ import (
 // with why and which setting does it, and agents lists it as such. A
 // configured agent is sent to as before.
 func TestACreatedPeerIsNotRunWithSubagentsOff(t *testing.T) {
+	t.Parallel()
 	const noModel = "sub-agents are off in this session: no model is set for them (subagent_model, or with a models catalogue subagent_default)"
 	noDefault := agents.Options{Models: []agents.ModelEntry{{Name: "deep", Model: "scripted", Use: "hard work"}}}
 	for _, tc := range []struct {
@@ -33,13 +33,14 @@ func TestACreatedPeerIsNotRunWithSubagentsOff(t *testing.T) {
 		{name: "a catalogue with no default", off: daxa2a.Options{Subagent: noDefault}, why: noModel},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			up := serve(t, echoing{})
 			store := agentsession.NewMemoryStore()
 			dir, userDir := t.TempDir(), t.TempDir()
 			options := func(model openresponses.Streamer, o daxa2a.Options) agent.Options {
 				out := peerOptions(model, store, dir, userDir)
 				out.Policy.User.Allow = append(out.Policy.User.Allow, "peer(staging)")
-				o.Remotes, o.CardTimeout = []daxa2a.Remote{{Name: "staging", URL: up.URL}}, 2*time.Second
+				o.Remotes, o.CardTimeout = []daxa2a.Remote{{Name: "staging", URL: up.URL}}, patience
 				out.Extensions = []extension.Extension{coding.New(0), daxa2a.New(o)}
 				return out
 			}
