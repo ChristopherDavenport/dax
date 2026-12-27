@@ -91,7 +91,7 @@ func verdicts(t *testing.T, ctx context.Context, s *Session) map[string]agenttur
 	t.Helper()
 	var eng atomic.Pointer[agentpolicy.Engine]
 	eng.Store(s.Kit.Engine())
-	child := s.childPolicy("task", &eng, nil, s.set)
+	child := s.childPolicy("task", &eng, s.set)
 	out := map[string]agentturn.ToolAction{}
 	for k, c := range boxCalls {
 		info := verdictOf(t, ctx, s, c[0], c[1])

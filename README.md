@@ -2729,8 +2729,8 @@ your config if you want it. The tool's name for an MCP server's tool, and nothin
 `write` or `edit` (a [mode](#permission-modes) is the way to let edits
 run). A grant ranks below every other source, so it answers only what
 asks for want of a rule: never a rule's ask (dax-coding's secret paths,
-your config's, the project's), never a deny, and dax offers none for a
-call such a rule asked about. A session's grant is agentpolicy's grant
+your config's, the project's) nor a hook's, never a deny, and dax offers none for a
+call such a rule or a hook asked about. A session's grant is agentpolicy's grant
 set under the conversation's scope, on the record with that scope; it
 holds across a mode switch, reaches the session's sub-agents (a
 sub-agent's call it covers runs unasked, its verdict naming the grant;

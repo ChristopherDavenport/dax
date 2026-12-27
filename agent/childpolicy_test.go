@@ -113,11 +113,19 @@ func TestAMadeAgentsAlwaysIsOfferedForWantOfARule(t *testing.T) {
 				return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "acme asks"}, nil
 			}
 			return nil, nil
-		})})
+		})}, extension.Extension{Name: "guard", PolicyHooks: func(extension.Env) (extension.PolicyHooks, error) {
+		return extension.PolicyHooks{Decide: func(_ context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+			if strings.Contains(string(info.Args), "touch guarded") {
+				return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "guard asks"}, nil
+			}
+			return nil, nil
+		}}, nil
+	}})
 	for i, tc := range []struct{ cmd, want string }{
 		{"touch a", "bash(touch a)"},
 		{"touch mine", ""},
 		{"touch hooked", ""},
+		{"touch guarded", ""},
 	} {
 		c := bashCall(tc.cmd)
 		if d := decide(ctx, c)[0]; d.Action != agentturn.Defer || !strings.HasPrefix(d.Reason, "the scout sub-agent asks: ") {
@@ -143,6 +151,25 @@ func TestAHooksWordReachesAMadeAgent(t *testing.T) {
 	d := decide(context.Background(), bashCall("touch a"))[0]
 	if d.Action != agentturn.Allow || d.Note != "mind the gap" || d.By != "acme" {
 		t.Errorf("%v by %q, note %q; want acme's allow and its word", d.Action, d.By, d.Note)
+	}
+}
+
+// Nor is it offered to the person for the main agent's call that a hook asks
+// about, though no rule does.
+func TestNoGrantOverAHooksAsk(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hook := hookScript(t, `if grep -q hooked; then echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'; fi
+`)
+	o := withHooks(options(t, &scripted{calls: [][2]string{bashCall("touch hooked"), bashCall("touch a")}}), "bash", hook, nil)
+	o.Policy = confirmPolicy(t)
+	s := newSession(t, o)
+	var asked, offered []string
+	if _, err := Drive(ctx, s, grantPermit(s, GrantOnce, &asked, &offered), openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(offered, []string{"", "bash(touch a)"}) {
+		t.Errorf("asked about %q, offered %q; want nothing for the hook's ask", asked, offered)
 	}
 }
 

@@ -3303,13 +3303,12 @@ func splitCommand(command string) ([]string, error) {
 // scope and, but for an A2A caller's, whose conversation is not the
 // session's, under what the main conversation was granted, which answers
 // only an ask for want of a rule. With the policy off it decides nothing.
-// hook is the extensions' BeforeToolCall hooks, nil for none.
 //
 // The facts of the sub-agent's model response are held in set for the
 // decisions about its calls (connect.Set.PinBatch) and let go before a
 // question, so a person's slow answer holds no reading open; the next call of
 // the response is read in a batch of its own.
-func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook toolHook, set *connect.Set) toolHook {
+func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], set *connect.Set) toolHook {
 	return func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 		e := eng.Load()
 		if e == nil {
@@ -3337,15 +3336,10 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		// (QuestionOffer), granted to the conversation, or to the sub-agent
 		// alone when it keeps its grants (never to the conversation for want of
 		// a scope of its own). Never for an A2A caller's sub-agent, though an
-		// escalation asks the person. A verdict does not say that a hook asked,
-		// so the extensions' are read again.
-		wants := !peer && v.Rule == nil
-		if wants && hook != nil {
-			h, err := hook(bctx, info)
-			wants = err == nil && (h == nil || h.Action != agentturn.Defer)
-		}
+		// escalation asks the person, nor for a hook's ask, which no grant
+		// answers.
 		set.Release(bctx)
-		if a := (askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}); wants {
+		if a := (askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}); !peer && v.Rule == nil && !v.Hooked {
 			if extension.OwnGrants(ctx) {
 				a.scope = agentpolicy.GrantScopeFromContext(ctx)
 			}
