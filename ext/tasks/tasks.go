@@ -128,8 +128,8 @@ func New() extension.Extension {
 // created peer of dax-a2a). holds are the names of the tools that agent
 // holds. The tools list, read and cancel the tasks that agent's calls
 // handed back, which the hook must see: put the tools in the agent's
-// configuration and chain the hook into its AfterToolCall. After them
-// come the tasks on env's list (extension.Env.SharedTasks) of the tools
+// configuration and chain the hook into its AfterToolCall. With them are
+// the tasks on env's list (extension.Env.SharedTasks) of the tools
 // it holds, which other agents started; env reads who the agent is from
 // the context of each call of these tools (extension.WithAgentName).
 // The shipped rule that allows the three names (New) decides them for

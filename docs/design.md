@@ -1470,7 +1470,7 @@ task ends; dax-tasks bounds its own the same way. No output and no
 history are kept.
 
 An extension reads it with `Env.SharedTasks(ctx, holds)`. dax-tasks shows
-an agent's own tasks, then those of the list it does not have, so an agent
+an agent's own tasks and those of the list it does not have, so an agent
 that holds the tool that started a command lists, reads (from an offset of
 its own) and stops it, whoever started it; one without the tool sees none.
 One boundary, closed when unsure: an A2A caller's items are that caller's
