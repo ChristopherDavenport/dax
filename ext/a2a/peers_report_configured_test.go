@@ -5,6 +5,7 @@ package a2a_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -155,7 +156,7 @@ func TestAnAgentsLaterAnswersAreNotReported(t *testing.T) {
 		}
 	}
 	late := outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, 0)})
-	if n := strings.Count(late[0], "as an a2a.artifact event; read shows it."); n != reports+3 {
+	if n := strings.Count(late[0], "in an a2a.artifact event; agent_read shows it."); n != reports+3 {
 		t.Errorf("the result names %d artifacts, want %d:\n%s", n, reports+3, late[0])
 	}
 }
@@ -214,7 +215,7 @@ func TestWhatAnAgentMakesAsItEndsIsNotLost(t *testing.T) {
 			if ev, ok := agenttool.EventOf(it); ok && strings.Contains(string(ev.Data), text) {
 				told = true
 			}
-			if o, ok := it.(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.Text, "its text came earlier, as an a2a.artifact event") {
+			if o, ok := it.(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.Text, "its text comes in an a2a.artifact event") {
 				named++
 			}
 		}
@@ -309,4 +310,87 @@ func TestAResumedAgentsTaskReports(t *testing.T) {
 			return ok && strings.Contains(string(ev.Data), "PAINTED-")
 		})
 	})
+}
+
+// busyMain is a main agent that sends to the agent painter and then stays in one
+// request until free is closed.
+type busyMain struct {
+	free chan struct{}
+	mu   sync.Mutex
+	saw  string
+}
+
+func (m *busyMain) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	outs := callOutputs(req)
+	if len(outs) == 0 {
+		return scriptCall(req, sink, daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`)
+	}
+	b, err := json.Marshal(presented(req))
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.saw = string(b)
+	m.mu.Unlock()
+	select {
+	case <-m.free:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return agentSays(req, sink, "done")
+}
+
+// More than the inbox holds, made while the agent is in one long request and
+// the task over before that is: every piece is told, in order, before the
+// task's result names them.
+func TestABusyAgentIsToldAllThatWasMade(t *testing.T) {
+	const made = 20
+	r := make(reporting, 64)
+	up := serve(t, r)
+	finish := sync.OnceFunc(func() { close(r) })
+	t.Cleanup(finish)
+	model := &busyMain{free: make(chan struct{})}
+	s := agentsSession{model: model, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	go func() { _, _ = agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")) }()
+	eventually(t, "the long request", func() bool { model.mu.Lock(); defer model.mu.Unlock(); return model.saw != "" })
+	for n := range made {
+		r <- fmt.Sprintf("piece-%02d.", n)
+	}
+	eventually(t, "the pieces to be made", func() bool { return len(r) == 0 })
+	time.Sleep(2500 * time.Millisecond) // polled while the agent is busy
+	finish()
+	close(model.free)
+	if err := s.Agent().WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Agent().WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	model.mu.Lock()
+	saw := model.saw
+	model.mu.Unlock()
+	at := -1
+	for n := range made {
+		next := strings.Index(saw, fmt.Sprintf("piece-%02d.", n))
+		if next <= at {
+			t.Fatalf("piece %d is at %d, after one at %d: %d pieces told", n, next, at, strings.Count(saw, "piece-"))
+		}
+		at = next
+	}
+	if strings.Contains(saw, "were dropped") {
+		t.Error("the model was told that events were dropped")
+	}
+	late := outputs(&agentturn.RunEnd{Items: came(s.Agent().State().Transcript, 0)})
+	// The answer so far is an artifact too.
+	if n := strings.Count(late[0], "\nartifact \""); n != made+1 {
+		t.Errorf("the result names %d artifacts, want %d:\n%s", n, made+1, late[0])
+	}
+	if n := strings.Count(late[0], "agent_read shows it."); n != made+1 {
+		t.Errorf("the result says of %d artifacts what shows them, want %d:\n%s", n, made+1, late[0])
+	}
 }

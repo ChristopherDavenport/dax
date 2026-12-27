@@ -296,6 +296,33 @@ func TestASendToAnAgentIsAnsweredAtOnce(t *testing.T) {
 	}
 }
 
+// The card of an agent whose URL has a path is under it, or, where there is
+// none, at the URL itself.
+func TestAnAgentAtAPathIsReached(t *testing.T) {
+	for _, card := range []string{"/team/painter" + a2asrv.WellKnownAgentCardPath, "/team/painter"} {
+		t.Run(card, func(t *testing.T) {
+			rpc := a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(echoing{}))
+			up := serveWith(t, echoing{}, serveOpts{route: func(w http.ResponseWriter, req *http.Request) bool {
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == card:
+					_ = json.NewEncoder(w).Encode(a2a.AgentCard{Name: "x", Description: "Paints things.", URL: "http://" + req.Host + "/rpc",
+						Capabilities: a2a.AgentCapabilities{Streaming: true}, PreferredTransport: a2a.TransportProtocolJSONRPC})
+				case req.URL.Path == "/rpc":
+					rpc.ServeHTTP(w, req)
+				default:
+					http.NotFound(w, req)
+				}
+				return true
+			}})
+			s := agentsSession{model: &chaining{calls: [][2]string{{daxa2a.AgentSendTool, `{"agent":"painter","input":"hello"}`}}},
+				remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL + "/team/painter"}}, rules: allowed("painter")}.open(t)
+			if got := run(t, s, agent.Rules{}); len(got) != 1 || !strings.Contains(got[0], "  | echo: hello") {
+				t.Errorf("agent_send = %q", got)
+			}
+		})
+	}
+}
+
 // A send whose work goes on returns once the agent has named the task, and
 // the answer is the call's late result, marked as the agent's words.
 func TestASendThatGoesOnEndsAsALateResult(t *testing.T) {
@@ -548,9 +575,6 @@ func TestEachLoopFollowsItsOwnTasks(t *testing.T) {
 // A message to a working task the loop does not follow returns while the
 // task works, as one to a task it does follow does.
 func TestASendToAWorkingTaskTheLoopDoesNotFollowReturns(t *testing.T) {
-	t.Skip("a2a-mcp's send waits for the first event of its streamed message, and front/a2a streams nothing for a message to a working task " +
-		"until the task's next event: the call hangs up to a2amcp.Options.Wait (2 minutes), then says the message was not taken, though it was. " +
-		"To be fixed in a2a-mcp or agentturn")
 	release := make(chan struct{})
 	up := frontAgent(t, gated{release})
 	said := make(chan string, 1)

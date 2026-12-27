@@ -72,8 +72,8 @@ package's shape.
   background pass.
 - `ext/plan` (dax-plan): plan mode's `exit_plan_mode`.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
-- `ext/a2a` (dax-a2a): peers: the tool set over the user's configured
-  A2A peers and those the main agent creates in process.
+- `ext/a2a` (dax-a2a): the peers the main agent creates, served in
+  process, and the user's configured A2A agents, reached through a2a-mcp.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default, unasked in a clone box.
 - `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's (in any executor session, its text given only when the set is bound), or builds the in-place set itself (`checks_local.go` in the root), served as the session's other tools are: the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
 - `ext/boxservice` (dax-service): claims the service set a workspace serves (workspace-mcp/service: `services`, `service_logs`, `service_restart`; a box serves it when its host config has `services`), in any executor session; allowed unasked (a restart touches only the place's own throwaway service, which starts empty).
@@ -130,6 +130,8 @@ an `Unreleased` changelog line:
 - `../agentpolicy`, `../agentsession`, `../agentskill`, `../agentsmd`,
   `../agentmemory`.
 - `../agentconsole`: the terminal client, a dependency.
+- `../a2a-mcp`: A2A agents as an MCP server, which dax-a2a runs in
+  process over the user's configured agents.
 - `../agentworkspace`: where the tools act, `Workspace` and `Local`;
   its nested module `mcpworkspace`, a workspace's processes and files
   over MCP, which the executor serves and the session reaches; and

@@ -565,6 +565,9 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// deadline.
 		dialed []abandoner
 	)
+	if names := settings.PeerRelations; len(names) > 0 {
+		fmt.Fprintf(os.Stderr, "peers: relation does nothing any more (%s): interrupting a run cancels what that run sent an agent, and closing the session cancels nothing. Remove it from your config\n", strings.Join(names, ", "))
+	}
 	if settings.Box != nil {
 		hc := boxHC
 		if settings.Box.GuardIgnored {

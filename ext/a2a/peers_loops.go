@@ -106,6 +106,8 @@ type hub struct {
 	ending
 	// watches is the count of the watching peers' runs (peers_watch.go).
 	watches watchCount
+	// untaken are the agents' events on their way to a model (agents.go).
+	untaken
 
 	remotes []remotePeer
 
@@ -143,7 +145,7 @@ func newHub(env extension.Env, sub agents.Options) *hub {
 }
 
 // main is the main conversation's set, made when first asked for. The
-// configured peers are known by then (a2a.go's New).
+// configured agents are known by then (a2a.go's New).
 func (h *hub) main() *peerSet {
 	h.setsMu.Lock()
 	defer h.setsMu.Unlock()

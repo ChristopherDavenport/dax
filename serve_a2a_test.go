@@ -1416,7 +1416,7 @@ func TestADaxCallsAServedDax(t *testing.T) {
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
-			{Name: "builder", URL: through, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+			{Name: "builder", URL: through, TokenEnv: "BUILDER_TOKEN"},
 		}})},
 	})
 	if err != nil {
@@ -1786,7 +1786,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
-			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 		}})},
 	})
 	if err != nil {
@@ -1877,7 +1877,7 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 		Store:  agentsession.NewMemoryStore(),
 		Policy: &policy.Settings{Builtin: true, Fallback: "ask", User: policy.Rules{Allow: []string{"peer(builder)"}}},
 		Extensions: []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Remotes: []daxa2a.Remote{
-			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN", Relation: daxa2a.Peer},
+			{Name: "builder", URL: s.url, TokenEnv: "BUILDER_TOKEN"},
 		}})},
 	}
 	caller, err := agent.New(t.Context(), o)

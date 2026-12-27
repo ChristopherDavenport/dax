@@ -16,15 +16,16 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 )
 
-// PeerCall is the call a message to a configured peer is decided as,
-// beside the peer_send call itself: its one argument is name, the
-// peer's, which a rule's specifier matches as a glob (peer(staging),
+// PeerCall is the call a message to a configured agent, or a cancel of its
+// task, is decided as, beside the call itself: its one argument is name, the
+// agent's, which a rule's specifier matches as a glob (peer(staging),
 // peer(*)). It is a name dax-a2a owns, not a tool the model is offered.
-// dax-a2a's rules ask about it, so every message to a configured peer
-// asks unless the user allowed that peer.
+// dax-a2a's rules ask about it, so every message to a configured agent
+// asks unless the user allowed that agent.
 const PeerCall = "peer"
 
-// The argument a PeerCall names the peer in, and the one peer_send does.
+// The argument a PeerCall names the agent in, and the one peer_send names a
+// peer in.
 const (
 	nameField = "name"
 	peerField = "peer"
@@ -55,10 +56,14 @@ func (c *peerSet) remember(spawned []string) {
 	}
 }
 
-// peerArg is the peer a peer_send call names, "" for none. A key that
-// is peer or files in another case is refused: the tool's decoder would
-// take it as that, and the call's claim would have read none.
-func peerArg(args json.RawMessage) (string, error) {
+// peerArg is the peer a peer_send call names, "" for none (namedArg).
+func peerArg(args json.RawMessage) (string, error) { return namedArg(args, peerField) }
+
+// namedArg is the string a call's argument field names a peer or an agent in,
+// "" for none. A key that is field or files in another case is refused: the
+// tool's decoder would take it as that, and the call's claim would have read
+// none.
+func namedArg(args json.RawMessage, field string) (string, error) {
 	if len(bytes.TrimSpace(args)) == 0 {
 		return "", nil
 	}
@@ -67,19 +72,19 @@ func peerArg(args json.RawMessage) (string, error) {
 		return "", nil // not an object: the tool's decoder refuses it
 	}
 	for k := range m {
-		for _, field := range []string{peerField, filesField} {
-			if k != field && strings.EqualFold(k, field) {
-				return "", fmt.Errorf("argument %q is %q in another case; write it once, as %q", k, field, field)
+		for _, f := range []string{field, filesField} {
+			if k != f && strings.EqualFold(k, f) {
+				return "", fmt.Errorf("argument %q is %q in another case; write it once, as %q", k, f, f)
 			}
 		}
 	}
-	raw, ok := m[peerField]
+	raw, ok := m[field]
 	if !ok {
 		return "", nil
 	}
 	var name string
 	if err := json.Unmarshal(raw, &name); err != nil {
-		return "", fmt.Errorf("%s: want a string", peerField)
+		return "", fmt.Errorf("%s: want a string", field)
 	}
 	return name, nil
 }
@@ -104,7 +109,7 @@ func (c *peerSet) facts(ctx context.Context, args json.RawMessage) (agenttool.Fa
 	if err != nil || len(a.Files) == 0 {
 		return agenttool.Facts{}, nil
 	}
-	files, err := c.fileCalls(ctx, a.Files)
+	files, _, err := c.fileCalls(ctx, a.Files)
 	if err != nil {
 		return agenttool.Facts{}, err
 	}

@@ -474,7 +474,6 @@ func TestValidation(t *testing.T) {
 		{"peer over http", `{"peers":{"reviewer":{"url":"http://reviewer.example"}}}`, false, "http only to a loopback host"},
 		{"peer with a key in its url", `{"peers":{"reviewer":{"url":"https://reviewer.example/?key=k"}}}`, false, "no query or fragment"},
 		{"peer bad name", `{"peers":{"code review":{"url":"https://x.example"}}}`, false, `peer name "code review"`},
-		{"peer bad relation", `{"peers":{"reviewer":{"url":"https://x.example","relation":"child"}}}`, false, `relation "child"`},
 		{"peer bad token_env", `{"peers":{"reviewer":{"url":"https://x.example","token_env":"MY-TOKEN"}}}`, false, `token_env: "MY-TOKEN" is not a variable name`},
 		{"peer token in the file", `{"peers":{"reviewer":{"url":"https://x.example","token":"abc"}}}`, false, `unknown field "token"`},
 		{"project mcp secret_env", `{"mcp_servers":{"a":{"command":"x","secret_env":["GH_TOKEN"]}}}`, true, "secret_env: a project file may not name your secrets"},
@@ -1435,11 +1434,21 @@ func TestPeersPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []a2a.Remote{
-		{Name: "builder", URL: "http://localhost:9000", Relation: "peer"},
+		{Name: "builder", URL: "http://localhost:9000"},
 		{Name: "reviewer", URL: "https://r.example", TokenEnv: "R_TOKEN"},
 	}
 	if !slices.Equal(s.Peers, want) {
 		t.Errorf("peers %+v, want %+v", s.Peers, want)
+	}
+	// relation, whatever it says, is only told of.
+	odd := parse(t, `{"peers":{"reviewer":{"url":"https://r.example","relation":"child"}}}`, false)
+	for _, c := range []struct {
+		layers []Layer
+		want   []string
+	}{{[]Layer{user}, []string{"builder"}}, {[]Layer{user, odd}, []string{"builder", "reviewer"}}, {[]Layer{odd, user}, []string{"builder"}}} {
+		if s, err := Resolve(c.layers, Flags{}, ""); err != nil || !slices.Equal(s.PeerRelations, c.want) {
+			t.Errorf("relation set by %v, %v, want %v", s.PeerRelations, err, c.want)
+		}
 	}
 	// A peer's token goes to no command, server or launcher.
 	for _, field := range []string{`"pass_env":["R_TOKEN"]`, `"executor":{"pass_env":["R_TOKEN"]}`} {

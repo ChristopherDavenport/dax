@@ -121,3 +121,6 @@ require (
 	google.golang.org/grpc v1.84.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+// TEMPORARY: dropped when a2a-mcp v0.0.2 is out.
+replace github.com/ChristopherDavenport/a2a-mcp => ../a2a-mcp-findings

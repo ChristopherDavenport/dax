@@ -40,6 +40,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -61,17 +62,6 @@ import (
 // extension:dax-a2a.
 const Name = "dax-a2a"
 
-// The relations a peer may have to the session, as the session's
-// record links its callee.
-const (
-	// Subsession is a remote agent whose task is the call's own work,
-	// cancelled when the call is given up. It is the default.
-	Subsession = a2atool.RelationSubsession
-	// Peer is a remote agent whose work outlives the call and keeps its
-	// own record; its task is never cancelled.
-	Peer = a2atool.RelationPeer
-)
-
 // DefaultCardTimeout bounds the fetch of each peer's agent card when the
 // session starts.
 const DefaultCardTimeout = 5 * time.Second
@@ -86,8 +76,6 @@ type Remote struct {
 	// read from /.well-known/agent-card.json below it. https, or http to
 	// a loopback host only.
 	URL string
-	// Relation is Subsession (the default when empty) or Peer.
-	Relation string
 	// TokenEnv names the environment variable that holds the bearer
 	// token sent to the agent, at URL's origin only; empty sends none.
 	// The token is never printed, logged or written.
@@ -127,7 +115,7 @@ var (
 )
 
 // Check reports whether r can be offered: a tool name, a URL a token
-// may be sent to, a known relation and a variable's name.
+// may be sent to and a variable's name.
 func (r Remote) Check() error {
 	switch {
 	case !toolName.MatchString(r.Name):
@@ -139,11 +127,6 @@ func (r Remote) Check() error {
 	}
 	if err := checkURL(r.URL); err != nil {
 		return fmt.Errorf("peer %s: url: %w", r.Name, err)
-	}
-	switch r.Relation {
-	case "", Subsession, Peer:
-	default:
-		return fmt.Errorf("peer %s: relation %q: want %s or %s", r.Name, r.Relation, Subsession, Peer)
 	}
 	if r.TokenEnv != "" && !envName.MatchString(r.TokenEnv) {
 		return fmt.Errorf("peer %s: token_env: %q is not a variable name", r.Name, r.TokenEnv)
@@ -245,13 +228,18 @@ const reportEvent = "agent.report"
 // of a message that it is one, and the text is theirs itself, not the JSON that
 // carries it. A peer's files and data follow the text, a line each
 // (reportFiles). The header says too when it is the last the loop is told, and,
-// for a text the event was too large for, how much of it is shown ("text_cut").
+// for a text the event was too large for, how much of it is shown ("text_cut"),
+// or for an agent's what shows it.
 // A name and an ID are a remote server's text outside the untrusted markers, so
 // each is cut and quoted. Data that is not that object is left to the session's
 // frame.
 func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
 	var d struct {
 		agentEvent
+		TextCut *struct {
+			Shown int `json:"shown_bytes"`
+			Of    int `json:"of_bytes"`
+		} `json:"text_cut"`
 		Artifacts json.RawMessage `json:"artifacts"`
 	}
 	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Agent == "" || d.Task == "" {
@@ -269,7 +257,7 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 		return extension.FramedEvent{}, false
 	}
 	lines := reportFiles(d.Artifacts)
-	if d.Text == "" && lines == nil {
+	if d.Text == "" && lines == nil && d.Omitted == 0 {
 		return extension.FramedEvent{}, false
 	}
 	if d.Text != "" {
@@ -278,9 +266,16 @@ func frameReport(tool string, ev agenttool.EventOccurrence) (extension.FramedEve
 	if ev.Name == a2atool.MessageEvent || ev.Name == a2amcp.MessageEvent {
 		about = append(about, "a message it sent while it goes on working")
 	}
-	// An earlier dax marked a configured peer's so; its task is over.
+	// An earlier dax marked so what an agent said to peer_send; its task is over.
 	if d.Last && tool == AgentSendTool {
 		about = append(about, lastReport)
+	}
+	if d.Omitted > 0 {
+		what, shows := "the artifact "+foreign.Quote(foreign.Cut(d.Artifact, reportNameBytes), reportNameBytes+2), AgentReadTool+" shows it"
+		if ev.Name == a2amcp.MessageEvent {
+			what, shows = "what it said", "the task's result has it"
+		}
+		about = append(about, fmt.Sprintf("%s, %d bytes, is too large for here: %s", what, d.Omitted, shows))
 	}
 	if d.TextCut != nil {
 		about = append(about, fmt.Sprintf("its text is cut to %d of %d bytes", d.TextCut.Shown, d.TextCut.Of))
@@ -390,7 +385,7 @@ func New(o Options) extension.Extension {
 	e.Owns = append(slices.Concat(peerTools(), agentTools()), CloseTool, PeerCall, peerFilesCall, ModelCall, retiredModelCall)
 	e.Policy = policy.Rules{Allow: append(slices.Concat(peerTools(), agentTools()), closeRules()...), Ask: []string{PeerCall, peerFilesCall, ModelCall}}
 	// A file sent is a read: read's asks and denies hold it.
-	e.HeldTo = map[string][]string{SendTool: {readTool}}
+	e.HeldTo = map[string][]string{SendTool: {readTool}, AgentSendTool: {readTool}}
 	ms := withModelMatchers(peerMatchers())
 	maps.Copy(ms, closeMatchers())
 	e.Matchers = extension.FixedMatchers(ms)
@@ -406,12 +401,19 @@ func New(o Options) extension.Extension {
 	// on the loop that calls them (peers_loops.go). task_model is no tool,
 	// so it is not among those a peer is refused.
 	e.PeerTools = slices.Concat([]string{CreateTool, SendTool, CloseTool, ListTool}, agentTools(), []string{retiredModelCall})
-	// A configured peer is in the user's own config and a created one is
+	// A configured agent is in the user's own config and a created peer is
 	// the session's, so the rules that allow sending to them consent to
 	// their reports waking the agent; a report is read in frameReport's
 	// words.
 	e.EventConsent = true
-	e.FrameEvent = frameReport
+	// The session's hub, once it has one.
+	var hub atomic.Pointer[hub]
+	e.FrameEvent = func(tool string, ev agenttool.EventOccurrence) (extension.FramedEvent, bool) {
+		if h := hub.Load(); h != nil {
+			h.took(ev.ID)
+		}
+		return frameReport(tool, ev)
+	}
 	e.TaskWords = taskWords
 	for _, r := range o.Remotes {
 		if r.TokenEnv != "" {
@@ -421,7 +423,7 @@ func New(o Options) extension.Extension {
 	e.Instructions = o.guide()
 	e.Renderers = func(string) toolview.Renderers {
 		out := toolrender.SubAgents()
-		// A configured peer of one of those names draws as a peer.
+		// A configured agent's old tool of one of those names draws as a peer.
 		maps.Copy(out, toolrender.Peers(names...))
 		return out
 	}
@@ -456,6 +458,7 @@ func New(o Options) extension.Extension {
 		// A rule naming a tool that is gone says so.
 		staleRules(env, names)
 		h := newHub(env, o.Subagent)
+		hub.Store(h)
 		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for _, a := range remotes {
 			if a.err != nil {

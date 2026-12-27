@@ -352,7 +352,7 @@ type peer struct {
 	// came to be and where it runs, what it is for, and what it was
 	// established with.
 	where, description, detail string
-	// opts are the tools/a2a options its transport and relation ask
+	// opts are the tools/a2a options its transport asks
 	// for, beside the ones every conversation's tool has (build).
 	opts []a2atool.Option
 	// choose is a conversation's context ID, which the session chooses.
@@ -422,8 +422,8 @@ func (c *peerSet) newPeer(name string) *peer {
 }
 
 // tools are the peer tools over the session env is. open says a
-// message may reach an agent served elsewhere, whose answer may say
-// anything (extension.Run.OpenWorld): some peer is configured. Each
+// message may reach what an agent served elsewhere said, which may be
+// anything (extension.Run.OpenWorld): some agent is configured. Each
 // call is the set of the loop it is made in (hub.of).
 func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 	createSchema, err := agenttool.SchemaFor[createArgs]()
@@ -451,7 +451,7 @@ func (c *hub) tools(open bool) ([]agenttool.Tool, error) {
 	}
 	var out []agenttool.Tool
 	// peer_create is offered as its guide is (Options.creates). Without
-	// it, peer_send and peers stay for the configured peers.
+	// it, peer_send and peers stay for what an earlier start created.
 	if c.creates {
 		out = append(out, agenttool.NewFunc(CreateTool,
 			"Establish a peer: an agent of its own that you converse with through "+SendTool+", which keeps each conversation between your messages. "+

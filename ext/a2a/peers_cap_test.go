@@ -5,11 +5,11 @@ package a2a
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agenttool"
@@ -66,25 +66,29 @@ func (goingTask) Done() <-chan struct{} { return nil }
 func TestWhatACallIsToldOfItsTask(t *testing.T) {
 	h := newHub(loopEnv{}, agents.Options{})
 	c := h.main()
-	event := func(id, task, text string) agenttool.EventOccurrence {
-		data, _ := json.Marshal(agentEvent{Agent: "painter", Task: task, Text: text})
-		return agenttool.EventOccurrence{ID: id, Name: a2amcp.MessageEvent, Data: data}
+	l := &agentLink{}
+	// tell hears one event more, and says whether it was given to a call.
+	tell := func(id, task, text string) bool {
+		l.unheard = []unheard{{agenttool.EventOccurrence{ID: id, Name: a2amcp.MessageEvent}, agentEvent{Agent: "painter", Task: task, Artifact: "p1", Text: text}, time.Now().Add(time.Minute)}}
+		l.hear(c)
+		return len(l.unheard) == 0
 	}
-	if c.tell(event("early", "t1", "x")) {
+	if tell("early", "t1", "x") {
 		t.Error("an event of a task the loop does not have was told")
 	}
-	l := &agentLink{}
 	sink := &toldSink{bound: 256 << 10}
 	m := &mirror{peer: "painter", task: goingTask{}, rec: t.Context(), link: l, inbox: sink}
 	h.track(m, false)
-	if c.tell(event("other", "t2", "x")) || len(sink.events) != 0 {
+	if tell("other", "t2", "x") || len(sink.events) != 0 {
 		t.Error("another task's event was told")
 	}
 	for round := range 2 {
 		for i := range maxReports + 3 {
-			if !c.tell(event(fmt.Sprintf("%d-%d", round, i), "t1", "x")) {
+			id := fmt.Sprintf("%d-%d", round, i)
+			if !tell(id, "t1", "x") {
 				t.Fatal("an event of the task is not taken")
 			}
+			h.took(id) // a request holds it
 		}
 		if len(sink.events) != maxReports*(round+1) {
 			t.Fatalf("round %d: told %d events, want %d a round", round, len(sink.events), maxReports)
@@ -98,18 +102,39 @@ func TestWhatACallIsToldOfItsTask(t *testing.T) {
 		// The loop sends to the task: the count begins again.
 		l.again(m)
 	}
-	// One too large for the inbox has the start of its text, and says so.
+	// One too large for the inbox names what has its text.
 	sink.events = nil
-	c.tell(event("large", "t1", strings.Repeat("é", 200<<10)))
+	tell("large", "t1", strings.Repeat("é", 200<<10))
+	h.took("large")
 	if len(sink.events) != 1 {
 		t.Fatal("a large event was lost")
 	}
-	if f, _ := frameReport(AgentSendTool, sink.events[0]); !strings.Contains(f.About, fmt.Sprintf("its text is cut to %d of %d bytes", reportFrameBytes, 400<<10)) || !strings.HasPrefix(f.Text, "éé") {
-		t.Errorf("a large event: %q, %d bytes", f.About, len(f.Text))
+	for name, want := range map[string]string{
+		a2amcp.ArtifactEvent: `the artifact "p1", 409600 bytes, is too large for here: agent_read shows it`,
+		a2amcp.MessageEvent:  "what it said, 409600 bytes, is too large for here: the task's result has it",
+	} {
+		ev := sink.events[0]
+		ev.Name = name
+		if f, ok := frameReport(AgentSendTool, ev); !ok || !strings.Contains(f.About, want) || f.Text != "" {
+			t.Errorf("a large event: %q (%v), %d bytes", f.About, ok, len(f.Text))
+		}
 	}
+	// What no request holds yet is at most what the inbox has room for.
+	l.again(m)
+	sink.events = nil
+	for i := range agentturn.EventBound + 1 {
+		if got := tell(fmt.Sprint("busy", i), "t1", "x"); got != (i < agentturn.EventBound) {
+			t.Errorf("event %d of a busy agent given: %v", i+1, got)
+		}
+	}
+	h.took("busy3")
+	if !tell("busy-more", "t1", "x") || len(sink.events) != agentturn.EventBound+1 {
+		t.Errorf("%d events given, want one more once a request held one", len(sink.events))
+	}
+	h.gone(m)
 	// A call with no inbox is told nothing, and the event is not kept for it.
 	m.inbox = nil
-	if !c.tell(event("none", "t1", "x")) {
+	if !tell("none", "t1", "x") {
 		t.Error("an event for a call with no inbox waits for another")
 	}
 }

@@ -43,8 +43,7 @@ func TestARemoteIsChecked(t *testing.T) {
 		{"http to localhost", func(r *daxa2a.Remote) { r.URL = "http://localhost:8080" }, ""},
 		{"http to 127.0.0.1", func(r *daxa2a.Remote) { r.URL = "http://127.0.0.1:8080" }, ""},
 		{"http to ::1", func(r *daxa2a.Remote) { r.URL = "http://[::1]:8080" }, ""},
-		{"a peer with a token", func(r *daxa2a.Remote) { r.Relation, r.TokenEnv = "peer", "REVIEWER_TOKEN" }, ""},
-		{"a subsession", func(r *daxa2a.Remote) { r.Relation = "subsession" }, ""},
+		{"a peer with a token", func(r *daxa2a.Remote) { r.TokenEnv = "REVIEWER_TOKEN" }, ""},
 		{"http elsewhere", func(r *daxa2a.Remote) { r.URL = "http://reviewer.example" }, "loopback"},
 		{"another scheme", func(r *daxa2a.Remote) { r.URL = "ftp://reviewer.example" }, "https"},
 		{"no host", func(r *daxa2a.Remote) { r.URL = "https:///x" }, "https"},
@@ -54,7 +53,6 @@ func TestARemoteIsChecked(t *testing.T) {
 		{"a name with a space", func(r *daxa2a.Remote) { r.Name = "code review" }, "peer name"},
 		{"a name starting with a digit", func(r *daxa2a.Remote) { r.Name = "1st" }, "peer name"},
 		{"an MCP name", func(r *daxa2a.Remote) { r.Name = "mcp__x" }, "mcp__"},
-		{"an unknown relation", func(r *daxa2a.Remote) { r.Relation = "child" }, "relation"},
 		{"a token that is not a variable", func(r *daxa2a.Remote) { r.TokenEnv = "$TOKEN" }, "token_env"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -378,7 +376,7 @@ func TestEachPeerIsOfferedOrSaysWhyNot(t *testing.T) {
 		{Name: "painter", URL: up.URL},
 		{Name: "gone", URL: down.URL},
 		{Name: "keyless", URL: up.URL, TokenEnv: "UNSET_TOKEN"},
-		{Name: "keyed", URL: up.URL, TokenEnv: "PEER_TOKEN", Relation: daxa2a.Peer},
+		{Name: "keyed", URL: up.URL, TokenEnv: "PEER_TOKEN"},
 	}, nil, "")
 	names := offered(t, s)
 	for _, want := range []string{"painter", "keyed"} {
@@ -416,13 +414,10 @@ func TestWhyAPeerIsNotOfferedInAModelsWords(t *testing.T) {
 	}{
 		{"no token", "its token is not set", "$UNSET_TOKEN", daxa2a.Remote{Name: "painter", URL: up.URL, TokenEnv: "UNSET_TOKEN"}},
 		{"no card", "it could not be reached, or its description could not be read", "its agent card: ", daxa2a.Remote{Name: "painter", URL: down.URL}},
-		{"no endpoint", "it takes no messages this program can send", "no JSON-RPC endpoint", daxa2a.Remote{Name: "painter", URL: mute.URL}},
-		{"another address", "its description names another address than its own", "peer.invalid", daxa2a.Remote{Name: "painter", URL: elsewhere.URL}},
+		{"no endpoint", "it could not be reached, or its description could not be read", "the card names no endpoint at", daxa2a.Remote{Name: "painter", URL: mute.URL}},
+		{"another address", "it could not be reached, or its description could not be read", "the card names no endpoint at", daxa2a.Remote{Name: "painter", URL: elsewhere.URL}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if c.name == "no endpoint" || c.name == "another address" {
-				t.Skip("a2a-mcp's connect.Dial gives no error that tells this apart from a card that could not be read")
-			}
 			model := &scripted{calls: [][2]string{{daxa2a.AgentsTool, `{}`}, {daxa2a.AgentSendTool, agentSend("painter", "hi")}}}
 			var log logged
 			s, err := agent.New(t.Context(), agent.Options{
@@ -644,7 +639,6 @@ func TestARedirectToAnotherOriginIsNotFollowed(t *testing.T) {
 		}
 		noToken(t, s)
 		t.Run("and the model reads no URL", func(t *testing.T) {
-			t.Skip("a2a-mcp gives the model the library's error as it is, which holds the URLs")
 			if strings.Contains(got, "://") {
 				t.Errorf("output %q holds a URL", got)
 			}

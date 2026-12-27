@@ -183,11 +183,11 @@ func withModelMatchers(ms map[string]agentpolicy.ToolMatcher) map[string]agentpo
 // tool that is gone, so matches nothing with no word of why. It only
 // says so: what a call gets is the policy's to decide.
 //
-// One is a configured peer's own tool, which each peer was until
-// v0.0.71: the rule text is the peer's name, or the name with a
+// One is a configured agent's own tool, which each agent was until
+// v0.0.71: the rule text is the agent's name, or the name with a
 // specifier. The others are the fork tool, and the task tool, removed in
 // v0.0.80, with its model claim, task_model, in the user's rules, the
-// project's and the ones "yes, always" saved; a name a configured peer
+// project's and the ones "yes, always" saved; a name a configured agent
 // has is the first's.
 func staleRules(env extension.Env, names []string) {
 	for _, r := range env.Rules() {

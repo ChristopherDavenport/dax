@@ -1,23 +1,20 @@
 package a2a_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
@@ -101,7 +98,16 @@ func (s *fileScript) CreateStream(ctx context.Context, req openresponses.Request
 		if err != nil {
 			return err
 		}
-		if err := c.Arguments(calls[len(outs)][1]); err != nil {
+		args := calls[len(outs)][1]
+		if len(outs) > 0 { // $TASK and $CONTEXT are what the first output names
+			if found := taskID.FindStringSubmatch(outs[0]); found != nil {
+				args = strings.ReplaceAll(args, "$TASK", found[1])
+			}
+			if found := contextID.FindStringSubmatch(outs[0]); found != nil {
+				args = strings.ReplaceAll(args, "$CONTEXT", found[1])
+			}
+		}
+		if err := c.Arguments(args); err != nil {
 			return err
 		}
 		if err := c.Close(); err != nil {
@@ -189,6 +195,12 @@ func filesSession(t *testing.T, model openresponses.Streamer, dir string, user p
 func sendFiles(peer, input string, files ...string) [2]string {
 	a, _ := json.Marshal(map[string]any{"peer": peer, "input": input, "files": files})
 	return [2]string{daxa2a.SendTool, string(a)}
+}
+
+// agentFiles is sendFiles to an agent.
+func agentFiles(name, input string, files ...string) [2]string {
+	a, _ := json.Marshal(map[string]any{"agent": name, "input": input, "files": files})
+	return [2]string{daxa2a.AgentSendTool, string(a)}
 }
 
 func made(name, role string, more string) [2]string {
@@ -311,11 +323,10 @@ func TestAFileThatIsNotSent(t *testing.T) {
 // A file turned into a link while the person is asked is not followed: it is
 // judged again at the read.
 func TestAFileMadeALinkWhileAskedIsNotSent(t *testing.T) {
-	t.Skip("agent_send takes no files yet: a2a-mcp's send has none")
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("A\n"), "key": []byte("K\n")})
 	k := &keeps{AgentExecutor: echoing{}}
 	up := serve(t, k)
-	s := &fileScript{calls: map[string][][2]string{"main": {sendFiles("painter", "paint", "a.go")}}}
+	s := &fileScript{calls: map[string][][2]string{"main": {agentFiles("painter", "paint", "a.go")}}}
 	drive, asked := filesSession(t, s, dir, policy.Rules{}, daxa2a.Remote{Name: "painter", URL: up.URL})
 	drive(func() {
 		if err := os.Remove(filepath.Join(dir, "a.go")); err != nil {
@@ -427,7 +438,6 @@ func (k *keeps) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q ev
 // for one file is for that file and that peer. An answer to its question
 // takes files too.
 func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
-	t.Skip("agent_send takes no files yet: a2a-mcp's send has none")
 	dir := filesDir(t, map[string][]byte{"a.go": []byte("A\n"), "b.go": []byte("B\n")})
 	cases := []struct {
 		name  string
@@ -450,7 +460,7 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			k := &keeps{AgentExecutor: echoing{}}
 			up := serve(t, k)
-			s := &fileScript{calls: map[string][][2]string{"main": {sendFiles("painter", "paint", tc.files...)}}}
+			s := &fileScript{calls: map[string][][2]string{"main": {agentFiles("painter", "paint", tc.files...)}}}
 			drive, asked := filesSession(t, s, dir, policy.Rules{Allow: tc.allow, Deny: tc.deny}, daxa2a.Remote{Name: "painter", URL: up.URL})
 			drive()
 			if len(*asked) != tc.asked || !slices.Equal(k.got, tc.sent) {
@@ -464,43 +474,13 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 			}
 		})
 	}
-	t.Run("sent again for a lost question", func(t *testing.T) {
-		k := &keeps{AgentExecutor: asking{}}
-		var refused atomic.Int32
-		// The first message naming a task is refused as one for a task gone.
-		up := serveWith(t, k, serveOpts{route: func(w http.ResponseWriter, req *http.Request) bool {
-			body, _ := io.ReadAll(req.Body)
-			req.Body = io.NopCloser(bytes.NewReader(body))
-			var call struct {
-				ID     json.RawMessage
-				Method string
-				Params struct{ Message struct{ TaskID string } }
-			}
-			if json.Unmarshal(body, &call) != nil || call.Method != "message/stream" || call.Params.Message.TaskID == "" || !refused.CompareAndSwap(0, 1) {
-				return false
-			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32001,\"message\":\"task not found\"}}\n\n", call.ID)
-			return true
-		}})
-		s := &fileScript{calls: map[string][][2]string{"main": {
-			{daxa2a.SendTool, `{"peer":"painter","input":"paint"}`},
-			sendFiles("painter", "blue", "a.go"),
-		}}}
-		drive, _ := filesSession(t, s, dir, policy.Rules{Allow: []string{"peer(painter)", "peer_files(painter:*)"}}, daxa2a.Remote{Name: "painter", URL: up.URL})
-		drive()
-		if want := []string{"paint", "blue | a.go  A"}; refused.Load() != 1 || !slices.Equal(k.got, want) {
-			_, outs := s.read("main")
-			t.Errorf("refused %d, sent %q, want %q (%q)", refused.Load(), k.got, want, outs)
-		}
-	})
 	t.Run("the answer to its question", func(t *testing.T) {
 		k := &keeps{AgentExecutor: asking{}}
 		up := serve(t, k)
 		s := &fileScript{calls: map[string][][2]string{"main": {
-			{daxa2a.SendTool, `{"peer":"painter","input":"paint"}`},
-			sendFiles("painter", "blue", "a.go"),
-			{daxa2a.SendTool, `{"peer":"painter","input":"thanks"}`},
+			{daxa2a.AgentSendTool, `{"agent":"painter","input":"paint"}`},
+			{daxa2a.AgentSendTool, `{"agent":"painter","input":"blue","files":["a.go"],"task":"$TASK"}`},
+			{daxa2a.AgentSendTool, `{"agent":"painter","input":"thanks","context":"$CONTEXT"}`},
 		}}}
 		drive, _ := filesSession(t, s, dir, policy.Rules{Allow: []string{"peer(painter)", "peer_files(painter:*)"}}, daxa2a.Remote{Name: "painter", URL: up.URL})
 		drive()
@@ -508,4 +488,105 @@ func TestFilesToAConfiguredPeerAskByFile(t *testing.T) {
 			t.Errorf("sent %q, want %q", k.got, want)
 		}
 	})
+}
+
+// The bytes of a file sent to an agent go to the agent alone: the record, the
+// requests of the model and the question to the person hold its path. A path is
+// of the loop's own directory.
+func TestAFileSentToAnAgentIsAPathElsewhere(t *testing.T) {
+	const body, theirs = "BYTES-OF-THE-FILE", "BYTES-OF-THE-PEERS"
+	dir := filesDir(t, map[string][]byte{"a.txt": []byte(body), "sub/a.txt": []byte(theirs)})
+	k := &keeps{AgentExecutor: echoing{}}
+	up := serve(t, k)
+	model := &onceScript{calls: map[string][][2]string{
+		"main": {
+			agentFiles("painter", "mine", "a.txt"),
+			made("w", "W", `,"workdir":"sub","tools":["read","agent_send"]`),
+			{daxa2a.SendTool, `{"peer":"w","input":"go"}`},
+		},
+		"W": {agentFiles("painter", "its own", "a.txt")},
+	}}
+	store := agentsession.NewMemoryStore()
+	o := peerOptions(model, store, dir, t.TempDir())
+	o.Policy.User.Allow = append(o.Policy.User.Allow, "peer(painter)")
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}})}
+	s, err := agent.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	var mu sync.Mutex
+	var asked []string
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if _, err := driven(t, ctx, s, agent.Rules{
+		Permit: func(c *openresponses.FunctionCall, reason string) agent.PermitAnswer {
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, reason+" "+c.Arguments)
+			return agent.PermitAnswer{Allow: true}
+		},
+		Reply: func(q agentturn.Question) agenttool.Answer {
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, q.Elicitation.Message+" "+string(q.Call.Args))
+			return agenttool.Answer{Action: agenttool.ActionAccept}
+		},
+	}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	if len(k.got) != 2 || !strings.Contains(k.got[0], body) || !strings.Contains(k.got[1], theirs) {
+		t.Fatalf("the agent got %q; %q", k.got, outputs(&agentturn.RunEnd{Items: openresponses.Items(s.Agent().State().Transcript)}))
+	}
+	if len(asked) != 2 || !strings.Contains(asked[0], `with the files ["a.txt"]`) || !strings.Contains(asked[1], `"files":["a.txt"]`) {
+		t.Errorf("asked %q", asked)
+	}
+	held := map[string]string{"the questions": strings.Join(asked, "\n"), "the models' requests": strings.Join(model.sent, "\n")}
+	for _, id := range []string{s.ID(), agentsession.SpawnedSessionID(s.ID(), daxa2a.SpawnID("w", "main"))} {
+		sess, err := store.Open(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(sess.Entries())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held["the record "+id] = string(b)
+		if !strings.Contains(string(b), "a.txt") {
+			t.Errorf("the record %s does not name the file", id)
+		}
+	}
+	for what, text := range held {
+		for _, b := range []string{body, theirs} {
+			if strings.Contains(text, b) || strings.Contains(text, base64.StdEncoding.EncodeToString([]byte(b))[:16]) {
+				t.Errorf("%s hold the bytes of a file", what)
+			}
+		}
+	}
+}
+
+// What agent_send refuses of files is refused before anybody is asked, and an
+// agent there is none of is sent nothing.
+func TestAFileThatIsNotSentToAnAgent(t *testing.T) {
+	for _, tc := range []struct{ name, args, want string }{
+		{"no such file", `{"agent":"painter","input":"x","files":["none.txt"]}`, "none.txt"},
+		{"out of the workspace", `{"agent":"painter","input":"x","files":["../a.txt"]}`, "files: "},
+		{"an empty file, which a2a-mcp refuses", `{"agent":"painter","input":"x","files":["empty.txt"]}`, "file 1 has no data; nothing was sent"},
+		{"bytes in place of a path", `{"agent":"painter","input":"x","files":[{"name":"a","data":"eA=="}]}`, "files: want a list of paths"},
+		{"the key in another case", `{"agent":"painter","input":"x","Files":["a.txt"]}`, `argument "Files" is "files" in another case`},
+		{"an agent there is none of", `{"agent":"nobody","input":"x","files":["a.txt"]}`, `there is no agent "nobody"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filesDir(t, map[string][]byte{"a.txt": []byte("A\n"), "empty.txt": nil})
+			k := &keeps{AgentExecutor: echoing{}}
+			up := serve(t, k)
+			s := &fileScript{calls: map[string][][2]string{"main": {{daxa2a.AgentSendTool, tc.args}}}}
+			drive, asked := filesSession(t, s, dir, policy.Rules{Allow: []string{"peer(painter)", "peer_files(painter:*)"}}, daxa2a.Remote{Name: "painter", URL: up.URL})
+			drive()
+			_, outs := s.read("main")
+			if len(outs) != 1 || !strings.Contains(outs[0], tc.want) || k.got != nil || len(*asked) != 0 {
+				t.Errorf("answered %q, asked %q, sent %q; want %q", outs, *asked, k.got, tc.want)
+			}
+		})
+	}
 }

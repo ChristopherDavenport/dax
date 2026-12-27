@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -405,3 +407,72 @@ func (forger) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q even
 }
 
 func (forger) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
+
+// A held permission, an agent's or a created peer's two levels down, with
+// nobody to answer it: where nobody will come (-p) it is cancelled by the
+// harness at once, the call does not run and the work ends saying that it waits;
+// where somebody may (nobody answers yet) it waits.
+func TestAHeldPermissionWithNobodyToAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		oneShot bool
+		peers   bool
+		says    string
+	}{
+		{"an agent's, -p", true, false, "It waits for an approval or a sign-in."},
+		{"an agent's, nobody yet", false, false, ""},
+		{"a peer's peer's, -p", true, true, "[waiting on: bash "},
+		{"a peer's peer's, nobody yet", false, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := newAsker(t, "paint")
+			model := &onceScript{calls: map[string][][2]string{"main": {{daxa2a.AgentSendTool, `{"agent":"painter","input":"go"}`}}}}
+			if tc.peers {
+				model.calls = map[string][][2]string{
+					"main": {made("ay", "A", `,"tools":["peer_create","peer_send","bash"]`), sendCall("ay", "go")},
+					"A":    {made("bee", "B", `,"tools":["bash"]`), sendCall("bee", "go")},
+					"B":    {{"bash", `{"command":"touch x"}`}},
+				}
+			}
+			a := agentsSession{model: model, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}
+			o := a.options(t)
+			depth := 2
+			o.OneShot, o.MaxSubagentDepth = tc.oneShot, &depth
+			o.Extensions = append(o.Extensions, coding.New(0))
+			s, err := agent.New(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			if _, err := agent.Drive(t.Context(), s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.oneShot {
+				eventually(t, "the question to wait", func() bool { return len(recordedAsks(t, s)) == 1 })
+				time.Sleep(500 * time.Millisecond)
+				if n, asks := len(s.Agent().Tasks()), recordedAsks(t, s); n != 1 || len(asks) != 1 {
+					t.Errorf("%d tasks open, recorded %+v, want the question waiting", n, asks)
+				}
+				return
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			if err := s.Agent().WaitForTasks(ctx); err != nil {
+				t.Fatalf("the work did not end: %v", err)
+			}
+			asks := recordedAsks(t, s)
+			if len(asks) != 2 || asks[1].Action != string(agenttool.ActionCancel) || asks[1].By != agenttool.ByPolicy {
+				t.Errorf("recorded %+v, want a cancel of the policy's", asks)
+			}
+			model.mu.Lock()
+			read := strings.Join(model.sent, "\n")
+			model.mu.Unlock()
+			if !strings.Contains(read, tc.says) {
+				t.Errorf("whoever sent the work did not read %q", tc.says)
+			}
+			if _, err := os.Stat(filepath.Join(o.Dir, "x")); err == nil || up.ran.Load() != 0 {
+				t.Error("a call nobody allowed ran")
+			}
+		})
+	}
+}
