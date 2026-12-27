@@ -98,3 +98,18 @@ func (w *Watch) Wall(peer string) Wall {
 		},
 	}
 }
+
+// Scopes are the grant scopes the conversations of the made agent peer ran
+// under, which its kit tells them apart by.
+func (w *Watch) Scopes(peer string) (out []string) {
+	c := w.h.main()
+	c.mu.Lock()
+	p := c.peers[peer]
+	c.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, ctx := range p.scopes {
+		out = append(out, p.kit.GrantScope(ctx))
+	}
+	return out
+}

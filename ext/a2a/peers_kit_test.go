@@ -2,6 +2,7 @@ package a2a_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,5 +42,26 @@ func TestClosingAnAgentEndsWhatItWasGranted(t *testing.T) {
 	answered(t, s, agent.Rules{})
 	if one, two := granted(of["one"]), granted(of["two"]); one != 0 || two != 1 {
 		t.Errorf("after the close, %d grants of the closed agent's and %d of the other's, want 0 and 1", one, two)
+	}
+}
+
+// Two conversations with one agent are two to its kit, so that neither folds the
+// other's transcript, also where the session records nothing.
+func TestAnAgentsConversationsAreApart(t *testing.T) {
+	t.Parallel()
+	for _, recorded := range []bool{true, false} {
+		model := script(map[string][][2]string{"main": {makesWith("one", "A"), sendAgent("one", "go"), sendAgent("one", "go too")}})
+		s, _, w := rolesSession(t, model, func(o *agent.Options) {
+			if !recorded {
+				o.Store = nil
+			}
+		})
+		answered(t, s, agent.Rules{})
+		if s.Info().Recorded != recorded {
+			t.Fatalf("recorded %v, want %v", s.Info().Recorded, recorded)
+		}
+		if got := w.Scopes("one"); len(got) != 2 || got[0] == got[1] || slices.Contains(got, s.Kit.GrantScope(t.Context())) {
+			t.Errorf("recorded %v: the conversations' scopes are %q", recorded, got)
+		}
 	}
 }
