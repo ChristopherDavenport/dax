@@ -10,6 +10,7 @@ require (
 	github.com/ChristopherDavenport/agenteval v0.0.21
 	github.com/ChristopherDavenport/agentkit v0.0.33
 	github.com/ChristopherDavenport/agentmemory v0.0.15
+	github.com/ChristopherDavenport/agentmonitor v0.0.2
 	github.com/ChristopherDavenport/agentpolicy v0.0.22
 	github.com/ChristopherDavenport/agentredact v0.0.8
 	github.com/ChristopherDavenport/agentredact/secrets v0.0.8

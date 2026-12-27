@@ -11,7 +11,7 @@ versions may break flags and the config file.
 - Added: `dax sessions gc sweep` also removes what the shadow judges were sent of sessions that are gone, and says so for each session, with what it kept and why; `--dry-run` only says it. `gc` packs or sweeps their store too.
 - Added: `dax sessions shadow [id]` shows each judged call of a session, which judge said what and why, with the counts, the tokens and why the judging stopped; without an id, the sessions that were judged.
 - Changed: the public API: `extension.PolicyHooks` gains `Observe`, told of every verdict of the policy's; `extension.Env` gains `UnmeteredModel`, the session's model past its token and cost limits, whose use `agent.Info.Beside` counts by name (`agent.Spend`); `ext/shadow` is new.
-- Dependencies: agentmonitor is new: the judges, and the record of what they said.
+- Dependencies: agentmonitor v0.0.2 is new: the judges, and the record of what they said.
 - Added: a session's record says where an agent's words came from. A call to an agent is linked to it, by its address, task and context. For an agent dax made, what it answers and says while it works also names the entry of its own session that wrote it, and each message it was sent names the call that sent it. An agent of your config is told nothing of this.
 - Security: an MCP server of your config could put on the record that a call of its had reached an agent of its choosing, or write any other record there. dax takes no record from such a server now, only from its own.
 - Fixed: the record of a compaction holds what the model that wrote the summary was sent. For a model that takes no images it named images the model was never shown, and an image of a tool other than `read` was sent to such a model.

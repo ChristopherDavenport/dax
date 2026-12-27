@@ -28,6 +28,8 @@ github.com/ChristopherDavenport/agentkit v0.0.33 h1:HWtlS09XS9zNplFuYfKIBJjL6YYM
 github.com/ChristopherDavenport/agentkit v0.0.33/go.mod h1:8YWXTgcqoGFZYoQtyWFKrgnoATRKmwnenxcbWSS3IZI=
 github.com/ChristopherDavenport/agentmemory v0.0.15 h1:rG3Sm6MYkz/weyfA5Kr3szbJoSEtO63FigRETuIey0k=
 github.com/ChristopherDavenport/agentmemory v0.0.15/go.mod h1:7yQH1CFhSGaaEck1+H/HzER0Y6ETcJeZZDRHb9fLN30=
+github.com/ChristopherDavenport/agentmonitor v0.0.2 h1:wnIlUHuUGn8NFKkS+bijrNi8ENqUKzkartJ+CL9vsio=
+github.com/ChristopherDavenport/agentmonitor v0.0.2/go.mod h1:ICW7ZxDM1qRCVUX6CQhBCUXdZn+c3jvJden3Rj+lgz8=
 github.com/ChristopherDavenport/agentpolicy v0.0.22 h1:jPdyreO50XutysnFVvqj0RTuIwjgZxm5r6G0QnWBPdA=
 github.com/ChristopherDavenport/agentpolicy v0.0.22/go.mod h1:pQpWUPH/DIpnB2T83KYa7iI3xRgOc5BKqDp1EWhh3FE=
 github.com/ChristopherDavenport/agentredact v0.0.8 h1:whqT31ZjtIOn6k1JhugTD2yCfhvUvl8zEMFrp0Jg7PE=
