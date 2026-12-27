@@ -31,8 +31,8 @@ func TestAgentsOffSelectsNoSideUnits(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("agents %v: no dax-a2a", on)
 		}
-		if got := strings.Contains(exts[i].Instructions, "let peers do the reading"); got != on {
-			t.Errorf("agents %v: dax-a2a's guide offers peers %v:\n%s", on, got, exts[i].Instructions)
+		if got := strings.Contains(exts[i].Instructions, "let other agents do the reading"); got != on {
+			t.Errorf("agents %v: dax-a2a's guide offers agents %v:\n%s", on, got, exts[i].Instructions)
 		}
 	}
 }
@@ -70,7 +70,7 @@ func (a *offered) CreateStream(_ context.Context, req openresponses.Request, sin
 }
 
 // On the command line: with --agents=false the model is not offered
-// peer_create, and the sub-agent model needs no price under a
+// agent_create, and the sub-agent model needs no price under a
 // cost limit, since nothing runs on it; with agents on it does.
 func TestTheAgentsFlagWithholdsSideUnitsOnTheCommandLine(t *testing.T) {
 	home(t)

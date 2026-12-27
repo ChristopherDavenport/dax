@@ -29,7 +29,7 @@ func Holding(ctx context.Context, names []string, level int) context.Context {
 
 // Deeper refuses a call of name made by a conversation that may start no
 // side unit of its own, one more than max levels below the ones the main
-// agent starts (extension.Env.SubagentDepth): the check a peer_create
+// agent starts (extension.Env.SubagentDepth): the check an agent_create
 // makes.
 func Deeper(ctx context.Context, name string, max int) error {
 	if level, _ := ctx.Value(depthKey{}).(int); level > max {

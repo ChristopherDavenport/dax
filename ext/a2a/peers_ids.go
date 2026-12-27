@@ -173,7 +173,7 @@ func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
 	// workspace sees, and not under p.mu, which it asks for (atWork).
 	if why := p.workspaceGone(); why != "" {
 		done()
-		return w, fmt.Errorf("the peer %s takes no message: %s", p.name, why)
+		return w, fmt.Errorf("the agent %s takes no message: %s", p.name, why)
 	}
 	fresh := w.context == ""
 	if fresh {

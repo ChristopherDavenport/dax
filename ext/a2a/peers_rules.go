@@ -31,10 +31,10 @@ import (
 const PeerCall = "peer"
 
 // nameField is the argument a PeerCall and a peerFilesCall name the agent in, and
-// peer_create and peer_close the peer.
+// agent_create and agent_close the peer.
 const nameField = "name"
 
-// ModelCall is the call a peer_create naming a model other than the
+// ModelCall is the call an agent_create naming a model other than the
 // session's two is decided as, beside the call itself: its one argument
 // is model, the id, which a rule's specifier matches as a glob
 // (peer_model(claude-opus-*)). It is a name dax-a2a owns, not a tool the
@@ -42,35 +42,38 @@ const nameField = "name"
 const ModelCall = "peer_model"
 
 // The removed tools: the sub-agent tools task, removed in v0.0.80, explore,
-// removed in v0.0.69, and fork; and peer_send and peers, which reached the
-// created peers until agent_send and agents did. task_model was task's model
+// removed in v0.0.69, and fork; and peer_create, peer_close, peer_send and
+// peers, which have other names now (newNames). task_model was task's model
 // claim, as a rule of the user's or a project's may still have it.
 const (
 	retiredTask      = "task"
 	retiredExplore   = "explore"
 	retiredFork      = "fork"
+	retiredCreate    = "peer_create"
+	retiredClose     = "peer_close"
 	retiredSend      = "peer_send"
 	retiredList      = "peers"
 	retiredModelCall = "task_model"
 )
 
-var retired = []string{retiredTask, retiredExplore, retiredFork, retiredSend, retiredList}
+var retired = []string{retiredTask, retiredExplore, retiredFork, retiredCreate, retiredClose, retiredSend, retiredList}
+
+// newNames are the names that the tools once called otherwise have now.
+var newNames = map[string]string{retiredCreate: CreateTool, retiredClose: CloseTool, retiredSend: AgentSendTool, retiredList: AgentsTool}
 
 // renamed gives those of tools that have another name now that name, and says
-// whether there was one.
-func renamed(tools []string) (was bool) {
+// of each what it is.
+func renamed(tools []string) (was []string) {
 	for i, n := range tools {
-		switch strings.TrimSpace(n) {
-		case retiredSend:
-			tools[i], was = AgentSendTool, true
-		case retiredList:
-			tools[i], was = AgentsTool, true
+		if now, ok := newNames[strings.TrimSpace(n)]; ok {
+			was = append(was, strings.TrimSpace(n)+" is "+now)
+			tools[i] = now
 		}
 	}
 	return was
 }
 
-// modelField is the argument peer_create names the model in.
+// modelField is the argument agent_create names the model in.
 const modelField = "model"
 
 // The limits of a created peer.
@@ -88,7 +91,7 @@ const (
 	maxCallerSets    = 64
 )
 
-// createFacts is the claim of a peer_create call: the call itself and,
+// createFacts is the claim of an agent_create call: the call itself and,
 // when it names a model the user did not choose (not an entry, by name
 // or id, nor the sub-agent model: agents.Options.Configured), a
 // ModelCall of that id, which is asked about, since it can raise what
@@ -105,7 +108,7 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 	self := agenttool.FactCall{Args: args}
 	var a struct {
 		Events toolList `json:"events"`
-		Peers  toolList `json:"peers"`
+		Peers  toolList `json:"agents"`
 	}
 	if json.Unmarshal(args, &a) == nil {
 		var what []string
@@ -113,10 +116,10 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 			what = append(what, "woken by the events "+quotedNames(a.Events))
 		}
 		if len(a.Peers) > 0 {
-			what = append(what, "given the peers "+quotedNames(a.Peers))
+			what = append(what, "given the agents "+quotedNames(a.Peers))
 		}
 		if what != nil {
-			self.Text = "create a peer " + strings.Join(what, " and ")
+			self.Text = "create an agent " + strings.Join(what, " and ")
 		}
 	}
 	if c.sub.Configured(c.env, id) {
@@ -131,7 +134,7 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 	}
 	return agenttool.Facts{Calls: []agenttool.FactCall{
 		self,
-		{Tool: ModelCall, Args: margs, Text: "run a peer on model " + id},
+		{Tool: ModelCall, Args: margs, Text: "run an agent on model " + id},
 	}}, nil
 }
 
@@ -186,7 +189,7 @@ func withoutProperty(schema json.RawMessage, name string) json.RawMessage {
 func checkDefinition(a createArgs) error {
 	switch d := strings.TrimSpace(a.Description); {
 	case d == "":
-		return errors.New("description: say in a line what the peer is for")
+		return errors.New("description: say in a line what the agent is for")
 	case strings.ContainsAny(d, "\r\n"):
 		return errors.New("description: one line; put the rest in instructions")
 	case len(d) > maxPeerDescription:
@@ -258,7 +261,7 @@ func staleRules(env extension.Env, names []string) {
 		}
 		for _, n := range names {
 			if namesTool(r.Text, n) {
-				env.Log("[%s rule %q (%s) names the tool the peer %s was before v0.0.71, which no longer exists, so it matches nothing: write %s(%s) instead]",
+				env.Log("[%s rule %q (%s) names the tool the agent %s was before v0.0.71, which no longer exists, so it matches nothing: write %s(%s) instead]",
 					r.Effect, r.Text, where, n, PeerCall, n)
 			}
 		}
@@ -270,10 +273,10 @@ func staleRules(env extension.Env, names []string) {
 			// A saved rule is not one the user wrote: it is told as what
 			// will happen now, not as what to write.
 			if r.Layer == "saved" {
-				instead = `it was saved by "yes, always": you are asked again before a peer runs that model`
+				instead = `it was saved by "yes, always": you are asked again before an agent runs that model`
 			}
-		case i < 0 || slices.Contains([]string{retiredExplore, retiredSend, retiredList}, retired[i]):
-			continue // the last two are aliases (New)
+		case i < 0 || retired[i] == retiredExplore || newNames[retired[i]] != "":
+			continue // one with another name now is an alias of it (New)
 		default:
 			gone = "the " + retired[i] + " tool, which has been removed"
 			if retired[i] == retiredTask {
@@ -290,9 +293,9 @@ func staleRules(env extension.Env, names []string) {
 func insteadOf(effect string, saved bool) string {
 	switch {
 	case saved:
-		return `it was saved by "yes, always": nothing replaces it, since the peer tools are allowed`
+		return `it was saved by "yes, always": nothing replaces it, since the agent tools are allowed`
 	case effect == "allow":
-		return "nothing is needed in its place, since the peer tools are allowed"
+		return "nothing is needed in its place, since the agent tools are allowed"
 	}
 	return "write " + CreateTool + " instead"
 }

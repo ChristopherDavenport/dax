@@ -239,6 +239,7 @@ func TestTheFrontsClassifyDaxsTools(t *testing.T) {
 		{"tool_search", toolview.Harness},
 		{"exit_plan_mode", toolview.Harness},
 		{"peer", toolview.Harness},
+		{"agent_create", toolview.Harness},
 		{"peer_create", toolview.Harness},
 		{"agent_send", toolview.Harness},
 		{"peers", toolview.Harness},

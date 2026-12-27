@@ -12,7 +12,7 @@ import (
 // configured agent was until v0.0.71 (agentturn's tools/a2a) wrote.
 func TestAPeersCallShowsItsRequestAndAnswer(t *testing.T) {
 	rs := Peers("painter", "reviewer")
-	if rs["painter"] == nil || rs["reviewer"] == nil || len(rs) != 10 {
+	if rs["painter"] == nil || rs["reviewer"] == nil || len(rs) != 12 {
 		t.Fatalf("renderers %v", rs)
 	}
 	r := rs["painter"]

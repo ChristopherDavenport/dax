@@ -79,13 +79,16 @@ type mirror struct {
 	told  int
 }
 
-// ended is the error a peer_create or agent_send gets once the session
+// errClosed is what a call gets once the session is closing.
+var errClosed = errors.New("the session is closing: the agents it made have ended")
+
+// ended is the error an agent_create or agent_send gets once the session
 // is closing, and nil before.
 func (c *hub) ended() error {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	if c.closing {
-		return errors.New("the session is closing: its peers have ended")
+		return errClosed
 	}
 	return nil
 }
@@ -96,7 +99,7 @@ func (c *hub) run() (release func(), err error) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
 	if c.closing {
-		return nil, errors.New("the session is closing: its peers have ended")
+		return nil, errClosed
 	}
 	c.runs.Add(1)
 	return c.runs.Done, nil
@@ -144,7 +147,7 @@ func (c *peerSet) room() error {
 	if n < most {
 		n = all
 	}
-	return fmt.Errorf("%d messages to peers are being worked on, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
+	return fmt.Errorf("%d messages to agents are being worked on, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
 }
 
 // track adds m to the mirrors, which takes over the place of its message
@@ -225,7 +228,7 @@ func (c *hub) close() {
 	c.setsMu.Unlock()
 	c.end()
 	if err := closeExecutors(ctx, sets); err != nil {
-		c.env.Log("created peers: agents parked for an answer had not ended %v after the session's close: %v", closeWait, err)
+		c.env.Log("agents made here: those parked for an answer had not ended %v after the session's close: %v", closeWait, err)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -235,7 +238,7 @@ func (c *hub) close() {
 	select {
 	case <-done:
 	case <-ctx.Done():
-		c.env.Log("created peers: runs still going %v after the session's close asked them to end", closeWait)
+		c.env.Log("agents made here: runs still going %v after the session's close asked them to end", closeWait)
 	}
 	for _, m := range mirrors {
 		select {
@@ -360,7 +363,7 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// same way.
 	if p.c.key != "" && p.c.originCtx(owner) == nil {
 		release()
-		return nil, nil, fmt.Errorf("%s: no call to carry the caller from, so the peer does not run", p.name)
+		return nil, nil, fmt.Errorf("%s: no call to carry the caller from, so the agent does not run", p.name)
 	}
 	// A nested loop's peer is a child of the creating peer's session,
 	// which the call that sent the message names and the request does not.

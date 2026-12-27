@@ -1,7 +1,7 @@
 package agents
 
 // What a side unit is built from: a created peer's configuration
-// (dax-a2a's peer_create, through PeerConfig in peer.go) before its name,
+// (dax-a2a's agent_create, through PeerConfig in peer.go) before its name,
 // prompt, model and tools are set on it.
 
 import (

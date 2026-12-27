@@ -18,7 +18,7 @@ import (
 )
 
 // PeerSpec is what the main agent says of a peer it creates
-// (dax-a2a's peer_create): its name, what it is for, and how it is to
+// (dax-a2a's agent_create): its name, what it is for, and how it is to
 // work, on which model and with which tools.
 type PeerSpec struct {
 	// Name is the peer's name, which its policy questions name.
@@ -69,7 +69,7 @@ func (o Options) PeerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 func (o Options) Configured(env extension.Env, id string) bool { return o.configured(env, id) }
 
 // ModelOf is the model a call's arguments name in their model field, ""
-// for none, as peer_create's claim and run read it: a key that is model
+// for none, as agent_create's claim and run read it: a key that is model
 // in another case is refused.
 func ModelOf(args json.RawMessage) (string, error) { return modelOf(args) }
 
@@ -112,7 +112,7 @@ func (o Options) peerConfig(ctx context.Context, env extension.Env, p PeerSpec) 
 		}
 		t, ok := env.Tool(n)
 		if !ok {
-			return cfg, fmt.Errorf("the session has no %s to give the peer", n)
+			return cfg, fmt.Errorf("the session has no %s to give the agent", n)
 		}
 		cfg.Tools = append(slices.Clip(cfg.Tools), t)
 	}

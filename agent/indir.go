@@ -1,6 +1,6 @@
 package agent
 
-// A peer given a working directory (dax-a2a's peer_create, workdir) works
+// A peer given a working directory (dax-a2a's agent_create, workdir) works
 // from it: the extensions that say how (extension.Extension.InDir) have a
 // call of their tools made from that directory, and its claim too, whatever
 // executor runs it. It is done where the session binds the executor, so the

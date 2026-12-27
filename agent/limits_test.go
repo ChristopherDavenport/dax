@@ -133,7 +133,7 @@ func TestASubagentsCallsCountTowardTheLimit(t *testing.T) {
 	if last.Reason != agentturn.ReasonStopped || last.Cause != agentturn.StopGuard {
 		t.Fatalf("ended %s (%s): %v, want stopped by the guard", last.Reason, last.Cause, last.Err)
 	}
-	// The main agent's two calls, peer_create and agent_send (a task was
+	// The main agent's two calls, agent_create and agent_send (a task was
 	// one), then the peer's three reach 5000: its fourth is refused, and
 	// the main agent's next turn stops.
 	if kids, all := m.kids.Load(), m.calls.Load(); kids != 3 || all != 5 {

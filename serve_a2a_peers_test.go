@@ -34,13 +34,13 @@ import (
 )
 
 // peerRules allow the peer tools.
-var peerRules = policy.Rules{Allow: []string{"peer_create", "agent_send", "agents"}}
+var peerRules = policy.Rules{Allow: []string{"agent_create", "agent_send", "agents"}}
 
 // viaPeer is the calls of a caller that creates a peer and sends it one
 // message.
 func viaPeer() [][2]string {
 	return [][2]string{
-		{"peer_create", `{"name":"scout","description":"looks around"}`},
+		{"agent_create", `{"name":"scout","description":"looks around"}`},
 		{"agent_send", `{"agent":"scout","input":"look"}`},
 	}
 }
@@ -165,7 +165,7 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 	}
 	var peer bool
 	for _, names := range theirs {
-		isPeer := !slices.Contains(names, "peer_create")
+		isPeer := !slices.Contains(names, "agent_create")
 		peer = peer || isPeer
 		for _, name := range []string{"memory_save", "memory_search", "memory_patch", "memory_forget", "memory_insert", "skill_manage"} {
 			if slices.Contains(names, name) {
@@ -174,7 +174,7 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 		}
 		// It has agent_send, which every peer has, for its sender alone
 		// (checked below), and no other peer tool.
-		if isPeer && (!slices.Contains(names, "agent_send") || slices.Contains(names, "agents") || slices.Contains(names, "peer_close")) {
+		if isPeer && (!slices.Contains(names, "agent_send") || slices.Contains(names, "agents") || slices.Contains(names, "agent_close")) {
 			t.Errorf("a caller's peer was offered %v, want agent_send and no other peer tool", names)
 		}
 	}
@@ -191,7 +191,7 @@ func TestAnA2ACallersPeerIsNotOfferedThePersonsToolsAndIsNotGivenThePeerTools(t 
 		t.Errorf("a caller's peer sending to a peer was told %q, want it refused", got)
 	}
 	// Nor may a caller give them: its peer has the default tools or fewer.
-	m2 := &steps{parent: [][2]string{{"peer_create", `{"name":"deep","description":"d","tools":["peer_create","agent_send"]}`}}}
+	m2 := &steps{parent: [][2]string{{"agent_create", `{"name":"deep","description":"d","tools":["agent_create","agent_send"]}`}}}
 	rig2 := startRig(t, m2, peerRules, nil, nil, false)
 	s2 := serveA2A(t, rig2, false, t.TempDir())
 	if _, err := send(t, s2.client(aliceToken), say("c1", "go deeper")); err != nil {
@@ -295,7 +295,7 @@ func TestAnA2ACallersPeerCannotSearchThePersonsConversations(t *testing.T) {
 // one scout.
 func TestAnA2ACallersPeersAreItsOwnAndNotThePersons(t *testing.T) {
 	t.Parallel()
-	m := &steps{parent: [][2]string{{"agents", `{}`}, {"peer_create", `{"name":"scout","description":"looks around"}`}, {"agents", `{}`}}}
+	m := &steps{parent: [][2]string{{"agents", `{}`}, {"agent_create", `{"name":"scout","description":"looks around"}`}, {"agents", `{}`}}}
 	rig := startRig(t, m, peerRules, nil, nil, false)
 	person, err := agent.Drive(t.Context(), rig.sess, agent.Rules{}, openresponses.UserText("hello"))
 	if err != nil {
@@ -313,7 +313,7 @@ func TestAnA2ACallersPeersAreItsOwnAndNotThePersons(t *testing.T) {
 			}
 		}
 	}
-	if len(outs) != 3 || !strings.Contains(outs[0], "There are no agents.") || !strings.Contains(outs[1], "Created the peer scout") || !strings.Contains(outs[2], `agent "scout"`) {
+	if len(outs) != 3 || !strings.Contains(outs[0], "There are no agents.") || !strings.Contains(outs[1], "Created the agent scout") || !strings.Contains(outs[2], `agent "scout"`) {
 		t.Errorf("the caller's calls: %q, want an empty list, a creation and a list of one", outs)
 	}
 	// The person's own list, after the caller's creation, holds only
@@ -471,7 +471,7 @@ func TestAnA2ACallersPeerCreatedInALaterTaskIsFoundAfterARestart(t *testing.T) {
 	t.Parallel()
 	m := byMessage{calls: map[string][][2]string{
 		"look": {{"agents", `{}`}},
-		"make": {{"peer_create", `{"name":"scout","description":"looks around"}`}},
+		"make": {{"agent_create", `{"name":"scout","description":"looks around"}`}},
 		"ask":  {{"agents", `{}`}},
 		"back": {{"agent_send", `{"agent":"scout","input":"hi"}`}},
 	}}
@@ -549,7 +549,7 @@ func TestAnA2ACallersConversationTellsItsCaller(t *testing.T) {
 func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 	var calls [][2]string
 	for i := range 17 {
-		calls = append(calls, [2]string{"peer_create", fmt.Sprintf(`{"name":"p%d","description":"d"}`, i)})
+		calls = append(calls, [2]string{"agent_create", fmt.Sprintf(`{"name":"p%d","description":"d"}`, i)})
 	}
 	rig := startRig(t, &steps{}, peerRules, func(o *agent.Options) {
 		o.Streamer = byMessage{calls: map[string][][2]string{"many": calls}}
@@ -557,7 +557,7 @@ func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 	s := serveA2A(t, rig, false, t.TempDir())
 	say1(s, "c1", "many")
 	out := callerOutputs(s, "c1")
-	if len(out) != 17 || !strings.Contains(out[15], "Created the peer p15") || !strings.Contains(out[16], "this conversation has created 16 peers, the most it may") {
+	if len(out) != 17 || !strings.Contains(out[15], "Created the agent p15") || !strings.Contains(out[16], "this conversation has created 16 agents, the most it may") {
 		t.Errorf("the creations: %q, want the seventeenth refused", out)
 	}
 }
@@ -573,7 +573,7 @@ func TestAnA2ACallersCancelEndsItsPeersProcess(t *testing.T) {
 	}
 	m := byMessage{
 		calls: map[string][][2]string{"serve": {
-			{"peer_create", `{"name":"scout","description":"serves"}`},
+			{"agent_create", `{"name":"scout","description":"serves"}`},
 			{"agent_send", `{"agent":"scout","input":"start"}`},
 		}},
 		peer: [][2]string{{"background", string(start)}},

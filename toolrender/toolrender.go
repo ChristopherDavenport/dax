@@ -69,14 +69,14 @@ func SubAgents() toolview.Renderers {
 	}
 }
 
-// Peers are the renderers of dax-a2a's tools: peer_create (the peer's
-// name, model, tools and description), peer_close (the peer, and what
+// Peers are the renderers of dax-a2a's tools: agent_create (the agent's
+// name, model, tools and description), agent_close (the agent, and what
 // became of it and its place), agent_send (the agent, the message and the
 // start of the answer, or what became of the message), agent_read and
 // agent_cancel (the agent, its task and what it says) and agents (the
-// listing); and, for the records that hold their calls, of peer_send and
-// peers, which agent_send and agents took the place of, and
-// of the tools a configured remote agent called names was until
+// listing); and, for the records that hold their calls, of peer_create,
+// peer_close, peer_send and peers, which are agent_create, agent_close,
+// agent_send and agents now, and of the tools a configured remote agent called names was until
 // v0.0.71: the request, and the start of the answer, or the question
 // the agent asked that nobody answered.
 func Peers(names ...string) toolview.Renderers {
@@ -84,14 +84,19 @@ func Peers(names ...string) toolview.Renderers {
 	for _, n := range names {
 		out[n] = peerRenderer{}
 	}
-	out[peerCreateTool] = createRenderer{}
+	for _, n := range []string{agentCreateTool, peerCreateTool} {
+		out[n] = createRenderer{}
+	}
+	for _, n := range []string{agentCloseTool, peerCloseTool} {
+		out[n] = closeRenderer{}
+	}
 	out[peerSendTool] = sendRenderer{}
-	out[peerCloseTool] = closeRenderer{}
-	out[peerListTool] = listRenderer{"peer", "peers"}
 	for _, n := range []string{agentSendTool, agentReadTool, agentCancelTool} {
 		out[n] = agentCallRenderer{}
 	}
-	out[agentListTool] = listRenderer{"agent", "agents"}
+	for _, n := range []string{agentListTool, peerListTool} {
+		out[n] = listRenderer{}
+	}
 	return out
 }
 

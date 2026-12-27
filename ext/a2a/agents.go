@@ -101,7 +101,7 @@ func dial(ctx context.Context, r Remote, timeout time.Duration, rt http.RoundTri
 }
 
 // tools are the extension's tools, each made the call of the loop it is in
-// (hub.in): peer_create and peer_close where the session makes agents, and the
+// (hub.in): agent_create and agent_close where the session makes agents, and the
 // agent tools, whose descriptions, schemas and annotations are the server's, which
 // a set with no agent is enough to list. The listing connection is a plain one,
 // so a schema holds only what the server says, but for agent_send's files,
@@ -141,9 +141,9 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 		opts []agenttool.Option
 	}{
 		{AgentsTool, (*peerSet).list, nil},
-		{AgentSendTool, (*peerSet).send, []agenttool.Option{agenttool.WithFacts(h.agentFacts("send a message to the peer %s (%s)", namedFiles)), agenttool.WithTaskResumer(h.agentResume), agenttool.WithCallResource(resourceOf(agentField))}},
+		{AgentSendTool, (*peerSet).send, []agenttool.Option{agenttool.WithFacts(h.agentFacts("send a message to the agent %s (%s)", namedFiles)), agenttool.WithTaskResumer(h.agentResume), agenttool.WithCallResource(resourceOf(agentField))}},
 		{AgentReadTool, pass(AgentReadTool), nil},
-		{AgentCancelTool, pass(AgentCancelTool), []agenttool.Option{agenttool.WithFacts(h.agentFacts("cancel a task of the peer %s (%s)", nil))}},
+		{AgentCancelTool, pass(AgentCancelTool), []agenttool.Option{agenttool.WithFacts(h.agentFacts("cancel a task of the agent %s (%s)", nil))}},
 	} {
 		t := listed[d.name]
 		if t == nil {
@@ -271,7 +271,7 @@ func (e *entry) notConnected() string {
 	if errors.As(why, &u) {
 		why = errors.New(u.plain)
 	}
-	return fmt.Sprintf("the peer %s is configured, and could not be connected when the session started: %v", e.name, why)
+	return fmt.Sprintf("the agent %s is configured, and could not be connected when the session started: %v", e.name, why)
 }
 
 // agentTool is the tool on of the loop's own server, which is made at its

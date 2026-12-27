@@ -10,9 +10,12 @@ import (
 )
 
 // ---- dax-a2a's agent tools: agents, agent_send, agent_read, agent_cancel,
-// whose results are a2a-mcp's words
+// whose results are a2a-mcp's words; and the names of agent_create and
+// agent_close (peertools.go)
 
 const (
+	agentCreateTool = "agent_create"
+	agentCloseTool  = "agent_close"
 	agentListTool   = "agents"
 	agentSendTool   = "agent_send"
 	agentReadTool   = "agent_read"

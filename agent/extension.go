@@ -336,7 +336,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		// subjects are looked up at each decision.
 		for _, n := range e.PeerTools {
 			if !slices.Contains(e.Owns, n) {
-				return nil, fmt.Errorf("extension %s: gives a created peer %q, which is not a tool it owns", e.Name, n)
+				return nil, fmt.Errorf("extension %s: gives a created agent %q, which is not a tool it owns", e.Name, n)
 			}
 		}
 		for _, n := range e.Owns {
@@ -581,7 +581,7 @@ func (e *sessionEnv) StartTool(ctx context.Context, name string) (agenttool.Tool
 	// A name a record gave, resolved again, is not given where it is now
 	// another server's than the one it was (movedNames), there or not.
 	if server, ok := serverOfTool(name); ok && extension.IsRestoring(ctx) && slices.Contains(e.s.moved, server) {
-		return nil, fmt.Errorf("%s: the record does not show that the server of that name is the one it was given from; a peer you create now may be given it", view.CleanLine(name))
+		return nil, fmt.Errorf("%s: the record does not show that the server of that name is the one it was given from; an agent you create now may be given it", view.CleanLine(name))
 	}
 	if t, ok := e.Tool(name); ok {
 		return t, nil

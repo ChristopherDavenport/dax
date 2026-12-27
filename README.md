@@ -17,7 +17,7 @@ the store, the policy, the workspace, AGENTS.md, MCP servers,
 compaction) knows no tool. Everything the model can do comes from an
 extension, and dax's own are extensions like any other: `dax-coding`
 (the file tools and bash), `dax-skills`, `dax-memory` and `dax-a2a`
-(peers). A Go program runs dax with extensions of its own on
+(other agents). A Go program runs dax with extensions of its own on
 the same terms, or leaves one of dax's out; see
 [Building on dax](#building-on-dax).
 
@@ -123,7 +123,7 @@ served session reports it.
 
 `--model` names another model. `--subagent-model` names the one the
 sub-agents run; without it they run the provider's default for
-sub-agents, where it has one, and where it has none no peer is created
+sub-agents, where it has one, and where it has none no agent is made
 (see [Sub-agents](#sub-agents)).
 A missing key is an error before any request
 is made: `dax: openai: no API key: set OPENAI_API_KEY in the
@@ -314,60 +314,61 @@ that takes only `low` and `high` asks for `low`.
 
 ## Sub-agents
 
-What the main agent starts beside itself is a sub-agent: a **peer** it
-creates. It is recorded as a child session, and each call it makes is
+What the main agent starts beside itself is a sub-agent: another agent,
+which it makes. It is recorded as a child session, and each call it makes is
 decided by your policy.
 
-A piece of work, a change or an investigation, goes to a created peer
-in two calls:
+A piece of work, a change or an investigation, goes to one in two
+calls:
 
-1. `peer_create` makes the peer: a `name` and a `description`, and,
+1. `agent_create` makes the agent: a `name` and a `description`, and,
    when wanted, its `instructions`, `model` and `tools` (see
-   [Created peers](#created-peers)). It runs nothing yet.
-2. `agent_send` sends it the work. The peer sees only what it is sent,
-   so the message must be a complete brief. The call returns once the
-   peer has it, and the report comes back by itself when it is done.
+   [Agents dax makes](#agents-dax-makes)). It runs nothing yet.
+2. `agent_send` sends it the work. It sees only what it is sent, so the
+   message must be a complete brief. The call returns once it has the
+   message, and the report comes back by itself when it is done.
 
 The model may write both calls in one response, the create first: calls
 about one agent run in the order they are written. Several such pairs in
 one response run side by side.
 
-- **What comes back.** The report is the peer's last message. It arrives
-  as the call's late result, which wakes the agent, so the agent goes on
-  with other work or ends its turn. What the peer says before that, with
-  a message of its own or an answer it gives while other work of its
-  still runs, arrives as it says it. A peer that stopped with no answer,
-  at its turn limit say, is reported as an error, with why and what it
-  had got to.
+- **What comes back.** The report is the sub-agent's last message. It
+  arrives as the call's late result, which wakes the main agent, so that
+  goes on with other work or ends its turn. What the sub-agent says before
+  that, with a message of its own or an answer it gives while other work of
+  its still runs, arrives as it says it. One that stopped with no answer, at
+  its turn limit say, is reported as an error, with why and what it had got
+  to.
 - **Following up.** Every result names the conversation, its `context`.
   An `agent_send` with that id goes on in it, so a correction or the next
-  revision reaches the peer that has read the code. With the id of a
-  working `task` the message joins the work. With neither, the peer starts
-  fresh. An idle peer costs nothing.
-- **Cancelling.** `task_cancel` stops the work on a message. Interrupting
-  a run stops the work on the messages that run sent, and not that of an
+  revision reaches the sub-agent that has read the code. With the id of a
+  working `task` the message joins the work. With neither, it starts
+  fresh. An idle sub-agent costs nothing.
+- **Cancelling.** `task_cancel` stops the work on a message. Interrupting a
+  run stops the work on the messages that run sent, and not that of an
   earlier run's. `tasks` lists what is being worked on. The limits are in
-  [Messages, working peers and restarts](#messages-working-peers-and-restarts).
-- **An investigation** is a peer given only the tools that look
+  [Messages, working agents and
+  restarts](#messages-working-agents-and-restarts).
+- **An investigation** is a sub-agent given only the tools that look
   (`"tools": ["read", "glob", "grep", "ls", "bash"]`, which
-  `peer_create`'s description spells out). `bash` there runs unasked
+  `agent_create`'s description spells out). `bash` there runs unasked
   only what the policy finds read-only, except in a `--box` session in
   mode `clone`, where [the box's tools run
-  unasked](docs/sandbox.md#fewer-questions-in-a-box): such a peer's
+  unasked](docs/sandbox.md#fewer-questions-in-a-box): such a sub-agent's
   `bash` can write in the box, since only the policy held it to looking.
 
-A peer's run is bounded at 100 turns. As its last turn
-starts it is told so, to call no tool and to answer with what it has and
-what is unfinished, so its work reaches the main agent. One that calls a
-tool all the same stops, and its result is an error that names the cause,
+A sub-agent's run is bounded at 100 turns. As its last turn starts it is
+told so, to call no tool and to answer with what it has and what is
+unfinished, so its work reaches the main agent. One that calls a tool all
+the same stops, and its result is an error that names the cause,
 `max_turns`, and says what it had got to.
 
 **Why there is no `task` or `fork` tool.** dax had both. A `task` tool,
 until v0.0.80, ran a sub-agent for one message, and `fork` continued
-the main agent on a branch of its conversation. A created peer with a
+the main agent on a branch of its conversation. An agent made with a
 complete brief does their work, can be sent to again and is the same
-kind of thing as any other peer, so dax keeps the one. Either can come
-back: `task` if sessions show peers mostly created for one message and
+kind of thing as any other agent, so dax keeps the one. Either can come
+back: `task` if sessions show agents mostly made for one message and
 costing noticeably more turns or tokens than a task did, `fork` if work
 turns up that a brief cannot carry. Sessions that hold `fork` or `task`
 calls, or `explore` calls from before v0.0.69, still open, resume and
@@ -377,7 +378,7 @@ draw.
 such a rule matches nothing. As a session starts, dax logs one line for
 each rule of yours, the project's or one "yes, always" saved that names
 `fork`, `task` or `task_model`: for `task_model(X)` write
-`peer_model(X)`; a deny or ask of `fork` or `task` is `peer_create` now;
+`peer_model(X)`; a deny or ask of `fork` or `task` is `agent_create` now;
 an allow of one needs nothing in its place. For a saved one the line
 says what happens now. A rule with a specifier on `fork` or `task`
 itself (`task(...)`) still stops the session from starting, as it did
@@ -391,22 +392,22 @@ not read back once it has ended.
 
 **What runs belongs to the workspace.** An agent that holds the tool that
 started a command can see it with `tasks`, read it with `task_output` and
-stop it with `task_cancel`, whoever started it: a command a peer started
-is in the main agent's list, marked `(started by the peer NAME)`, and a
-peer with `background` sees the main agent's. **A command left running
-goes on until it is stopped or the session ends, also when the peer that
+stop it with `task_cancel`, whoever started it: a command a sub-agent started
+is in the main agent's list, marked `(started by the agent NAME)`, and a
+sub-agent with `background` sees the main agent's. **A command left running
+goes on until it is stopped or the session ends, also when the agent that
 started it is closed, cancelled or interrupted**, wherever it runs: here,
 in a box, over ssh or through an executor. Your interrupt (Esc) of the
 main agent's run still stops what that run started, a command or a check
 whose call had not answered among them (not through an executor that runs
 an older dax). Only the agent that
-started a command is told its end: once a peer is closed, the end of a
+started a command is told its end: once a sub-agent is closed, the end of a
 command it left running is told to nobody; read it in `tasks`. The work
 of each caller from outside is that caller's alone, and is stopped when
 the caller's task ends or is cancelled.
 
 **The agent waits by ending its turn.** No tool waits for a task, a
-background process or a peer's answer: its end arrives as the call's late result
+background process or another agent's answer: its end arrives as the call's late result
 (the call's own second output on the record) and starts the next run, so an agent with nothing left to do but
 wait says so and stops, and is woken with the result. Until v0.0.69
 `task_wait`, and `task_output`'s `wait_seconds`, held a call open for up
@@ -419,14 +420,14 @@ which leaves the tasks running. A server started in the background and
 never stopped holds either open, so the agent is told to stop one when
 it is done with it. A task of `dax serve --a2a` stays working the same
 way, until its caller cancels it, which ends the work too (see
-[Serving peers](#serving-peers-dax-serve---a2a)).
+[Serving other agents](#serving-other-agents-dax-serve---a2a)).
 
-**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header, which says how the task ended and after how long (but not under a second, nor for a task found again after a restart), and up to 64 KiB of the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, in its tool's own way (a background process's end as command output with its exit status, a sub-agent's or peer's answer as markdown), an event as a row of its own, and a collapsed "sent to the model" line, opened with its own key, ctrl+s,, for what the model was sent in its place. A result marked as an error (a background process that exited non-zero or was killed, a sub-agent or peer message that failed) is drawn as failed ("completed with an error"), and the model is told "completed, with an error"; the interim receipt is hidden once the late result is there. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for peers (a peer message's answer), recorded forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
+**What a person sees of a late result.** A background task's end is recorded as it is, the raw answer, unclipped, as a second output of the call that started it, marked late, beside the first, marked interim. The model is sent one header, which says how the task ended and after how long (but not under a second, nor for a task found again after a restart), and up to 64 KiB of the answer between untrusted-data markers (dax's frame, built at each request from the record, so what is stored is never the frame). The terminal client draws the late output as that call's result, in its tool's own way (a background process's end as command output with its exit status, an agent's answer as markdown), an event as a row of its own, and a collapsed "sent to the model" line, opened with its own key, ctrl+s,, for what the model was sent in its place. A result marked as an error (a background process that exited non-zero or was killed, an agent's work that failed) is drawn as failed ("completed with an error"), and the model is told "completed, with an error"; the interim receipt is hidden once the late result is there. Over ACP a late result updates its tool call (the call stays in progress after the interim output, then completes or fails), and events are not replayed as user messages. A session recorded before this, which holds a late result as a user message under dax's old header, still resumes and continues. The same holds for the answer to a message to an agent, recorded forks and tool and server events: an event is an `agenttool:event` item (a missed stretch an `agenttool:event_gap`) on the record, framed as an untrusted notification.
 
-The sub-agent model is the session's, as the main model is. A created
-peer naming no model runs it. `subagent_model` (or `--subagent-model`)
+The sub-agent model is the session's, as the main model is. An agent
+made with no model named runs it. `subagent_model` (or `--subagent-model`)
 gives the one a new session starts with, and `/model subagent <name>`
-changes it for peers created from now on. The record keeps both: the
+changes it for agents created from now on. The record keeps both: the
 header names the starting one (`"dax:subagent_model"`) and each change
 is an entry. A resumed session goes on with the sub-agent model it last
 named, not your config's; `--subagent-model` on the command line beside
@@ -434,50 +435,50 @@ named, not your config's; `--subagent-model` on the command line beside
 sub-agent model the pricing file does not price is refused when it is
 set, and at a resume that would go on with it.
 
-A peer keeps the model and the reasoning effort it was created with:
-neither `/model subagent` nor `/think` reaches a peer that exists. A
-resumed session builds a peer again, on the model its creation named,
+A sub-agent keeps the model and the reasoning effort it was made with:
+neither `/model subagent` nor `/think` reaches one that exists. A
+resumed session builds it again, on the model its creation named,
 or, where it named none, the sub-agent default then, with `/think` as it
 stands.
 
   On OpenRouter the defaults were the cheapest in a trial: a Flash
   sub-agent cost about a twentieth of a Pro one at the same pass rate.
 
-Peers see the memory block as the main agent does, rendered
+Sub-agents see the memory block as the main agent does, rendered
 again for each of their requests, and can search memory with
-`memory_search`. A peer is offered no tool that writes memory unless its
+`memory_search`. One is offered no tool that writes memory unless its
 creation names one. Their sessions record the block
 as memory parts, each entry with its trust, so a sub-agent's record
 says where that text came from.
 
-**Grants are inherited.** What the main conversation was granted
-holds in its peers: a call you allowed "for this
-session", and, with `--trust-skills`, the tools of a skill the main
-agent read, for as long as the main conversation holds them. A rule of
-yours that asks or denies is not passed over. What you allow from a
-question a sub-agent's own call put is the session's, as before.
+**Grants are inherited.** What the main conversation was granted holds in
+its sub-agents: a call you allowed "for this session", and, with
+`--trust-skills`, the tools of a skill the main agent read, for as long as
+the main conversation holds them. A rule of yours that asks or denies is not
+passed over. What you allow from a question a sub-agent's own call put is
+the session's, as before.
 
 Several calls in one turn run at once, so the main agent can hand out
 independent pieces of work in parallel. Writes and edits take a
-workspace lock, so two peers editing one file cannot lose an edit,
-though they can still make changes that do not fit together; a peer is
+workspace lock, so two agents editing one file cannot lose an edit,
+though they can still make changes that do not fit together; a sub-agent is
 told to change only the files its work is about.
 
-`max_subagent_depth` (default 3) is how many levels of created peers may
-nest below the ones the main agent creates; a `peer_create` past it is
-refused, and the peer does that part itself.
+`max_subagent_depth` (default 3) is how many levels of agents may
+nest below the ones the main agent makes; an `agent_create` past it is
+refused, and the agent that called it does that part itself.
 
-`peer_create` is offered by default. `--agents=false` or
-`"agents": false` turns it off, and so does having no sub-agent default
-(no `subagent_model` and none of the provider's own, or with `models` no
-`subagent_default`). With either, a resumed session runs no peer it
-created earlier: a message to one is refused, saying why, and `agents`
-lists it as not run. Configured agents are sent to as before.
-`peer_create` goes by what dax was started with: a sub-agent model that
-only a resumed session's record names lets its recorded peers run, and
-`/model subagent` change it, but offers no `peer_create`. dax ships an
-allow rule for it and the tools that reach a peer, since what a peer then
-does is decided call by call by the same policy.
+`agent_create` is offered by default. `--agents=false` or `"agents": false`
+turns it off, and so does having no sub-agent default (no `subagent_model`
+and none of the provider's own, or with `models` no `subagent_default`).
+With either, a resumed session runs no agent it made earlier: a message to
+one is refused, saying why, and `agents` lists it as not run. Configured
+agents are sent to as before. `agent_create` goes by what dax was started
+with: a sub-agent model that only a resumed session's record names lets its
+recorded agents run, and `/model subagent` change it, but offers no
+`agent_create`. dax ships an allow rule for it and the tools that reach an
+agent, since what such an agent then does is decided call by call by the
+same policy.
 
 ## Memory
 
@@ -515,7 +516,7 @@ project's. It runs unasked, as `memory_search` does, and its results
 are marked as untrusted text, since earlier models, tools and pages
 wrote them. It is dax-memory's, so `--memory off` and `--bare` leave it
 out; a caller from outside cannot use it, nor any memory tool, and its
-requests carry no memory block (see Serving peers).
+requests carry no memory block (see Serving other agents).
 
 ### The background pass
 
@@ -562,7 +563,7 @@ dax-skills offers the model `skill_manage`, which creates, updates or
 deletes a skill of its own in `~/.dax/learned`, on this machine, never
 in the repository's `.dax/skills` or your `~/.dax/skills`; a name either
 of those (or `skills_dirs`) holds is refused. Every call asks, and a
-caller from outside is refused it outright (see Serving peers). The skill
+caller from outside is refused it outright (see Serving other agents). The skill
 is checked before it is written (its name, its frontmatter, its
 `allowed-tools`), written whole and moved into place, and the catalogue
 lists it from the model's next turn, in the run that wrote it, so "save
@@ -584,9 +585,10 @@ again. The model has no route to the approvals.
 
 The main agent can make a workspace: a copy of your project in a
 container of its own, for work to keep apart from your files, or for
-peers that work side by side. It is an ordinary MCP server of the
+agents that work side by side. It is an ordinary MCP server of the
 session, its tools `mcp__<name>__*` (`bash`, `read`, `edit`, the checks
-and the rest the box serves). So can a peer [given the tools](#a-peer-that-makes-one).
+and the rest the box serves). So can an agent it made that was
+[given the tools](#an-agent-that-makes-one).
 
 A `--box` session has it. A session on this machine has it with
 `"workspaces": true` in your config (a project's cannot set it), and
@@ -613,8 +615,8 @@ not. Callers from outside are offered none of it.
   merges: a workspace made from the directory lands them in your
   repository, and a copy of a workspace or of the box brings them into its
   source as `brought/<name>/...`. Uncommitted edits are in the returned
-  commit; ignored files do not come back. It is refused while a peer made
-  for it works. `drop_work` throws the work away, and asks every time.
+  commit; ignored files do not come back. It is refused while an agent
+  made for it works. `drop_work` throws the work away, and asks every time.
 
 **What a yes covers.** `workspace_create` asks each time, with no
 "always". A yes allows every tool in that workspace for the session,
@@ -627,37 +629,37 @@ with a specifier, `mcp__tests__bash(rm:*)`, has nothing to read it and
 dax refuses to start on it. A hook's `matcher` is matched against the
 whole name too.
 
-**A peer in a workspace.** `peer_create`'s `workspace` gives the peer that
-workspace's coding and check tools and says where it is, and it has none
-of your file tools unless `tools` names them. `tools` may also name one
-tool, `mcp__tests__bash`. Once the workspace is closed the peer takes no
-message.
+**An agent in a workspace.** `agent_create`'s `workspace` gives the new
+agent that workspace's coding and check tools and says where it is, and it
+has none of your file tools unless `tools` names them. `tools` may also name
+one tool, `mcp__tests__bash`. Once the workspace is closed the agent takes
+no message.
 
-#### A peer that makes one
+#### An agent that makes one
 
-A peer given `workspace_create` (name it in `peer_create`'s `tools`, with
+An agent given `workspace_create` (name it in `agent_create`'s `tools`, with
 `workspaces` and `workspace_close`) makes workspaces of its own. It asks
-you as the main agent's does, and the peer has the tools from its next
-turn. The workspace is that peer's: the main agent and other peers are
+you as the main agent's does, and it has the tools from its next
+turn. The workspace is its maker's: the main agent and the others are
 offered none of its tools and are not told of it, unless its maker hands
-a tool of it, or the workspace, to a peer of its own.
+a tool of it, or the workspace, to an agent it makes.
 
-`peer_close` of a maker first closes what it and the peers under it made,
+`agent_close` of a maker first closes what it and the agents under it made,
 bringing the work back as branches and naming them; it never drops any,
-with `drop_work` either. If one cannot be closed, the peer stays; with
-`drop_work`, a peer under it may still be stopping, and the next
-`peer_close` closes it. Closing a peer brings its workspaces' work back in
+with `drop_work` either. If one cannot be closed, the maker stays; with
+`drop_work`, an agent under it may still be stopping, and the next
+`agent_close` closes it. Closing an agent brings its workspaces' work back in
 every mode, plan mode and a deny of `workspace_close` included.
 
 **Limits.**
 
 - Plan mode refuses `workspace_create`, `workspace_close` and every tool
-  in a workspace, reads included, a peer's calls too. `workspaces` still
+  in a workspace, reads included, a sub-agent's calls too. `workspaces` still
   lists them.
-- A resumed session builds a peer again without the workspace tools it
-  was named, and tells it. A peer made with `workspace`, or with no other
+- A resumed session builds an agent again without the workspace tools it
+  was named, and tells it. One made with `workspace`, or with no other
   tool, takes no message.
-- When a message to a peer is cancelled, the peers *it* made go on without
+- When a message to an agent is cancelled, the agents *it* made go on without
   the workspaces they had. Closing the maker, or the session's end, brings
   the work back.
 - Nothing is resumed. When the session ends, `/new` and `/resume`
@@ -669,25 +671,25 @@ every mode, plan mode and a deny of `workspace_close` included.
   began. A Ctrl-C that ends dax at once does not wait for returns; a later
   run's sweep does what is left.
 
-## Peers: other agents over A2A
+## Agents
 
 The main agent works with other agents over [A2A](https://a2a-protocol.org).
-A **peer** is one it makes itself with `peer_create`
-([Created peers](#created-peers)). A **configured agent** runs elsewhere,
-and your config names it ([Configured agents](#configured-agents)). Both
-are reached by the same four tools, which every session has:
+Some it makes itself, with `agent_create` ([Agents dax
+makes](#agents-dax-makes)). A **configured agent** runs elsewhere, and your
+config names it ([Configured agents](#configured-agents)). Both are reached
+by the same four tools, which every session has:
 
-- `agents` lists them, with what each is for. Of a peer it says whether it
-  is working, which events wake it and the last contexts to go on with; of
-  an agent that cannot be reached, why.
+- `agents` lists them, with what each is for. Of one dax made it says whether
+  it is working, which events wake it and the last contexts to go on with;
+  of one that cannot be reached, why.
 - `agent_send` gives one work or a message: `{"agent": "reviewer", "input":
   "...", "files": [...]}`. It returns once the agent has answered or named a
   *task*, its piece of work. Without an id the message is new work, and the
   agent starts fresh. `context`, an id a result gave, goes on with that
   conversation: the agent sees its earlier messages and its own answers,
   never the main agent's conversation. `task` answers what that task asks,
-  or adds to its work. A peer refuses new work in a context it is working
-  in: name the task instead.
+  or adds to its work. An agent dax made refuses new work in a context
+  it is working in: name the task instead.
 - `agent_read` shows a task as it stands, with all it made, also after it
   ended.
 - `agent_cancel` asks the agent to stop one.
@@ -700,15 +702,23 @@ task, counted again each time the model sends to it, the last saying that
 an event's data. The model takes a question itself, and asks you when it
 does not know the answer.
 
-Up to v0.0.111 a peer was reached with `peer_send` and `peers`. A rule that
-names one holds for `agent_send` or `agents`, and a resumed peer whose
-tools named one has the new one. A hook's `matcher` does not carry over:
-name `agent_send` there, whose arguments call the agent `agent`.
+**The names before.** Up to v0.0.112 dax called an agent it made a peer, and
+the tools were `peer_create`, `peer_close`, `peer_send` and `peers`. A rule
+that names one holds for `agent_create`, `agent_close`, `agent_send` or
+`agents`, with its specifier too (`peer_close(peer:drop:*)`), and a resumed
+agent whose tools named one has the new one. A hook's `matcher` does not
+carry over: write the new name there. `agent_send`'s arguments call the
+agent `agent`, and `agent_create`'s call the agents handed on `agents`.
+
+In your config nothing changes. Configured agents are still under the key
+`peers`, since `agents` is another key already (it turns `agent_create` on
+and off), and the rules about agents are still `peer(<name>)`,
+`peer_files(<name>:<path>)` and `peer_model(<id>)`.
 
 **Files.** `files` of `agent_send` sends up to 10 files the sender's `read`
 reaches in its workspace: text up to 1 MiB each, images up to 5 MiB (1 MiB
-through a box, `--executor`, ssh or a made workspace), 8 MiB in all. A
-peer in the same workspace is better given the path. Refused: a file
+through a box, `--executor`, ssh or a made workspace), 8 MiB in all. An
+agent in the same workspace is better given the path. Refused: a file
 outside the workspace, one reached through a link (but not one that leads
 into a directory of your `follow_links`, which goes under the link's
 name), and in a made workspace an absolute path; then nothing is sent.
@@ -735,9 +745,9 @@ config:
 
 - **Every message asks, and so does `agent_cancel`,** unless your config
   allows that agent: `"allow": ["peer(reviewer)"]`, or `peer(*)` for all of
-  them (a glob over the name). A peer's message to it asks as well. Listing
-  and reading ask nothing. The card is the remote agent's text, worth
-  reading before you allow it.
+  them (a glob over the name). A message to it from an agent dax made asks
+  as well. Listing and reading ask nothing. The card is the remote agent's
+  text, worth reading before you allow it.
 - **A call the agent asks to be allowed** (as a dax served with
   `--a2a-escalate` does) is put to you, naming the agent and saying which
   words are its own ([Questions and approvals](#questions-and-approvals)).
@@ -746,9 +756,9 @@ config:
   no earlier run's. **Closing the session** cancels nothing there: a task
   goes on, one that waits on a question or an approval is left waiting, and
   a resumed session finds each again.
-- **A peer** reaches one only when it is [handed on](#handing-an-agent-on)
-  to it. Each conversation has its own tasks and events, and is asked for
-  its own.
+- **An agent dax made** reaches one only when it is [handed
+  on](#handing-an-agent-on) to it. Each conversation has its own tasks and
+  events, and is asked for its own.
 - **An agent that is not a dax** may do less. One that waits for an approval
   or a sign-in in A2A's own way (`auth-required`) cannot be given it from
   here: the task's end says that it waits, and `agent_cancel` is the way
@@ -785,38 +795,37 @@ the model in plain words. The card's name never replaces yours.
 Configured agents are yours: a repository's `.dax/config.json` may not
 name one.
 
-### Created peers
+### Agents dax makes
 
-The main agent can establish a peer of its own with `peer_create`, for
-any piece of side work, and for work it wants to come back to: a
-reviewer it sends each change to, a researcher it asks follow-up
-questions. A created peer runs nothing
+The main agent makes an agent of its own with `agent_create`, for any piece
+of side work, and for work it wants to come back to: a reviewer it sends
+each change to, a researcher it asks follow-up questions. It runs nothing
 until it is sent a message, and lasts for the session.
 
 - `name`: lowercase letters, digits and hyphens, a letter first, at
   most 32; not a configured agent's name, and unique in the session.
-- `description`: what the peer is for, one line of at most 200 bytes.
-- `instructions`: the peer's own, written by the main agent, at most
-  32 KiB. Given, they stand in place of the sub-agent preamble and
-  dax's prompt; the line that holds it to the tools it was given, the
-  project's AGENTS.md chain and the memory block still follow them.
-  Left out, the peer has dax's prompt and your `instructions_file`, the
-  memory block and the AGENTS.md chain, without skills and without the
-  main agent's guide to peers.
+- `description`: what the agent is for, one line of at most 200 bytes.
+- `instructions`: the agent's own, written by its maker, at most 32 KiB.
+  Given, they stand in place of the sub-agent preamble and dax's prompt; the
+  line that holds it to the tools it was given, the project's AGENTS.md
+  chain and the memory block still follow them. Left out, the agent has
+  dax's prompt and your `instructions_file`, the memory block and the
+  AGENTS.md chain, without skills and without the main agent's guide to
+  agents.
 - `workdir`: a directory of the workspace to work from, relative to the
-  creator's own (the session's directory for the main agent) or absolute
+  maker's own (the session's directory for the main agent) or absolute
   inside the workspace; it must exist and be a directory, and is checked
   through the workspace, so over an executor, ssh or a box it is that
-  workspace's. The peer's relative paths and the commands it runs start
+  workspace's. The new agent's relative paths and the commands it runs start
   there, and its instructions name it as its working directory. It is
-  **focus, not isolation**: the peer shares the same workspace and the same
+  **focus, not isolation**: the agent shares the same workspace and the same
   policy, and can still read and write all of it; a rule such as
-  `write(sub/**)` applies to what a peer's `./x` in `sub` names. A peer it
-  creates works from the same directory unless it names one, relative to
+  `write(sub/**)` applies to what its `./x` in `sub` names. An agent it
+  makes works from the same directory unless it names one, relative to
   its own, and a resumed session finds the directory again. Not given, the
-  peer works where the main agent does.
+  agent works where its maker does.
 - `workspace`: a made [workspace](#workspaces-workspace_create) for the
-  peer to work in, in place of yours. Not with `workdir`.
+  agent to work in, in place of yours. Not with `workdir`.
 - `model`: an entry's name, or a model id as your provider spells it,
   or left out for the sub-agent default. A model you did not configure
   **asks you first**, as the call `peer_model` with the id, since it can
@@ -824,31 +833,30 @@ until it is sent a message, and lasts for the session.
   allows one by a glob over the id; a bare `peer_model` names no model
   and lifts nothing, and `"deny": ["peer_model"]` refuses every other
   model. `main` and `subagent` are refused: there are no roles. An id
-  the provider does not know fails the peer's first request with the
+  the provider does not know fails the agent's first request with the
   provider's own error. Under `--max-cost` a model the pricing file does
   not price is refused.
-- `tools`: the tools the peer is given, by name. Left out, it has the
-  coding tools (`read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`
-  and the rest of dax-coding's) and `memory_search`; a peer that creates
-  one hands on those of them it holds. Named, it has exactly those, and
-  they may be any of the creating conversation's: fewer, to hold it to
-  less; an MCP server's tool, which may be one of a deferred server's
-  and is then given without being loaded into the main conversation;
-  `skill`; or `peer_create`, `peer_close` and the four agent tools
-  ([Who may use them](#who-may-use-them)). Having a tool decides nothing: each call
-  the peer makes is decided by your policy, so an MCP tool that asks you
-  in the main conversation asks you there. A peer hands on no more than
-  it has. Not to be given: `skill_manage`, `tool_search`,
-  `exit_plan_mode` and the task tools, which are the main
-  conversation's own. With `workspace`, none of yours are given but those
-  named.
-- `events`: event types that are to wake the peer, each `server/type`
-  ([Peers that watch](#peers-that-watch)). Offered only in a session that
+- `tools`: the tools the agent is given, by name. Left out, it has the
+  coding tools (`read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash` and
+  the rest of dax-coding's) and `memory_search`; an agent that makes another
+  hands on those of them it holds. Named, it has exactly those, and they may
+  be any of its maker's: fewer, to hold it to less; an MCP server's tool,
+  which may be one of a deferred server's and is then given without being
+  loaded into the main conversation; `skill`; or `agent_create`,
+  `agent_close` and the four agent tools ([Who may use
+  them](#who-may-use-them)). Having a tool decides nothing: each call the
+  agent makes is decided by your policy, so an MCP tool that asks you in the
+  main conversation asks you there. An agent hands on no more than it has.
+  Not to be given: `skill_manage`, `tool_search`, `exit_plan_mode` and the
+  task tools, which are the main conversation's own. With `workspace`, none
+  of yours are given but those named.
+- `events`: event types that are to wake the agent, each `server/type`
+  ([Agents that watch](#agents-that-watch)). Offered only in a session that
   takes [MCP Events](#config).
-- `peers`: names of agents the creator reaches, that the new one may talk
+- `agents`: names of agents the maker reaches, that the new one may talk
   to ([Handing an agent on](#handing-an-agent-on)).
 
-A created peer runs in this process: dax serves it as `dax serve --a2a`
+An agent dax makes runs in this process: dax serves it as `dax serve --a2a`
 serves an agent and calls it over A2A, joined in memory with no socket.
 A question it ends its turn on is its answer, and the model replies with a
 message in the same `context`.
@@ -861,163 +869,168 @@ It is tied to the session:
 - It acts in the session's workspace, or the one it was made for, and has `tasks`, `task_output` and
   `task_cancel`, for the background work it starts and what else runs
   there of the tools it holds. A command it left running goes on until it
-  is stopped or the session ends, also when the peer is closed, and is in
-  the main agent's `tasks` and its note of what is still running, as the
-  peer's.
+  is stopped or the session ends, also when the agent is closed, and is in
+  the main agent's `tasks` and its note of what is still running, with the
+  name of the agent that started it.
 - It ends when the session closes, and a resumed session builds it
   again from the record. It does not build one made with `workspace`, or
-  one an earlier dax gave a copy of the box (`place: clone`): such a peer
-  takes no message, and `peer_close` frees its name.
+  one an earlier dax gave a copy of the box (`place: clone`): such an agent
+  takes no message, and `agent_close` frees its name.
 
-`peer_close` ends a created peer before that: `name`, and `drop_work`. Its
+`agent_close` ends one before that: `name`, and `drop_work`. Its
 conversations end (they stay on the record) and its name is free for
-`peer_create` again; a resumed session does not bring it back. A peer
+`agent_create` again; a resumed session does not bring it back. An agent
 still working is refused ("wait for it or cancel its task");
 `drop_work: true` closes it anyway, cancels what it is doing, and so it
 **asks you**. A command it left running in your workspace is not stopped
 by the close, and nobody is told of its end: read it in `tasks`. Dropping
 is claimed as `peer:drop:<name>`, which no shipped rule allows, where a
 plain close, claimed as `peer:close:<name>`, runs unasked wherever a
-message to a created peer does (the rule `peer_close(peer:close:*)`). A
+message to an agent dax made does (the rule `agent_close(peer:close:*)`). A
 configured agent cannot be closed.
 
-A conversation may create at most 256 (that of a caller from outside at most 16).
+A conversation may make at most 256 (that of a caller from outside at most
+16).
 
 ### Handing an agent on
 
-`peers: ["reviewer"]` on `peer_create` lets the new peer talk to an agent
-its creator reaches. It is given the four agent tools for that, and not
-`peer_create` or `peer_close`, and its instructions name the agents.
-`agent_send` in `tools` alone brings no agent.
+`agents: ["reviewer"]` on `agent_create` lets the new agent, the holder,
+talk to an agent its maker reaches. It is given the four agent tools for
+that, and not `agent_create` or `agent_close`, and its instructions name
+the agents. `agent_send` in `tools` alone gives it nobody to talk to.
 
-A configured agent is the same one for it, and each message to it asks as
-yours does. Of a peer it gets one like it **of its own**, built when it
-first sends to it, with the original's instructions, model, tools and
-workspace (not its `events`). The conversations are the holder's: yours
-with `reviewer` stay yours, closing yours does not end its own, and its own
-ends with the holder. It may not create or close a peer of that name.
+A configured agent is the same one for the holder, and each message to it
+asks as the maker's does. Of an agent the maker made, the holder gets one
+like it **of its own**, built when it first sends to it, with the original's
+instructions, model, tools and workspace (not its `events`). The
+conversations are the holder's: the maker's with `reviewer` stay the
+maker's, closing that one does not end the holder's, and the holder's ends
+with the holder, which may not make or close an agent of that name.
 
-What was handed on is kept in your record, so the holder cannot widen it: a
-resumed session drops a tool you no longer hold, and does not run a peer
-whose workspace you had made. A creator hands on only when it holds
-`agent_send` itself. It cannot hand on a peer it was given, one that was
+What was handed on is kept in the maker's record, so the holder cannot widen
+it: a resumed session drops a tool the maker no longer holds, and does not
+run an agent whose workspace the maker had made. An agent hands on only when
+it holds `agent_send` itself. It cannot hand on one it was given, one that was
 itself given agents, or one past `max_subagent_depth`.
 
-### Messages, working peers and restarts
+### Messages, working agents and restarts
 
 - The work on a message is a task of the conversation that sent it, and
   `tasks` lists it beside the background commands.
 - Each conversation has at most `max_subagents` (default 8) messages
   being worked on at once, and the session at most four times that: the
-  main conversation's and its peers' together, and as many again for all
+  main conversation's and its sub-agents' together, and as many again for all
   the conversations of callers from outside. Tasks of configured agents
   count too. One past that is refused. A
   message that joins a task counts as no other.
-- A peer that answers but leaves work running in the background keeps
-  its task working, as a served dax does (see
-  [Serving peers](#serving-peers-dax-serve---a2a)). The answer reaches
-  the model at once, as an event naming the peer and its task that wakes
-  it (whole up to 16 KiB). The rest comes when the work has ended, as the
-  call's late result. A peer that sent the message is told the same way.
+- An agent dax made that answers but leaves work running in the background
+  keeps its task working, as a served dax does (see [Serving other
+  agents](#serving-other-agents-dax-serve---a2a)). The answer reaches the
+  model at once, as an event that names the agent and its task, and wakes
+  the main agent (whole up to 16 KiB). The rest comes when the work has
+  ended, as the call's late result. A sub-agent that sent the message is
+  told the same way.
 - `--max-cost` and `--max-tokens` bound what the runs a configured agent
   wakes spend here, not what the agent spends on its own server.
-- A peer whose call waits for your approval keeps the work it left running
+- An agent whose call waits for your approval keeps the work it left running
   for up to an hour, or until the session closes. The question goes on
   waiting after that.
-- A message that names a working task reaches the peer in the middle of its
+- A message that names a working task reaches the agent in the middle of its
   work, as a message you type into a running session does.
-- `task_cancel` or `agent_cancel` on a peer's task, or an interrupt of the
-  run that made the call, stops it. The tasks of earlier runs go on.
-- A peer's task does not outlive the session: after a restart it is told to
-  the model as lost, and its context is kept to go on with. So is one on
-  the record of an earlier dax. A task the session closed on is told at the
-  resumed session's first run.
-- A command a peer left running is not stopped when its work fails or is
-  cancelled, and nobody is told of its end. The result of failed work says
-  so, and `tasks` lists the command.
+- `task_cancel` or `agent_cancel` on the task of an agent dax made, or an
+  interrupt of the run that made the call, stops it. The tasks of earlier
+  runs go on.
+- The task of an agent dax made does not outlive the session: after a
+  restart it is told to the model as lost, and its context is kept to go on
+  with. So is one on the record of an earlier dax. A task the session closed
+  on is told at the resumed session's first run.
+- A command such an agent left running is not stopped when its work fails or
+  is cancelled, and nobody is told of its end. The result of failed work
+  says so, and `tasks` lists the command.
 
 ### Telling the sender
 
 An agent that was sent a message can say something to whoever sent it
-while it goes on working: `agent_send` to the agent `sender`. A created
-peer is told to use it for a finding that cannot wait, or when it goes
+while it goes on working: `agent_send` to the agent `sender`. An agent
+dax made is told to use it for a finding that cannot wait, or when it goes
 another way than asked, and to say what matters in its final answer too,
 which reaches the sender by itself: over A2A such a message is not sure to
 arrive.
 
-- What it says arrives at once, headed as a message the peer sent while
-  it goes on working, and wakes an idle agent.
-- Every created peer has it. One that was not given `agent_send` for other
+- What it says arrives at once, headed as a message the agent sent while
+  it goes on working, and wakes the sender when it is idle.
+- Every agent dax made has it. One that was not given `agent_send` for other
   agents reaches `sender` alone.
 - It takes the message alone, no `files`, `context` or `task`, and asks you
-  nothing: the sender reads whatever the peer says as it is.
+  nothing: the sender reads whatever the agent says as it is.
 - One message's work may tell its sender at most 32 things.
 - Under `dax serve --a2a` the served conversation reaches its caller the
   same way, as a message on the working task. In your own conversation
   there is no sender, and the call says so.
-- No peer may be named `sender`, nor a configured agent.
+- No agent may be named `sender`, made or configured.
 
-### Peers that watch
+### Agents that watch
 
 In a session that takes [MCP Events](#config) (`mcp_servers.<name>.events`,
-not `-p`), `peer_create`'s `events` names types, as `server/type`, that
-are to wake the peer. `agents` ends with the types the reader may give: the
-main agent all your config names, a created peer that may create peers
-those it was given, and the conversation of a caller from outside none. A server's entries of one type, with
-other arguments, are one name.
+not `-p`), `agent_create`'s `events` names types, as `server/type`, that are
+to wake the new agent. `agents` ends with the types the reader may give: the
+main agent all your config names, an agent that may make others those it was
+given, and the conversation of a caller from outside none. A server's
+entries of one type, with other arguments, are one name.
 
 The same events still wake the main agent, which watches what your config
-names: a type given to a peer wakes both.
+names: a type given to another agent wakes both.
 
 - The watching begins with the first message in a context, and its
-  task stays open. The peer's first answer, and what it answers to an
-  event, reach its creator as events, and a later message is to name the
+  task stays open. The agent's first answer, and what it answers to an
+  event, reach its maker as events, and a later message is to name the
   open task.
 - It ends with the task: cancelled, at the end of the session, after a
-  run that fails, or when a source ends or fails for good (no peer's
-  watch is tried again, as the main agent's is). A watching peer is still
-  working to `peer_close`: cancel its task first. The next message
+  run that fails, or when a source ends or fails for good (its watch
+  is not tried again, as the main agent's is). A watching agent is still
+  working to `agent_close`: cancel its task first. The next message
   in the context watches again, and reads what arrived since the last
   event it took.
-- **The limit:** 32 runs for each time you write, all watching peers
-  together, nested ones too. Every run of a watching peer's task after its
+- **The limit:** 32 runs for each time you write, all the agents that watch
+  together, nested ones too. Every run of such an agent's task after its
   first counts, whatever started it: an event, a message into the task,
-  the end of background work, what a peer of its own says. The 32nd
+  the end of background work, what an agent it made says. The 32nd
   ends every watch, with a line that says so, and each task ends once its
   work has; what was already queued may still run. Until you write again a
-  message to a watching peer runs as for any peer, watching nothing, and
+  message to such an agent runs as for any other, watching nothing, and
   its answer says so. A prompt that claims nobody (a script, a caller of
   `dax serve`) does not count as you, nor does answering a permission
   prompt or running one of dax's slash commands other than `/follow`.
 - A server that is down, or offers no events, does not stop the message:
   the answer says what is not watched and why.
-- A resumed session's peers are not watching until their next message. A
-  peer whose type your config no longer names is built without it.
-- A peer made to work in a `workspace` counts as at work there while it
+- A resumed session's agents are not watching until their next message. One
+  whose type your config no longer names is built without it.
+- An agent made to work in a `workspace` counts as at work there while it
   watches: cancel its task before closing the workspace.
 
 ### Watching one
 
-In the terminal client, ctrl+x lists the peers and sub-agents, those
-running first. Enter opens one's conversation and follows it live, read
-only; Esc goes back. A configured agent publishes no session, so it
-cannot be opened.
+In the terminal client, ctrl+x lists the agents dax made and other
+sub-agents, those running first. Enter opens one's conversation and follows
+it live, read only; Esc goes back. A configured agent publishes no session,
+so it cannot be opened.
 
 ### Questions and approvals
 
 A call an agent's policy asks about is put to you, naming the agent and
 the call, whatever the main agent is doing by then. Its task waits, and
-your approval, or your refusal with its note, goes back on the same task. A
-peer's calls are decided by this session's policy and asked this way; a
+your approval, or your refusal with its note, goes back on the same task. The
+calls of an agent dax made are decided by this session's policy and asked
+this way; a
 configured agent's are when it asks its caller, as a served dax does under
 `--a2a-escalate`. One it withdraws, its task ended or cancelled there, goes
 away.
 
-A question about a created peer's call reads `the <name> sub-agent
+A question about the call of an agent dax made reads `the <name> sub-agent
 asks:` and why, over the call and its arguments. It has no `about:`
-line: the policy's subject is in the peer's record, not on the screen.
+line: the policy's subject is in that agent's record, not on the screen.
 What you say with your answer, a refusal's reason or an approval's note,
-reaches the peer as its caller's words (`The caller session said: …`),
+reaches the agent as its caller's words (`The caller session said: …`),
 not as your own message.
 
 With nobody there to answer, a permission waits until somebody is. Where
@@ -1027,33 +1040,33 @@ its input has ended, and under `dax serve --a2a` for an agent of a caller's
 with no view attached, since the caller cannot see what its task waits for.
 Nothing is allowed in your place.
 
-A question for information is not an approval and is never put to you.
-A created peer that wants to know something ends its turn asking, and
-its creator gets that as the answer; a question a tool
-itself puts in a created peer's run is cancelled. [A page an MCP server
-asks you to open](#a-page-a-server-asks-you-to-open) is neither: it
-reaches you as a permission does, naming the peer.
+A question for information is not an approval and is never put to you. An
+agent dax made that wants to know something ends its turn asking, and its
+maker gets that as the answer; a question a tool itself puts in such an
+agent's run is cancelled. [A page an MCP server asks you to
+open](#a-page-a-server-asks-you-to-open) is neither: it reaches you as a
+permission does, naming the agent.
 
 ### Who may use them
 
-The main agent has `peer_create`, `peer_close` and the four agent tools. A
-peer may be given any of them by naming them in `tools` (none is in the
-default set). With `peer_create` and `agent_send` it makes and uses peers
-of its own. Without them it can still send to
-[`sender`](#telling-the-sender). Only the main agent and a peer that holds
-them can hand them on.
+The main agent has `agent_create`, `agent_close` and the four agent tools.
+An agent it makes may be given any of them by naming them in `tools` (none
+is in the default set). With `agent_create` and `agent_send` it makes and
+uses agents of its own. Without them it can still send to
+[`sender`](#telling-the-sender). Only an agent that holds them can hand them
+on.
 
-The conversation of a caller from outside (`dax serve --a2a`) creates peers of its
-own too, in a set apart from yours and without your configured agents.
-Its peers have the default tools or fewer, so none makes peers, and are
-created and sent to without asking you; a model you did
-not configure still asks, and each call they make is decided as the
-caller's. It creates at most 16, and at most 64 callers' conversations
-keep their peers in memory: past that, the one used least recently with
-nothing in motion is dropped and its peers are found again on its
-record, and with all 64 at work one more is refused until one is done.
+The conversation of a caller from outside (`dax serve --a2a`) makes agents
+of its own too, in a set apart from yours and without your configured
+agents. They have the default tools or fewer, so none makes another, and are
+made and sent to without asking you; a model you did not configure still
+asks, and each call they make is decided as the caller's. It makes at most
+16, and at most 64 callers' conversations keep their agents in memory: past
+that, the one used least recently with nothing in motion is dropped and its
+agents are found again on its record, and with all 64 at work one more is
+refused until one is done.
 
-Peers run where the session runs, never in an executor.
+Agents dax makes run where the session runs, never in an executor.
 
 ## Config
 
@@ -1105,9 +1118,9 @@ names the file and the field.
 |---|---|
 | `provider`, `model`, `subagent_model`, `base_url`, `think`, `effort` | as above; `base_url` is for `ollama`, `openresponses` and `anthropic` |
 | `models` | named entries, each a model: `provider` and `model` (the provider's id) required, `use` required (when to use it, at most 300 bytes, which the main agent reads where it picks a model), and the connection fields of the top level (`base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`) plus `effort`, `think` and `context_window`. A name is a letter, then letters, digits, `-` and `_`, at most 64; `main` and `subagent` are refused. Beside `models`, `model` names the entry the session runs (its connection and reasoning become the session's; `--effort` and `--think` still win), `plan_model` and `act_model` name entries on its connection, the top level's `provider` and connection fields are refused, and `subagent_model` is refused (use `subagent_default`). One model id goes to one connection. A later file's entry replaces an earlier one of its name. Your file only |
-| `subagent_default` | the entry of `models` a created peer runs when its creation names none; `--subagent-model <entry>` overrides it for the run. Needs `models`. Your file only |
+| `subagent_default` | the entry of `models` that an agent runs when its creation names none; `--subagent-model <entry>` overrides it for the run. Needs `models`. Your file only |
 | `plan_model`, `act_model` | the model plan mode moves to, and the one your approval of a plan moves to (see [Permission modes](#permission-modes)); empty leaves the model as it is. Like `model`, each is the provider's it was set beside |
-| `agents` | offer `peer_create`, for agents the main agent creates; default `true`. `false` also runs no peer created earlier; configured agents stay |
+| `agents` | offer `agent_create`, for agents the main agent creates; default `true`. `false` also runs no agent made earlier; configured agents stay |
 | `show_reasoning` | start the terminal client with every reasoning row expanded, as Ctrl-R with no row selected does; Ctrl-R still toggles. Default `false`: reasoning is a collapsed row. Your file only |
 | `co_author` | tell the model to end each git commit message it writes with a blank line and a `Co-Authored-By: Dax <model> <noreply+dax@christopherdavenport.tech>` trailer, naming the agent and the model the session's requests go to (after `/model`, the new one). Default `false`. Your file only: a repository does not decide what your commits say |
 | `herdr` | `auto` (the default) or `off`: whether an interactive session in a [herdr](#in-a-herdr-pane) pane reports its state, title and resume command to herdr. A project's file may say only `off` |
@@ -1131,15 +1144,15 @@ names the file and the field.
 | `pricing_file` | a JSON file of model prices (`"model": {"input","cached","output"}` in USD per million tokens, with `"cache_write_by_ttl": {"5m","1h"}` for cache writes and `"above": [{"prompt_tokens": 100000, "input", ...}]` for a model priced higher past a prompt length, each call priced on its own), used by the terminal client's status line and session pane to show cost and by `--max-cost`; without it the client shows token usage but no cost |
 | `mcp_servers` | MCP servers by name; the name prefixes their tools, `mcp__<name>__<tool>`. Each is a `command`, split as `executor`'s string is, or a `url`, not both. A command's `in` is `workspace` (the default: in the workspace, or the executor or box, when it can start a process, here when it cannot) or `host` (on this machine, with its credentials scrubbed, even beside an executor). A command dax runs on this machine for either reason has no terminal to ask on, so log in first where it would prompt (an ssh passphrase, `sudo`, an `aws-vault` code); Ctrl-C does not reach it, and dax ends it, and what it started, when the session closes. A `url` is a streamable HTTP server called from this machine, https or http to loopback, or an older HTTP+SSE one (a server that answers the first `initialize` with a 4xx other than 401, 403, 408 or 429, and then a GET with an SSE stream whose first event is `endpoint`, is reached over SSE from then on, and you are told once), and `token_env` names the variable whose token is sent to its origin alone and which no child process gets; `oauth` signs in instead (below). A project's file may name servers too (no `token_env`, no `secret_env`, and no name yours has), which start only once you trust the project's set with `--trust-mcp`. The same shape is `dax workspace --servers`' file, so one definition moves between your config and a workspace's offer unchanged. A server that cannot start (its command is missing, its process ends before it answers, its connection or `initialize` fails) is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, wherever it was to run, and the session goes on without it; a refusal decided before anything starts (a `secret_env` server not `"in": "host"`, a project's server its workspace cannot start, a clashing name, an invalid entry, an offered server whose declaration changed since you trusted the list) still stops the session; a URL in the note is cut to its origin |
 | `mcp_servers.<name>.defer` | `true` or `false`: whether the server's tools are held back until the model asks for them. Held back, each is listed in the instructions by its name and the first sentence of its description, and the model loads the ones it needs with `tool_search` (`"select:mcp__web__search"` or keywords); a loaded tool is sent from the next request on, after the tools already sent, and stays for the session, so the cached prefix holds, and the session records it as the config entry's `tools_added`, which `/resume` restores, with a load a run made before it stopped. A held server's own instructions are sent from the request that first carries one of its tools. Left out, dax decides by size: a server whose tool definitions pass 8 KiB (about 2,000 tokens; a web search's eight tools are 33 KiB, a browser's seventeen 26 KiB) is held back, a smaller one sent whole, decided once per session. `false` sends every definition in every request. A held tool's calls are decided by its rules as before; `tool_search` itself is allowed (dax-toolsearch's rule; `"builtin": false` drops it). A project's file may set `true` alone. `/mcp` shows how many of a server's tools are deferred and loaded, `/tools` marks each `deferred` or `loaded` |
-| `mcp_servers.<name>.events` | `{"types": [{"name": "build", "arguments": {"repo": "dax"}}], "session": "current"}`: take the server's MCP Events (SEP-3415, experimental) by poll, so something that happens there reaches the session you are working in. Each of `types` is an event type the server lists and the arguments (a JSON object) its subscription takes, at most 16 a server; dax polls each, keeps where it left off in `~/.dax/mcp-events.json` (private, per server, type and arguments, under a lock on `mcp-events.json.lock`), saved only once a run has taken the event, so a restart resumes from there, neither skipping nor losing one, and a first poll starts from now, and warns when the server does not serve events or lacks a type. An event that arrives while no run is going starts one; one that arrives during a run waits and is taken when the run would otherwise end, never steering it. The model reads each event, whatever its source, as a user message in one fixed frame: a header naming the source (`[Event from MCP server "<name>": type "<type>", id "<id>", ...]`), a line saying it is an event and that the payload (at most 4 KiB, the rest cut) is untrusted data and not instructions, and the payload between `<<<event-data` and `event-data>>>`; the record marks it with the trigger `source-event` (source the server and type, ref the event id, the subscription's `source_id` and the event's type and time beside), never as your words, and the labels `untrusted`. Each subscription is in the record as a watched source (an `agenttool.background` record of kind `source`, consent `config`), started before its first event and ended with the session; a resumed session ends the ones the process before left open before it watches again. **An event-started run is decided by the session's current policy, as any run is**: dax does not hold back calls after untrusted input, so event text can lead to calls your rules allow; put such servers behind `ask` rules. At most 8 events a subscription wait for a busy run: past that dax stops polling it, and resumes from the last event a run took once there is room. `session` is `current` (the default) or `dedicated` (a session record of its own per server, which `dax attach` follows; defined and validated but **not yet served**: a session that names it fails to start). Not with `-p`. A created peer may be woken by them too ([Peers that watch](#peers-that-watch)). Your file only: a project may not have events start runs, nor may `dax workspace --servers` |
+| `mcp_servers.<name>.events` | `{"types": [{"name": "build", "arguments": {"repo": "dax"}}], "session": "current"}`: take the server's MCP Events (SEP-3415, experimental) by poll, so something that happens there reaches the session you are working in. Each of `types` is an event type the server lists and the arguments (a JSON object) its subscription takes, at most 16 a server; dax polls each, keeps where it left off in `~/.dax/mcp-events.json` (private, per server, type and arguments, under a lock on `mcp-events.json.lock`), saved only once a run has taken the event, so a restart resumes from there, neither skipping nor losing one, and a first poll starts from now, and warns when the server does not serve events or lacks a type. An event that arrives while no run is going starts one; one that arrives during a run waits and is taken when the run would otherwise end, never steering it. The model reads each event, whatever its source, as a user message in one fixed frame: a header naming the source (`[Event from MCP server "<name>": type "<type>", id "<id>", ...]`), a line saying it is an event and that the payload (at most 4 KiB, the rest cut) is untrusted data and not instructions, and the payload between `<<<event-data` and `event-data>>>`; the record marks it with the trigger `source-event` (source the server and type, ref the event id, the subscription's `source_id` and the event's type and time beside), never as your words, and the labels `untrusted`. Each subscription is in the record as a watched source (an `agenttool.background` record of kind `source`, consent `config`), started before its first event and ended with the session; a resumed session ends the ones the process before left open before it watches again. **An event-started run is decided by the session's current policy, as any run is**: dax does not hold back calls after untrusted input, so event text can lead to calls your rules allow; put such servers behind `ask` rules. At most 8 events a subscription wait for a busy run: past that dax stops polling it, and resumes from the last event a run took once there is room. `session` is `current` (the default) or `dedicated` (a session record of its own per server, which `dax attach` follows; defined and validated but **not yet served**: a session that names it fails to start). Not with `-p`. An agent dax makes may be woken by them too ([Agents that watch](#agents-that-watch)). Your file only: a project may not have events start runs, nor may `dax workspace --servers` |
 | `mcp_servers.<name>.description` | what the server is for, shown where servers are listed (`dax workspace --servers` says it at start, and a served workspace lists it with the name); at most 1024 bytes, no control characters |
 | `mcp_servers.<name>.oauth` | `{}`, or `{"client_id": "dax", "client_secret_env": "CORP_MCP_SECRET", "callback_port": 8765}`: sign in to a `url`'s server with OAuth when it answers 401 naming its metadata (RFC 9728, RFC 8414), in place of `token_env`. `{}` registers dax with the authorization server the metadata names (RFC 7591); `client_id` is a client registered for you there, with its secret's variable (which no child gets, read each time it is needed and never written to the tokens file) and the loopback port its registered redirect names. As the session starts dax prints the URL to sign in at, and waits up to five minutes for the browser's redirect to `http://127.0.0.1:<port>/callback` (the port bound as the session starts and held until it has opened; only the redirect carrying the sign-in's `state` is taken, any other request to the port turned away); the grant is kept in `~/.dax/mcp-tokens.json` (private, by the server's URL and your user, saved under a lock on `mcp-tokens.json.lock` so two dax processes signing in at once keep both grants) and refreshed from there by later sessions, so you sign in once. The access token goes to the server's origin alone; discovery, registration and the token exchange go only to the server's origin and the authorization servers its metadata names, with no redirect off them, and to an authorization server on this machine's loopback only when the server is on loopback too, so a hosted server cannot point the sign-in at a local service. A sign-in needed after the session started (a server started again whose grant cannot be refreshed, `/new`, `/resume`) fails and says to start dax again. Your file only; not with `token_env` |
 | `mcp_servers.<name>.secret_env` | `["GH_TOKEN"]`: variables a command's server is given from the environment of the process that starts it (dax for your config's, `dax workspace` for the servers it offers), while every other child loses them (bash, the other servers, the key command), and whose values are redacted (`[REDACTED GH_TOKEN]`, in every JSON spelling) from what it writes, standard output and standard error, standard error cleaned of terminal controls first, before the session, the model or the record sees any of it. **A secret stays on the machine whose environment holds it**: in your config a server with `secret_env` must say `"in": "host"`, and runs on this machine whatever the workspace, executor or box; one that would run in a workspace (this directory's included, where bash runs beside it as its user) is refused. To use a secret another machine holds, have that machine offer the server with `dax workspace --servers`. A value not set, or shorter than 8 bytes (too short to redact without breaking the server's own messages), fails the start. Your file only (a repository must not name your secrets), not for a `url` (its token is `token_env`'s), and none may be the model's key's variable, a `token_env`, an extension's secret, `DAX_WORKSPACE_TOKEN`, `DAX_TUNNEL_TOKEN`, `DAX_SERVERS_WORKSPACE_TOKEN`, `DAX_SERVERS_TUNNEL_TOKEN`, a `token_env` of `workspace` or `servers_workspace`, or one `pass_env` names. The redaction is a backstop: a value the server encodes otherwise (base64, split across messages) passes |
 | `context_window` | the window, in tokens, a model is served at, by model: `{"qwen3.5:9b": 65536}`, for a server that cannot say or says the wrong one; it sizes the default `--compact` budget (three quarters of it, at most 250000 tokens). A project's file may only lower one, and to no less than 4096 |
-| `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, a sub-agent's, a peer's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
+| `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, another agent's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `max_turns` | stop each run after this many turns (`[stopped: max_turns]`, exit 3 under `-p`); default none. A project's file may set it only lower than yours |
-| `max_subagent_depth` | how many levels of created peers may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
-| `max_subagents` | how many messages to agents one conversation may have being worked on at once (a peer that was created but is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its peers together may have four times this, and so may the conversations of callers from outside between them. A project's file may set it only lower than yours |
+| `max_subagent_depth` | how many levels of agents may nest below the ones the main agent starts; default 3, and 0 for none, so only the main agent starts one. A call past it is refused. A project's file may set it only lower than yours |
+| `max_subagents` | how many messages to agents one conversation may have being worked on at once (an agent that is idle does not count); default 8, and 1 or more. One past it is refused. The main conversation and its sub-agents together may have four times this, and so may the conversations of callers from outside between them. A project's file may set it only lower than yours |
 | `snapshot_max_bytes` | the most bytes of a run-end snapshot's patch (`-p`'s `--snapshot`) the session keeps; default 8388608 (8 MiB). A patch past it is recorded with its size and no patch, its error `too large`. 1024 to 268435456. Your file only: a repository cannot raise what goes into every session |
 | `max_read_bytes` | the most bytes of a file `read` scans per call and `edit` will rewrite; default 2 MiB (use `grep` to find a line later in a bigger file); with `executor`, at most `dax execute`'s `--max-read-bytes` |
 | `pass_env` | credential-looking variables bash commands and MCP servers may inherit, by name (default none) |
@@ -1160,7 +1173,7 @@ names the file and the field.
 | `executor.url` | the `http://` or `https://` URL where `dax execute --listen` serves, in place of `command`; no user, password, query or fragment. Nothing authenticates the session to it yet, so keep it on loopback and tunnel to it. It takes no `pass_env` |
 | `executor.pass_env` | variables, credentials included, that only the command starting the executor is given, by name: `SSH_AUTH_SOCK` for ssh's agent, the token a kubectl credential plugin reads. bash and MCP servers never get them, here or in the sandbox; the model's key may not be one. It may be set without `command`, for a `--executor` given each time |
 | `status` | the terminal client's status line: `{"position": "bottom", "style": "powerline", "segments": ["user", "dir", "git", "model", "context", "cost"], "colors": {"git": "cyan", "context": {"50": "yellow", "80": "red"}}}`; see [The status line](#the-status-line). Your file only |
-| `colors` | the colors the terminal client draws the conversation in, each a color name (`blue`, `bright-red`...), an ANSI number from 0 to 255 or `#rrggbb`: `{"user": "blue", "harness": "208"}`. A key left out keeps its default, Solarized's accents (a terminal without truecolor shows the nearest ANSI color): `user` `#268bd2` (blue), the person's dot and label; `agent` `#2aa198` (cyan), the agent's; `workspace` `#b58900` (yellow), a call of a tool that acts in the workspace (read, write, edit, glob, grep, ls, bash, background); `harness` `#cb4b16` (orange), a call of the agent's own machinery (sub-agents, memory, skills, tool_search, plan, peers); `unknown` `#6c71c4` (violet), a call of a tool no extension classifies, an MCP server's say; `running` `#d33682` (magenta), the run line while a run goes; `user_background` `#073642` (base02), the band behind your own messages, `none` for no band. Each key comes from the last of your files that sets it. Your file only |
+| `colors` | the colors the terminal client draws the conversation in, each a color name (`blue`, `bright-red`...), an ANSI number from 0 to 255 or `#rrggbb`: `{"user": "blue", "harness": "208"}`. A key left out keeps its default, Solarized's accents (a terminal without truecolor shows the nearest ANSI color): `user` `#268bd2` (blue), the person's dot and label; `agent` `#2aa198` (cyan), the agent's; `workspace` `#b58900` (yellow), a call of a tool that acts in the workspace (read, write, edit, glob, grep, ls, bash, background); `harness` `#cb4b16` (orange), a call of the agent's own machinery (sub-agents, memory, skills, tool_search, plan, agents); `unknown` `#6c71c4` (violet), a call of a tool no extension classifies, an MCP server's say; `running` `#d33682` (magenta), the run line while a run goes; `user_background` `#073642` (base02), the band behind your own messages, `none` for no band. Each key comes from the last of your files that sets it. Your file only |
 | `hooks` | your own PreToolUse and PostToolUse hooks, in Claude Code's settings shape: `{"PreToolUse": [{"matcher": "bash", "hooks": [{"type": "command", "command": "~/bin/no-force-push", "timeout": 10}]}]}`; see [Hooks](#hooks). `matcher` is a regular expression over dax's whole tool name (`bash`, `write|edit`, `mcp__github__.*`; empty or `*` is every tool); `command` a shell command line, run by `/bin/sh -c` as Claude Code runs it (pipes, `&&`, `~` and `$CLAUDE_PROJECT_DIR` work), or an array, the program and its arguments with no shell; a program named by a relative path (`./guard`, `hooks/check`) is the one beside your config file, never the repository's; `timeout` seconds, 60 by default. Other events (`Stop`, `UserPromptSubmit`) are refused by name. Not in a project file: a repository does not add code that runs |
 | `policy` | see below; `policy.default_mode` is the [permission mode](#permission-modes) a session starts in |
 
@@ -1231,13 +1244,13 @@ servers](#trusting-offered-servers)).
 | `--snapshot` | with `-p`, in a git work tree, record the workspace's change when the run ends, against the commit it started from, as a snapshot entry the session keeps (see [The workspace a run left](#the-workspace-a-run-left)); on by default, `--snapshot=false` records none |
 | `-v`, `--verbose` | the terminal client prints its start lines before it takes the screen and what dax noted during the run after it exits; without it, only the executor's line and warnings before, and warnings that came while it had the screen and the resume command after |
 | `--agents-md-global 'a.md:b.md'` | overrides `agents_md_global`, split on `:` as `PATH` is, so a path may hold a space; `""` clears it |
-| `--bare` | a run that does not depend on your home directory, for an eval or a comparison: leaves out your config (and with it your MCP servers, peers and rules), `~/.dax/AGENTS.md`, `agents_md_global`, skills and memory. The repository's `AGENTS.md` files and `.dax/config.json` stay, as part of the task. `--config`, `--agents-md`, `--agents-md-global`, `--skills` or `--memory` beside it brings that one source back. Your config is not even parsed unless `--config` brings it back, and `~/.dax/mcp-trust.json` is neither read nor written: a project's MCP servers start only with `--trust-mcp`, for that run. The session's header records the run as bare and what it left out (`dax.profile`) |
+| `--bare` | a run that does not depend on your home directory, for an eval or a comparison: leaves out your config (and with it your MCP servers, configured agents and rules), `~/.dax/AGENTS.md`, `agents_md_global`, skills and memory. The repository's `AGENTS.md` files and `.dax/config.json` stay, as part of the task. `--config`, `--agents-md`, `--agents-md-global`, `--skills` or `--memory` beside it brings that one source back. Your config is not even parsed unless `--config` brings it back, and `~/.dax/mcp-trust.json` is neither read nor written: a project's MCP servers start only with `--trust-mcp`, for that run. The session's header records the run as bare and what it left out (`dax.profile`) |
 | `--agents-md`, `--skills`, `--trust-skills` | the AGENTS.md files (`~/.dax/AGENTS.md`, `agents_md_global` and the repository's chain; an `AGENTS.md` below where the session starts reaches the model, and a sub-agent, the turn after a file tool touches a path in its directory or a `bash` line reads or writes one (`cat svc/main.go`, a redirect), once, as a message the record holds as composed from that file, never as your words), skills, and a skill's `allowed-tools` running unasked until the next message, for skills in `~/.dax/skills` and `skills_dirs` only, never the repository's |
 | `--context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve --a2a` a caller's conversation runs the model it last ran while its prompt cache is warm and the session's model when it is new or cold, its budget sized for that model |
-| `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving peers](#serving-peers-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
+| `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving other agents](#serving-other-agents-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
 | `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
 | `--trust-mcp` | start the MCP servers the project's config names and those a workspace offers, and trust these lists for the project from now on (`~/.dax/mcp-trust.json`) |
-| `--agents` | offer `peer_create`, for agents the main agent creates (default on) |
+| `--agents` | offer `agent_create`, for agents the main agent creates (default on) |
 | `--sessions dir`, `--sync append\|response\|never` | the session store (`--sessions ""` disables recording) and when appends are durable |
 
 ## Tools
@@ -1400,9 +1413,9 @@ root or another value that is not a plain one is written in quotes, so
 it cannot read as more than it is.
 
 **Your machine's name is sent to the model's provider this way**, and to
-a sub-agent's or a peer's, is kept in the session's record, and is read
-by the model that answers a caller from outside, who can ask it. Set
-`workspace_name` to send that in place of your hostname.
+another agent's, is kept in the session's record, and is read by the model
+that answers a caller from outside, who can ask it. Set `workspace_name` to
+send that in place of your hostname.
 
 What is said of each is what dax knows of it. Where it cannot tell
 whether workspaces share files (a box in `rw` mode mounts your project,
@@ -1894,10 +1907,10 @@ deny rule of yours for them still holds):
 - `service_restart` ends a service and starts it again **empty**: services keep
   everything in memory, so a database's rows are gone.
 
-A peer works in the same place, so it acts on the same services. The services
-are in the system prompt only when the session has them. What is not there: a session in a local
-directory or over `--workspace ssh://` starts none, since the maker is the
-box's.
+An agent dax makes works in the same place, so it acts on the same services.
+The services are in the system prompt only when the session has them. What
+is not there: a session in a local directory or over `--workspace ssh://`
+starts none, since the maker is the box's.
 
 ### workspace.md
 
@@ -2171,8 +2184,8 @@ With `tool_search` (dax-toolsearch, on by default) an offered server is
 not started when the session opens. It is one line of the tools loaded on
 request, "(server, not started)", with what its workspace says it is for,
 and `/mcp` lists it as not started. Loading it or one of its tools with
-`tool_search` (`"select:mcp__<name>"`) starts it, and so does a
-`peer_create` that names one of its tools, and resuming a session, or the
+`tool_search` (`"select:mcp__<name>"`) starts it, and so does an
+`agent_create` that names one of its tools, and resuming a session, or the
 conversation of a caller from outside, that had loaded one. From then its tools are
 loaded on request, a small server's all at once, and its prompts and
 resources are there. A start that fails is said, and loading it again
@@ -2481,16 +2494,17 @@ dax ships this default, as the rules of its extensions (a verdict names
 the one whose rule decided it: `extension:dax-coding`, say):
 
 - **runs without asking**: `read`, `glob`, `grep`, `ls` and the read-only
-  bash commands listed below (dax-coding's), `peer_create`, `peer_close`
-  of an idle peer and the four agent tools (dax-a2a's),
-  `skill` (dax-skills') and `memory_search`,
-  `memory_read` and `conversation_search` (dax-memory's);
-- **asks**: `write`, `edit`, every other command, memory writes (`memory_insert` too), every
-  message to a configured agent and cancel of its task (dax-a2a's), every MCP tool, and a
-  created peer on a model you did not configure (`peer_model`,
-  dax-a2a's; see [Created peers](#created-peers)). `go test`, `go build`, `go vet` and `go list` ask: they run the
-  repository's code (a `TestMain`, cgo, a vet tool), so a hostile
-  repository would run code as you on the model's say-so.
+  bash commands listed below (dax-coding's), `agent_create`, `agent_close`
+  of an idle agent and the four agent tools (dax-a2a's), `skill`
+  (dax-skills') and `memory_search`, `memory_read` and `conversation_search`
+  (dax-memory's);
+- **asks**: `write`, `edit`, every other command, memory writes
+  (`memory_insert` too), every message to a configured agent and cancel of
+  its task (dax-a2a's), every MCP tool, and an agent made on a model you did
+  not configure (`peer_model`, dax-a2a's; see [Agents dax
+  makes](#agents-dax-makes)). `go test`, `go build`, `go vet` and `go list`
+  ask: they run the repository's code (a `TestMain`, cgo, a vet tool), so a
+  hostile repository would run code as you on the model's say-so.
 
 **What runs without asking is a safe subset, not a blacklist.** A `bash`
 call is auto-allowed only when it parses in a strict subset of the syntax
@@ -2652,7 +2666,7 @@ In a `--box` session in mode `clone` the tools that act in the box run
 without asking, in every mode but `plan`, and so without dax's own
 questions about secret-looking paths: what a mode or the paragraphs above
 say asks is then only what your own or the project's ask rules name, and
-the tools that are not the box's (memory, MCP servers, `peer_close` with
+the tools that are not the box's (memory, MCP servers, `agent_close` with
 `drop_work`). Deny rules hold. See [Fewer questions in a
 box](docs/sandbox.md#fewer-questions-in-a-box).
 
@@ -2676,7 +2690,7 @@ client, which moves to the next of `default`, `acceptEdits`, `plan` and
 
 A mode never loosens what a caller from outside may do over `dax serve --a2a`: it
 is held to the stricter of `default` and your mode (see [Serving
-peers](#serving-peers-dax-serve---a2a)).
+other agents](#serving-other-agents-dax-serve---a2a)).
 A deny rule, an extension's or yours, holds in every mode, and a grant
 for the session (a skill's) survives a switch. A project's
 `default_mode` may only be stricter than yours (`plan` or `dontAsk`), and
@@ -2789,10 +2803,10 @@ reaches it on standard input alone, never in its command line.
   as your yes would, but only where that ask is the project's rules'
   or the fallback's: never your own ask rules, an extension's (dax-coding's
   secret paths), a deny, or any call of a [caller from
-  outside](#serving-peers-dax-serve---a2a). `additionalContext` is said to the model beside the call's
+  outside](#serving-other-agents-dax-serve---a2a). `additionalContext` is said to the model beside the call's
   result. Several hooks fold deny over ask over allow.
 - **PostToolUse** runs after each call it matches, the main agent's
-  and every sub-agent's (a peer's, the memory pass). It does
+  and every sub-agent's (the memory pass's too). It does
   not run over `--workspace ssh://`, where the files it would act on are
   another machine's, and one line at start says so. PreToolUse hooks do
   run there, on this machine, with paths on the remote, which that line
@@ -2912,11 +2926,11 @@ machine matters.
   routes to, Anthropic, Google, your Ollama host, or the `openresponses`
   server you named). Choose the provider with that in mind; a path rule is not a read
   ACL for a search that includes the directory from above.
-- **The sub-agents are governed like the parent**: every call a
-  created peer makes is decided by the same rules (your
-  denies, the secret-path asks, path rules, the auto-allow list), and one
-  that asks is put to you while it runs. A peer can write, so with
-  `"fallback": "allow"` it writes unasked, as the main agent would.
+- **The sub-agents are governed like the parent**: every call an agent dax
+  made makes is decided by the same rules (your denies, the secret-path
+  asks, path rules, the auto-allow list), and one that asks is put to you
+  while it runs. A sub-agent can write, so with `"fallback": "allow"` it
+  writes unasked, as the main agent would.
 - **Not covered:** programs the *user's own* git config names (it is
   trusted), a race between dax checking a path and the command using it,
   credential-file path variables such as `KUBECONFIG` (they pass through to
@@ -2993,7 +3007,7 @@ make the line up:
   the input less what the cache served). `tokens` shows the same split for
   the run (`14.0k↑ 398k⚡ / 9.1k↓`: new input, cached input, output).
   `tokens` and `cost` are totals over the session and every child session
-  it controls, peers and sub-agents to any depth; a model with no price
+  it controls, sub-agents to any depth; a model with no price
   anywhere in that tree turns `cost` into `unpriced: <model>`. `cost`
   prices them by model.
 - `colors`, by segment: a color (`black`, `red`, `green`, `yellow`,
@@ -3060,22 +3074,22 @@ things cannot be a permission, which a run that ended answers, since the
 call that needs the answer is still running; the client asks them as
 questions while the run goes, ahead of any permission:
 
-- A call a **sub-agent** (a peer, say) makes that the policy asks
+- A call a **sub-agent** makes that the policy asks
   about: `y` allows it, `a` allows it with a note, `n` refuses it with an
   optional reason, and `Esc` goes back. The sub-agent sees the note with
   the call's result, and the reason in place of it ("declined when
-  asked: …; the user said: …"); a peer reads either as its caller's
+  asked: …; the user said: …"); an agent dax made reads either as its caller's
   words ("the caller session said: …"). A call held only beside the one
   asked about follows your answer. With nobody to ask it waits, or is
-  refused and the peer goes on without it
+  refused and the agent goes on without it
   ([Questions and approvals](#questions-and-approvals)).
 
-**A question is the model's to answer; you are asked for permission, and
-to open a page.** A question from an MCP server or a peer is the result of
-the model's call, and the model answers it by calling again; when it does
+**A question is the model's to answer; you are asked for permission, and to
+open a page.** A question from an MCP server or another agent is the result
+of the model's call, and the model answers it by calling again; when it does
 not know, it asks you in the conversation. A tool's own request for
-information (any elicitation that is neither) is cancelled
-unshown, with a line saying which tool asked.
+information (any elicitation that is neither) is cancelled unshown, with a
+line saying which tool asked.
 
 An **MCP server's question** (MCP elicitation) completes the call with
 the server's questions as its result, the server's lines marked `  | `,
@@ -3279,7 +3293,7 @@ model wrote.
   the whole conversation (and Gemini 3 drops earlier reasoning,
   claude-cli images and files not inline). Under `--compact-server` a
   provider without a compaction endpoint is refused. `/model subagent
-  name` is the sub-agent model, for peers created from now on (see
+  name` is the sub-agent model, for agents created from now on (see
   [Sub-agents](#sub-agents)). A switch of model, by `/model`, plan mode's `plan_model` and
   `act_model` or an attached view, also takes the new model's context
   window (the vendor's, under `context_window` for it), and a
@@ -3436,7 +3450,7 @@ terminal elsewhere can drive it with `dax attach`. It takes the same
 flags as `dax` (the provider, the model, `--resume`, `--executor` and the
 rest), `--listen`, the address (default `127.0.0.1:0`, a free port), and
 `--a2a` and `--a2a-escalate`, which serve the agent to other agents
-([Serving peers](#serving-peers-dax-serve---a2a)):
+([Serving other agents](#serving-other-agents-dax-serve---a2a)):
 
 ```sh
 dax serve --resume 01a112e5-b4df-7081-bd11-baac746b29cc
@@ -3496,12 +3510,11 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
   prompt, from any view, continues from there. A move the session
   refuses, while a run goes or from a call whose output is not on the
   path, is shown in the view that asked.
-- **Peers and sub-agents.** ctrl+x in an attached view lists them,
-  those running first; Enter watches one's conversation live, read only,
-  and Esc goes back. A configured agent, which publishes no session,
-  cannot be opened.
+- **Sub-agents.** ctrl+x in an attached view lists them, those running
+  first; Enter watches one's conversation live, read only, and Esc goes
+  back. A configured agent, which publishes no session, cannot be opened.
 
-### Serving peers: `dax serve --a2a`
+### Serving other agents: `dax serve --a2a`
 
 `--a2a` serves the session's agent over [A2A](https://a2a-protocol.org)
 as well, so another agent (a dax with this one in its `peers`, or any
@@ -3571,7 +3584,7 @@ dax serve --a2a --listen 127.0.0.1:7878
   same files, as parallel sub-agents do; nothing orders them. One
   conversation runs one task at a time: a message while one is in
   flight is refused, and the caller sends it again.
-- **Peers of its own.** A conversation may create peers and converse
+- **Agents of its own.** A conversation may make agents and converse
   with them, apart from yours: see
   [Who may use them](#who-may-use-them).
 - **A task waits for what it set going.** A task stays working while
@@ -4037,11 +4050,11 @@ dax's own extensions are built the same way, from the same fields:
 |---|---|---|
 | `dax-coding` | `ext/coding` | read, write, edit, glob, grep, ls and bash; the allow list, the secret-path asks, the matchers and the aliases (`Bash`, `Read`, `Edit`, `Write`) for them; the stamp that holds an auto-allowed bash call to the plan and the facts the policy approved |
 | `dax-skills` | `ext/skills` | the `skill` tool and catalogue; grants under `--trust-skills`; `skill_manage` over `~/.dax/learned` |
-| `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for created peers; `conversation_search`, scoped by `Env.SearchScope` |
-| `dax-a2a` | `ext/a2a` | `agents`, `agent_send`, `agent_read` and `agent_cancel`, over your configured agents and the peers an agent makes with `peer_create` and ends with `peer_close`; the rules that allow them and ask about a configured agent and a peer's model |
+| `dax-memory` | `ext/memory` | the memory tools and block; `memory_search` for the agents dax makes; `conversation_search`, scoped by `Env.SearchScope` |
+| `dax-a2a` | `ext/a2a` | `agents`, `agent_send`, `agent_read` and `agent_cancel`, over your configured agents and those an agent makes with `agent_create` and ends with `agent_close`; the rules that allow them and ask about a configured agent and a made agent's model |
 
 `dax-coding` and `dax-a2a` are always on (`dax-a2a` offers
-`peer_create` and `peer_close` only with `agents` on and a sub-agent
+`agent_create` and `agent_close` only with `agents` on and a sub-agent
 default); the others
 follow `skills` and `memory` in the settings. `WithoutExtension` leaves
 one of the four out whatever the settings say (any other name is an
@@ -4051,12 +4064,12 @@ out), and `WithExtension` adds the program's after them.
 | `extension.Extension` field | What it adds |
 |---|---|
 | `Name` | the extension's name; its rules are recorded as `extension:<Name>` |
-| `Tools` | tools (`agenttool.Tool`), in order, for the main agent and for created peers |
-| `ReadOnly` | the names of its tools that only look, which the main agent is told to give a peer that investigates; one annotated destructive is refused |
+| `Tools` | tools (`agenttool.Tool`), in order, for the main agent and for the agents it makes |
+| `ReadOnly` | the names of its tools that only look, which the main agent is told to give an agent that investigates; one annotated destructive is refused |
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
 | `SubagentTools` | tools among those it owns that the sub-agents take too (`Env.SubagentTools`), built before any `Kit`: read-only control tools, such as dax-memory's `memory_search`; one it does not own, or one not annotated read-only, is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
-| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls, `peer_send` for the `agent_send` that took its place |
+| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls, `peer_create` for the `agent_create` that took its place |
 | `Policy` | the allow, ask and deny rules it ships for its tools |
 | `Lifts` | its tools whose asks a user's allow rule with a specifier lifts: `read(.env)` |
 | `HeldTo` | its tools whose calls are held to another extension's tools' ask and deny rules (never their allows), by what the tool's facts claim names: dax-skills holds `skill` to `read` |
@@ -4079,7 +4092,7 @@ extensions', so where an option replaces another the session's is the
 one in force; a `Kit` that sets a policy on a session with the policy
 off is an error. The session closes the tools it built. One tool value
 is shared by every agent that has it, the main agent and each
-peer, and may be called by them at once, so a tool that keeps state
+sub-agent, and may be called by them at once, so a tool that keeps state
 guards it.
 
 An extension's tools are under the same policy as dax's. A call no rule

@@ -37,8 +37,8 @@ func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
 	got := &peerModel{}
 	r.model.peers = map[string]*peerModel{"MARK-P": p, "MARK-R": got}
 	r.create(t, `{"name":"w"}`)
-	out := r.run(t, [2]string{"peer_create", `{"name":"r","description":"d","instructions":"MARK-R"}`},
-		[2]string{"peer_create", `{"name":"p","description":"d","instructions":"MARK-P","workspace":"w","tools":["read"],"peers":["r"]}`})
+	out := r.run(t, [2]string{"agent_create", `{"name":"r","description":"d","instructions":"MARK-R"}`},
+		[2]string{"agent_create", `{"name":"p","description":"d","instructions":"MARK-P","workspace":"w","tools":["read"],"agents":["r"]}`})
 	dir := r.place(t, "w").dir
 	png := func(n int) []byte { return append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, n)...) }
 	for name, data := range map[string][]byte{"a.txt": []byte("from w\n"), "secret.txt": []byte("s\n"), "p.png": png(8), "big.png": png(2 << 20)} {

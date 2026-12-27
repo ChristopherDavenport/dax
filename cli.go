@@ -446,7 +446,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	// the user set (a config file, --subagent-model) is one even when it
 	// names the main model; the provider's own sub-agent name, when it
 	// is only the main model's, is not: with no default there are no
-	// side units, and peer_create is not offered.
+	// side units, and agent_create is not offered.
 	subagent := subagentDefault(m.Name, m.SubagentName, settings.Sources["subagent_model"])
 	// With a catalogue its Default entry is the sub-agent default, and
 	// with no Default entry there is none.
@@ -927,7 +927,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		opts.Price = agent.Price(cost)
 	}
 	// Whether the model may create agents of its own, on the sub-agent
-	// model: dax-a2a's peer_create, with agents on.
+	// model: dax-a2a's agent_create, with agents on.
 	peers := settings.Agents && hasExtension(exts, a2a.Name)
 	if peers {
 		// The session holds the sub-agent model, so /model subagent
@@ -1031,7 +1031,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 // only the main model's (name) and the user set no subagent_model
 // (source "default"). A subagent_model the user set, in a config file
 // or with --subagent-model, is a default even when it names the main
-// model. "" means no sub-agent default: peer_create and /model subagent
+// model. "" means no sub-agent default: agent_create and /model subagent
 // are not offered.
 func subagentDefault(name, sub, source string) string {
 	if sub == name && source == "default" {

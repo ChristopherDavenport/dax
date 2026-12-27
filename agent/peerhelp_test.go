@@ -9,7 +9,7 @@ import (
 )
 
 // askPeer are the two calls by which a scripted main agent has a created
-// peer, worker, do input: peer_create, with more's members beside the
+// peer, worker, do input: agent_create, with more's members beside the
 // name, and agent_send. It is what one call of task was until v0.0.80.
 func askPeer(input string, more ...map[string]any) [][2]string {
 	create := map[string]any{"name": "worker", "description": "does the work"}

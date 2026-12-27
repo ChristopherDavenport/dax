@@ -308,7 +308,7 @@ A unit's secrets are read when it starts, and again at each restart, on
 this machine: `env:` reads your session's environment less its
 credentials, but those `pass_env` or `executor.pass_env` names, and
 never the model's key or another credential dax holds for itself (a
-peer's or a server's token); `file:` reads the file; `command:` runs
+configured agent's or a server's token); `file:` reads the file; `command:` runs
 the line with `/bin/sh` in your home directory (`/` when there is
 none), with that same environment, for at most a minute, its `PATH`
 without relative and empty entries and those whose way goes into the
@@ -565,7 +565,7 @@ asking: `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash` and
 `background`; `check`, `check_status` and `check_output`, a derived
 check's run included; `services`, `service_logs` and `service_restart`;
 the [language tools](../README.md#language-servers), a server's start
-included; and `fetch`. So do your peers' and sub-agents' calls of them.
+included; and `fetch`. So do your sub-agents' calls of them.
 There is nothing to set, and it holds under every runtime, `runc` too,
 with any internet the box has. What a call writes stays in the box until
 it is returned, and comes back to you as git branches.
@@ -588,14 +588,14 @@ What still holds:
 - **`plan` mode**, which refuses what it refuses anywhere. Under
   `dontAsk` the box's tools run.
 - **Everything that is not the box's**: memory, MCP servers (the box's
-  units among them), `peer_close` with `drop_work`, and the rest of the
+  units among them), `agent_close` with `drop_work`, and the rest of the
   session's tools. To run a unit's tools unasked, allow them by name:
   `"allow": ["mcp__<unit>__*"]`.
 - **A2A callers** of `dax serve --a2a`: a caller's call of one of these
   tools is decided as it is without a box, in every mode, so it asks an
   attached view and is refused with none.
 
-A peer given only the tools that look (`read`, `glob`, `grep`, `ls`,
+An agent given only the tools that look (`read`, `glob`, `grep`, `ls`,
 `bash`) is not held to reading in a clone box: only the policy held its
 `bash` to looking, so it can write there.
 
@@ -1149,7 +1149,7 @@ your config names:
 | `workspace.` | |
 |---|---|
 | `url` | https, or http to a loopback host; no user, password, query or fragment. `--workspace URL` replaces it, `--workspace ""` clears it |
-| `token_env` | the variable holding the token; default `DAX_WORKSPACE_TOKEN`. dax takes it out of its own environment as soon as the settings are read, before it starts any process (the key command first), so no child here inherits it, and never prints or records it. `pass_env` and `executor.pass_env` may not name it, nor may it be `api_key_env` or an MCP server's or a peer's `token_env` |
+| `token_env` | the variable holding the token; default `DAX_WORKSPACE_TOKEN`. dax takes it out of its own environment as soon as the settings are read, before it starts any process (the key command first), so no child here inherits it, and never prints or records it. `pass_env` and `executor.pass_env` may not name it, nor may it be `api_key_env` or an MCP server's or a configured agent's `token_env` |
 | `tls_ca` | for https: a CA certificate (PEM) in place of the system's roots; nothing skips the verification |
 
 Only your config and the flags can name a workspace: a project's
@@ -1362,7 +1362,7 @@ DAX_TUNNEL_TOKEN=... dax workspace --dir ~/src/app --connect wss://build.example
 |---|---|
 | `listen` | the address the hub listens at; loopback (`127.0.0.1`, `::1`, `localhost`) unless `tls_cert` and `tls_key` are given. Port 0 picks one |
 | `name` | the workspace's name, a DNS label (lower-case letters, digits and hyphens, at most 63): the one name the token enrolls, and the workspace's identity |
-| `token_env` | the variable holding the token; default `DAX_TUNNEL_TOKEN`, at least 32 bytes. dax takes it out of its environment as soon as the settings are read, before it starts any process, and never prints or records it. `pass_env` and `executor.pass_env` may not name it, nor may it be `api_key_env`, an MCP server's or a peer's `token_env`, or `workspace.token_env` |
+| `token_env` | the variable holding the token; default `DAX_TUNNEL_TOKEN`, at least 32 bytes. dax takes it out of its environment as soon as the settings are read, before it starts any process, and never prints or records it. `pass_env` and `executor.pass_env` may not name it, nor may it be `api_key_env`, an MCP server's or a configured agent's `token_env`, or `workspace.token_env` |
 | `tls_cert`, `tls_key` | the certificate and key (PEM) the hub serves `wss://` with, both or neither |
 | `wait` | how long to wait for the workspace to connect, a Go duration; default `60s`. Past it the session does not start, and the error says what to run on the host |
 

@@ -742,7 +742,7 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}
-			s := startA2A(t, m, policy.Rules{Allow: []string{"peer_create", "agent_send"}}, tc.escalate)
+			s := startA2A(t, m, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, tc.escalate)
 			v := &answeringView{}
 			if tc.view {
 				v.attach(t, s.rig.sess, agenttool.ActionAccept)
@@ -794,7 +794,7 @@ func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
 				parent: askPeer("write the file"),
 				child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
 			}}
-			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"peer_create", "agent_send"}}, func(o *agent.Options) {
+			rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"agent_create", "agent_send"}}, func(o *agent.Options) {
 				o.Streamer, o.ViewGrace = m, 200*time.Millisecond
 			}, nil, false)
 			s := serveA2A(t, rig, escalate, t.TempDir())

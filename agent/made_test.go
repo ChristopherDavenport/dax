@@ -742,7 +742,7 @@ func TestAPeerIsGivenAToolAddedMidSession(t *testing.T) {
 			model.calls = askPeer("ping", map[string]any{"tools": []string{c.tool}})[:1]
 			prompt("make a peer")
 			if got := itemsOutputsOf(s); len(got) != 1 || !strings.Contains(got[0], "with the tools "+c.tool+".") {
-				t.Errorf("peer_create answered %q", got)
+				t.Errorf("agent_create answered %q", got)
 			}
 		})
 	}

@@ -73,7 +73,7 @@ func TestAPeersGivenInstructionsAreItsOwnPrompt(t *testing.T) {
 			t.Errorf("the peer's instructions lack the kit's AGENTS.md part %q", p.Text)
 		}
 	}
-	for _, not := range []string{"You are a sub-agent of", "You are dax, a coding agent", "let peers do"} {
+	for _, not := range []string{"You are a sub-agent of", "You are dax, a coding agent", "let other agents do"} {
 		if strings.Contains(got, not) {
 			t.Errorf("the peer's instructions carry %q:\n%s", not, got)
 		}
@@ -85,7 +85,7 @@ func TestAPeersGivenInstructionsAreItsOwnPrompt(t *testing.T) {
 // agent is told, its prompt or a tool of its, speaks of the removed fork.
 func TestTheMainAgentsGuidesStayOutOfAPeersPrompt(t *testing.T) {
 	t.Parallel()
-	const guide = "let peers do"
+	const guide = "let other agents do"
 	model := &briefed{parent: scripted{calls: peerCalls("worker", "look around", nil)}}
 	s, err := agent.New(context.Background(), withPeers(t, model, &agents.Options{}))
 	if err != nil {

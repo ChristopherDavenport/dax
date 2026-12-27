@@ -56,23 +56,24 @@ package's shape.
 - `cmd/dax`: `dax.Main` with no options, nothing else.
 - `extension`: the `Extension` type and `Env`, what every extension,
   dax's own included, is built from.
-- `agent`: the session: one `agentkit.New`, the extensions, the
-  policy, MCP servers, workspace, record, modes, grants, the human
-  plane (`plane.go`), A2A peers, and the executor a box, a command, a URL
-  or ssh (`--workspace ssh://`) reaches, all opened from one entry
-  (`entry.go`: `Workspace`, `OpenWorkspace`).
+- `agent`: the session: one `agentkit.New`, the extensions, the policy, MCP
+  servers, workspace, record, modes, grants, the human plane (`plane.go`),
+  A2A callers' conversations, and the executor a box, a command, a URL or
+  ssh (`--workspace ssh://`) reaches, all opened from one entry (`entry.go`:
+  `Workspace`, `OpenWorkspace`).
 - `policy`: the permission modes, and one source per extension merged
   with the user's and the project's rules.
 - `ext/coding` (dax-coding): the coding tools, their rules and the
   policy tests (`exploit_test.go`, `widen_test.go`, `gitconfig_test.go`).
-- `ext/agents`: no extension; what a created peer is built from (its model, tools, prompt, workdir and workspace).
+- `ext/agents`: no extension; what an agent dax makes is built from (its
+  model, tools, prompt, workdir and workspace).
 - `ext/skills` (dax-skills): skill directories, the project's screened,
   and `skill_manage`.
 - `ext/memory` (dax-memory): the memory store, its tools and the
   background pass.
 - `ext/plan` (dax-plan): plan mode's `exit_plan_mode`.
 - `ext/hooks` (dax-hooks): the user's PreToolUse and PostToolUse hooks.
-- `ext/a2a` (dax-a2a): the peers the main agent creates, served in
+- `ext/a2a` (dax-a2a): the agents the main agent makes, served in
   process, and the user's configured A2A agents, all reached through a2a-mcp.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default, unasked in a clone box.
 - `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's (in any executor session, its text given only when the set is bound), or builds the in-place set itself (`checks_local.go` in the root), served as the session's other tools are: the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
@@ -115,13 +116,15 @@ package's shape.
 - `internal/prompt`: dax's part of the system prompt.
 - `internal/render`: the REPL's event printer.
 - `internal/private`: the private-directory check.
-- `internal/heldtask`: the mark of a held task's question on its way up through created peers.
-- `internal/askedby`: who asks a question for the person: the tool, and the created peer running it.
+- `internal/heldtask`: the mark of a held task's question on its way up
+  through the agents dax made.
+- `internal/askedby`: who asks a question for the person: the tool, and the
+  agent dax made that runs it.
 - `internal/foreign`: a remote's task ID or status as written in the model's text outside any markers, plain or cut and quoted.
 
 ## Siblings
 
-Peer repositories, each independently versioned; bump them by hand with
+Sibling repositories, each independently versioned; bump them by hand with
 an `Unreleased` changelog line:
 
 - `../open-responses` (openresponses and `providers/*`): the model.
@@ -131,7 +134,7 @@ an `Unreleased` changelog line:
   `../agentmemory`.
 - `../agentconsole`: the terminal client, a dependency.
 - `../a2a-mcp`: A2A agents as an MCP server, which dax-a2a runs in
-  process over the user's configured agents and the created peers.
+  process over the user's configured agents and the made ones.
 - `../agentworkspace`: where the tools act, `Workspace` and `Local`;
   its nested module `mcpworkspace`, a workspace's processes and files
   over MCP, which the executor serves and the session reaches; and

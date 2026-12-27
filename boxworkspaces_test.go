@@ -337,7 +337,7 @@ func TestTheHarnessToolsReachNoModel(t *testing.T) {
 			t.Errorf("StartTool(%s) = %v, %v", full, tl, err)
 		}
 	}
-	out := r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__return"]}`},
+	out := r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","tools":["mcp__w__return"]}`},
 		[2]string{"mcp__w__abandon", `{}`}, [2]string{"mcp__w__return", `{}`})
 	if len(out) != 3 || !strings.Contains(out[0], "mcp__w__return is not one of your tools") ||
 		strings.Contains(out[1], `"repos"`) || strings.Contains(out[2], `"repos"`) {
@@ -489,13 +489,13 @@ func TestPlanModeChangesNothing(t *testing.T) {
 		{"workspace_create", `{"name":"x"}`},
 	}
 	r := newSpacesRig(t, true, func(o *agent.Options) {
-		o.Policy.User.Allow = []string{"workspace_create", "workspace_close", "mcp__w__bash", "mcp__w__write", "mcp__w__edit", "peer_create", "agent_send"}
+		o.Policy.User.Allow = []string{"workspace_create", "workspace_close", "mcp__w__bash", "mcp__w__write", "mcp__w__edit", "agent_create", "agent_send"}
 	})
 	r.create(t, `{"name":"w","from":"box"}`)
 	w := r.place(t, "w")
 	r.model.child = [][2]string{bash}
 	send := [2]string{"agent_send", `{"agent":"p","input":"go"}`}
-	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
+	r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
 	if !strings.Contains(r.model.childSaw, "ran\n") {
 		t.Fatalf("the peer's call before plan: %q", r.model.childSaw)
 	}
@@ -536,7 +536,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	r.create(t, `{"name":"w"}`)
 	r.model.child = [][2]string{bashCall("w", "touch peer-was-here && ls")}
 	send := [2]string{"agent_send", `{"agent":"p","input":"go"}`}
-	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
+	r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","tools":["mcp__w__bash"]}`}, send)
 	if !strings.Contains(r.model.childSaw, "peer-was-here") {
 		t.Fatalf("the peer's tool did not run while w was open: %q", r.model.childSaw)
 	}
@@ -561,7 +561,7 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	r.create(t, `{"name":"w"}`)
 	r.model.child = [][2]string{bashCall("w", "sleep 8; echo peer-was-here")}
 	create := func(args string) [2]string {
-		return [2]string{"peer_create", `{"name":"p","description":"d",` + args + `}`}
+		return [2]string{"agent_create", `{"name":"p","description":"d",` + args + `}`}
 	}
 	for args, want := range map[string]string{
 		`"workspace":"nowhere"`:           `no workspace "nowhere"`,
@@ -598,8 +598,8 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	}
 
 	// A peer that holds no tool of it cannot give it to one of its own.
-	r.model.child = [][2]string{{"peer_create", `{"name":"inner","description":"d","workspace":"w"}`}}
-	r.run(t, [2]string{"peer_create", `{"name":"q","description":"d","tools":["peer_create"]}`}, [2]string{"agent_send", `{"agent":"q","input":"go"}`})
+	r.model.child = [][2]string{{"agent_create", `{"name":"inner","description":"d","workspace":"w"}`}}
+	r.run(t, [2]string{"agent_create", `{"name":"q","description":"d","tools":["agent_create"]}`}, [2]string{"agent_send", `{"agent":"q","input":"go"}`})
 	r.model.mu.Lock()
 	saw = r.model.childSaw
 	r.model.mu.Unlock()
@@ -666,8 +666,8 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 			says(t, when+": the peer with none left", o, "it no longer has any tool it was given")
 		}
 	}
-	out := r.run(t, [2]string{"peer_close", `{"name":"q"}`}, create)
-	says(t, "its name", strings.Join(out, "\n"), "Closed the peer q.", "Created the peer q")
+	out := r.run(t, [2]string{"agent_close", `{"name":"q"}`}, create)
+	says(t, "its name", strings.Join(out, "\n"), "Closed the agent q.", "Created the agent q")
 }
 
 // A send that comes while a workspace is being closed, its return under way, is refused,
@@ -676,7 +676,7 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
-	r.run(t, [2]string{"peer_create", `{"name":"p","description":"d","workspace":"w"}`})
+	r.run(t, [2]string{"agent_create", `{"name":"p","description":"d","workspace":"w"}`})
 	var during string
 	r.m.returning = func() error {
 		send, _ := r.env.Tool("agent_send")

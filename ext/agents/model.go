@@ -15,7 +15,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// A side unit's call names its model (dax-a2a's peer_create): an entry
+// A side unit's call names its model (dax-a2a's agent_create): an entry
 // of the user's catalogue (Options.Models) by its name, or a model id as
 // the provider spells it, for work that wants another model, a review
 // pass say. A call naming none gets the sub-agent default: the
@@ -44,7 +44,7 @@ const modelField = "model"
 func (o Options) modelDesc(env extension.Env) string {
 	var b strings.Builder
 	if len(o.Models) > 0 {
-		b.WriteString("The model the peer runs, by the name of one of these entries: ")
+		b.WriteString("The model the agent runs, by the name of one of these entries: ")
 		for i, e := range o.sorted() {
 			if i > 0 {
 				b.WriteString("; ")
@@ -60,19 +60,19 @@ func (o Options) modelDesc(env extension.Env) string {
 		}
 		b.WriteString(". ")
 	} else if sub := o.fallback(env); sub != "" {
-		b.WriteString("The model the peer runs: " + sub + " (default), the sub-agent model. ")
+		b.WriteString("The model the agent runs: " + sub + " (default), the sub-agent model. ")
 	}
 	b.WriteString("Or a model id as the provider spells it, which asks the user first")
 	return b.String()
 }
 
 // ModelDescription is the description of a created peer's model
-// argument (dax-a2a's peer_create), which lists the session's entries.
+// argument (dax-a2a's agent_create), which lists the session's entries.
 func (o Options) ModelDescription(env extension.Env) string { return o.modelDesc(env) }
 
 // SubagentDefault is the sub-agent default as the session has it at
 // assembly; "" when there is none, and so no peer is created: dax-a2a's
-// peer_create is not offered.
+// agent_create is not offered.
 func (o Options) SubagentDefault(env extension.Env) string { return o.fallback(env) }
 
 // sorted are the catalogue's entries by name.

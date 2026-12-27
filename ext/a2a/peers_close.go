@@ -1,6 +1,6 @@
 package a2a
 
-// peer_close: ends a peer the main agent created, so its name is free again. Its
+// agent_close: ends a peer the main agent created, so its name is free again. Its
 // conversations end and stay on the record; the peer is not brought back by a resume.
 // What is claimed to the policy are two subjects, peer:close:<name> and, with
 // drop_work, peer:drop:<name>: the first is allowed unasked wherever a message to a
@@ -22,10 +22,10 @@ import (
 )
 
 // CloseTool ends a created peer.
-const CloseTool = "peer_close"
+const CloseTool = "agent_close"
 
-// The subjects peer_close claims, which a rule's specifier matches as a prefix when it
-// ends in ":*": peer_close(peer:close:*).
+// The subjects agent_close claims, which a rule's specifier matches as a prefix when it
+// ends in ":*": agent_close(peer:close:*).
 const (
 	closeSubject = "peer:close:"
 	dropSubject  = "peer:drop:"
@@ -35,16 +35,16 @@ const (
 )
 
 type closeArgs struct {
-	Name     string `json:"name" desc:"The created peer's name, as agents lists it"`
-	DropWork bool   `json:"drop_work,omitempty" desc:"Close the peer even while it is working, which cancels its work. The person is asked first. Leave out to close an idle peer"`
+	Name     string `json:"name" desc:"The agent's name, as agents lists it"`
+	DropWork bool   `json:"drop_work,omitempty" desc:"Close the agent even while it is working, which cancels its work. The person is asked first. Leave out to close an idle one"`
 }
 
 // closeDescription is the tool's own description.
-const closeDescription = "End a peer you created with " + CreateTool + ": its conversations end, and its name is free for " + CreateTool + " again. " +
-	"A peer that is still working is not closed: wait for it or cancel its task, or drop_work: true closes it, cancelling what it does, and the person is asked first. " +
+const closeDescription = "End an agent you made with " + CreateTool + ": its conversations end, and its name is free for " + CreateTool + " again. " +
+	"One that is still working is not closed: wait for it or cancel its task, or drop_work: true closes it, cancelling what it does, and the person is asked first. " +
 	"A command it left running in your workspace is not stopped by the close: it goes on until it is stopped or the session ends, " +
 	"and nobody is told of its end; read it in `tasks`. " +
-	"A peer the user configured cannot be closed."
+	"An agent the user configured cannot be closed."
 
 // closeSubjectMatcher matches a rule's specifier against a claim's subject: a specifier
 // that ends in :* is a prefix of it, any other is the whole.
@@ -61,7 +61,7 @@ func closeSubjectMatcher(spec string, args json.RawMessage) bool {
 	return *m.Subject == spec
 }
 
-// closeArgsOf reads peer_close's arguments; a key that is name or drop_work in another
+// closeArgsOf reads agent_close's arguments; a key that is name or drop_work in another
 // case is refused, since the tool's decoder would take it and the claim would not.
 func closeArgsOf(args json.RawMessage) (closeArgs, error) {
 	var a closeArgs
@@ -85,7 +85,7 @@ func closeArgsOf(args json.RawMessage) (closeArgs, error) {
 	return a, nil
 }
 
-// closeFacts is the claim of a peer_close call: peer:close:<name>, and with drop_work
+// closeFacts is the claim of an agent_close call: peer:close:<name>, and with drop_work
 // peer:drop:<name> too, every subject of which a policy must allow.
 func (c *hub) closeFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
 	a, err := closeArgsOf(args)
@@ -107,7 +107,7 @@ func (c *hub) closeFacts(_ context.Context, args json.RawMessage) (agenttool.Fac
 	return agenttool.Facts{Calls: calls}, nil
 }
 
-// closePeer is peer_close.
+// closePeer is agent_close.
 func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 	a, err := closeArgsOf(call.Args)
 	if err != nil {
@@ -117,10 +117,10 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		return agenttool.Result{}, err
 	}
 	if _, given := c.handed[a.Name]; given {
-		return agenttool.Result{}, fmt.Errorf("the peer %s was given to you and is not yours to close: it ends when you do", a.Name)
+		return agenttool.Result{}, fmt.Errorf("the agent %s was given to you and is not yours to close: it ends when you do", a.Name)
 	}
 	if _, ok := c.configured(a.Name); ok {
-		return agenttool.Result{}, fmt.Errorf("the peer %s is one the user configured: only a peer you created can be closed", a.Name)
+		return agenttool.Result{}, fmt.Errorf("the agent %s is one the user configured: only one you made can be closed", a.Name)
 	}
 	if _, err := c.open(ctx); err != nil {
 		return agenttool.Result{}, err
@@ -133,14 +133,14 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 			return c.closeUnbuilt(ctx, a.Name)
 		}
 		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("no peer named %q: %s lists them", a.Name, AgentsTool)
+		return agenttool.Result{}, fmt.Errorf("no agent named %q: %s lists them", a.Name, AgentsTool)
 	}
 	// The busy check and the peer's leaving the set are one step: no send can reach
 	// the peer after the check, and one that took its turn before it is seen as busy.
 	working, err := p.beginClose(a.DropWork)
 	if err != nil {
 		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("the peer %s %w", a.Name, err)
+		return agenttool.Result{}, fmt.Errorf("the agent %s %w", a.Name, err)
 	}
 	delete(c.peers, a.Name)
 	c.closingNames[a.Name] = true
@@ -152,7 +152,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	}
 	if working {
 		if !c.cancelWork(ctx, p) {
-			return refuse(fmt.Errorf("the peer %s's work did not stop in time; call %s again", a.Name, CloseTool))
+			return refuse(fmt.Errorf("the agent %s's work did not stop in time; call %s again", a.Name, CloseTool))
 		}
 	}
 	// What it and the peers under it made is brought back first, never dropped.
@@ -161,14 +161,14 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		if back != "" {
 			back += "\n"
 		}
-		return refuse(fmt.Errorf("%sthe peer %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
+		return refuse(fmt.Errorf("%sthe agent %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
 	}
 	p.cutRuns()
 	c.finishClose(ctx, p)
 	c.mu.Lock()
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
-	out := fmt.Sprintf("Closed the peer %s.", a.Name)
+	out := fmt.Sprintf("Closed the agent %s.", a.Name)
 	if back != "" {
 		out += "\n" + back
 	}
@@ -194,7 +194,7 @@ func (c *peerSet) closeUnbuilt(ctx context.Context, name string) (agenttool.Resu
 	c.mu.Lock()
 	delete(c.closingNames, name)
 	c.mu.Unlock()
-	return text(fmt.Sprintf("Closed the peer %s.", name)), nil
+	return text(fmt.Sprintf("Closed the agent %s.", name)), nil
 }
 
 // leftNote is what is said of the commands the peer called name left
@@ -333,7 +333,7 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	ectx, end := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer end()
 	if err := p.exec.Close(ectx); err != nil {
-		c.env.Log("peer %s: ending it after it was closed: %v", p.name, err)
+		c.env.Log("agent %s: ending it after it was closed: %v", p.name, err)
 	}
 	c.recordClosed(ctx, p.name)
 }
@@ -346,7 +346,7 @@ func (c *peerSet) recordClosed(ctx context.Context, name string) {
 	c.mu.Unlock()
 	if rec, _ := c.where(); rec != nil {
 		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, Definition{Name: name, Closed: true}); err != nil {
-			c.env.Log("peer %s: recording that it was closed: %v; a resumed session finds it again", name, err)
+			c.env.Log("agent %s: recording that it was closed: %v; a resumed session finds it again", name, err)
 		}
 	}
 }

@@ -140,7 +140,7 @@ type Extension struct {
 	MachineTools []string
 	// PeerTools names, of the tools in Owns, those the main agent, or a
 	// peer that holds them, may give a peer it creates (dax-a2a's
-	// peer_create, tools argument): a tool that acts on the conversation
+	// agent_create, tools argument): a tool that acts on the conversation
 	// that calls it and on nothing of the session's main conversation, so
 	// a peer's call of it is that peer's own. A tool in Owns acts on the
 	// session, where a tool in Tools acts on the workspace, and one that
@@ -151,8 +151,8 @@ type Extension struct {
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task, explore, fork, peer_send
-	// and peers. A call of one is answered as an unknown tool's and nobody
+	// and that no longer exist: dax-a2a's task, explore, fork, peer_create
+	// and peer_send. A call of one is answered as an unknown tool's and nobody
 	// is asked about it, whether the model makes it now or a resumed
 	// session holds it for approval. A name the session has a tool for today, this
 	// extension's or another's, is not retired. It is for a tool that is
@@ -195,7 +195,7 @@ type Extension struct {
 	Matchers func(ToolEnv) map[string]agentpolicy.ToolMatcher
 	// Aliases are names a rule may use for the extension's
 	// tools: dax-coding's Read stands for read, grep, glob and ls, and
-	// dax-a2a's peer_send for agent_send, which took its place.
+	// dax-a2a's peer_create for agent_create, which took its place.
 	Aliases map[string][]string
 	// Policy are the rules the extension ships. They are trusted and
 	// rank with every extension's, below the user's config: an
@@ -701,7 +701,7 @@ type Env interface {
 	// resumed session's recorded one, or what /model subagent last set.
 	// "" says the session names none, and a sub-agent runs Live's
 	// model. An extension that runs children of its own on the cheaper
-	// model reads it at each call, as dax-a2a's peer_create does.
+	// model reads it at each call, as dax-a2a's agent_create does.
 	SubagentLive() string
 	// Priced says whether a call to model may start under the session's
 	// cost limit: nil with no limit, or when the pricing knows model,
@@ -748,7 +748,7 @@ type Env interface {
 	// an MCP server's, one of a server held back until tool_search
 	// loads it included, as the main agent would call it, its result
 	// capped. It is how an extension that builds sub-agents gives one a
-	// tool its call names (dax-a2a's peer_create). Having the tool decides
+	// tool its call names (dax-a2a's agent_create). Having the tool decides
 	// nothing: a sub-agent's calls go through ChildPolicy. False before
 	// the session's kit is built, and for a name that is no tool.
 	Tool(name string) (agenttool.Tool, bool)

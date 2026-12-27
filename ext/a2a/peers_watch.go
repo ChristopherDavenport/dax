@@ -1,11 +1,11 @@
 package a2a
 
-// A watching peer: peer_create's events names event types of the
+// A watching peer: agent_create's events names event types of the
 // session's (extension.Env.EventTypes) that wake it. Each new task of a
 // conversation of it watches them on the task's agent, so the task stays
 // open (front/a2a's WithHoldForWatches), and what the peer answers to an
 // event reaches the creator as a report. The watching ends with the task:
-// cancelled (as peer_close's drop_work does), at the end of a source, or
+// cancelled (as agent_close's drop_work does), at the end of a source, or
 // at the limit of maxWatchRuns.
 
 import (
@@ -26,7 +26,7 @@ import (
 const maxWatchRuns = 32
 
 // spentReason is why the watches ended at maxWatchRuns.
-var spentReason = fmt.Sprintf("the watching peers have been woken %d times since the person last wrote", maxWatchRuns)
+var spentReason = fmt.Sprintf("the watching agents have been woken %d times since the person last wrote", maxWatchRuns)
 
 // watchCount is the session's count against maxWatchRuns since the person's
 // prompt numbered prompts (extension.Env.PersonPrompts), and the agents of

@@ -2,7 +2,7 @@ package a2a
 
 // One set of agents a loop. A loop is a conversation that calls the
 // extension's tools: the session's main conversation, and each conversation of a
-// created peer, which may hold them too (peer_create's tools
+// created peer, which may hold them too (agent_create's tools
 // argument names them like any other). A peer a loop creates, its
 // conversations, tasks and definition are that loop's
 // alone: two loops may each have a peer of one name, a peer's peer is
@@ -63,7 +63,7 @@ type loopNote struct {
 // errNoNote is what a tool gets in a created peer's conversation the
 // hub has no note of, which is none a message started: it is never taken
 // for the main conversation, whose rights it has not.
-var errNoNote = errors.New("the peer tools are not available here: there is no note of what this conversation was given")
+var errNoNote = errors.New("the agent tools are not available here: there is no note of what this conversation was given")
 
 // nestedKey reports whether key is a created peer's conversation's: the
 // main conversation and an A2A caller's own hold what the session and the
@@ -74,7 +74,7 @@ func nestedKey(key string) bool {
 
 // errLoopEnded is what a call gets in a conversation whose task was
 // cancelled: the peers it created ended with it.
-var errLoopEnded = errors.New("this conversation was cancelled: the peers it created have ended")
+var errLoopEnded = errors.New("this conversation was cancelled: the agents it made have ended")
 
 // off says why the session creates and runs no peer of its own, "" when
 // it does: dax's agents setting is off (Options.NoCreate), or there is
@@ -96,7 +96,7 @@ type hub struct {
 	sub agents.Options
 	// noCreate is Options.NoCreate (off).
 	noCreate bool
-	// creates says peer_create is offered (Options.creates). It implies
+	// creates says agent_create is offered (Options.creates). It implies
 	// that off is "", not the other way: a session may have a sub-agent
 	// model the options the extension was made with do not name.
 	creates bool
@@ -152,7 +152,7 @@ func (h *hub) main() *peerSet {
 
 // errCallersFull is what a caller's conversation that has no set gets
 // when every set kept is at work.
-var errCallersFull = fmt.Errorf("this session keeps the peers of %d callers' conversations, and all of them are at work: try again later", maxCallerSets)
+var errCallersFull = fmt.Errorf("this session keeps the agents of %d callers' conversations, and all of them are at work: try again later", maxCallerSets)
 
 // callerRoot reports whether key is an A2A caller's conversation's own.
 func callerRoot(key string) bool {
@@ -369,7 +369,7 @@ func (c *peerSet) where() (*session.Recorder, string) {
 	return kit.Recorder(), kit.SessionID()
 }
 
-// ended is the error a peer_create or agent_send gets once the session
+// ended is the error an agent_create or agent_send gets once the session
 // is closing, or the loop's conversation ended, and nil before.
 func (c *peerSet) ended() error {
 	if err := c.hub.ended(); err != nil {
@@ -418,7 +418,7 @@ func (h *hub) endLoop(ctx context.Context, key string) {
 	if len(ended) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 		if err := closeExecutors(ctx, ended); err != nil {
-			h.env.Log("created peers: agents parked for an answer had not ended %v after their loop did: %v", closeWait, err)
+			h.env.Log("agents made here: those parked for an answer had not ended %v after their loop did: %v", closeWait, err)
 		}
 		cancel()
 	}
@@ -620,7 +620,7 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	asked, ok := agentturn.AskedCallFrom(ctx)
 	page := q.URL != ""
 	if !ok && !page {
-		h.env.Log("[the peer %s: a tool asks you a question; dax does not put a tool's question to you: %s]", view.CleanLine(extension.OwnerFrom(ctx)), clip(view.CleanLine(q.Message), maxToolQuestion))
+		h.env.Log("[the agent %s: a tool asks you a question; dax does not put a tool's question to you: %s]", view.CleanLine(extension.OwnerFrom(ctx)), clip(view.CleanLine(q.Message), maxToolQuestion))
 		cancel := func(context.Context, agenttool.Elicitation) (agenttool.Answer, error) {
 			return agenttool.Answer{Action: agenttool.ActionCancel, By: agenttool.ByPolicy}, nil
 		}
@@ -631,7 +631,7 @@ func (h *hub) asking(ctx context.Context, q agenttool.Elicitation) (agenttool.An
 	}
 	origin := h.originCtx(extension.OwnerFrom(ctx))
 	if origin == nil {
-		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("no call is waiting for this peer's question")
+		return agenttool.Answer{Action: agenttool.ActionCancel}, errors.New("no call is waiting for this agent's question")
 	}
 	elicit, ok := agenttool.ElicitorFrom(origin)
 	if !ok {

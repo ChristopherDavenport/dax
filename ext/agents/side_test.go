@@ -196,7 +196,7 @@ func withPeers(t *testing.T, model openresponses.Streamer, sub *agents.Options) 
 }
 
 // peerCalls are the two calls that give a peer called name one piece of
-// work: its peer_create, with the arguments in extra beside the name,
+// work: its agent_create, with the arguments in extra beside the name,
 // and the agent_send of input.
 func peerCalls(name, input string, extra map[string]any) [][2]string {
 	create := map[string]any{"name": name, "description": "does the work"}
@@ -305,7 +305,7 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 	}
 	// The guide to the peers is the main agent's.
 	main := s.Agent().Config().Instructions
-	if guide := "let peers do"; strings.Contains(req.Instructions, guide) || !strings.Contains(main, guide) {
+	if guide := "let other agents do"; strings.Contains(req.Instructions, guide) || !strings.Contains(main, guide) {
 		t.Errorf("%q is in the peer's instructions, or not in the main agent's", guide)
 	}
 	if strings.Contains(req.Instructions, "greet") {
@@ -581,7 +581,7 @@ func investigateAndWork(look []string, work string) [][2]string {
 }
 
 // A peer takes every extension's tools, whatever order the extensions
-// come in, and peer_create's description names those that only look, a
+// come in, and agent_create's description names those that only look, a
 // later extension's among them, as the tools to give an investigation;
 // given them, a peer has exactly those, beside its own task tools. A
 // program named otherwise names itself to its peers.
@@ -610,10 +610,10 @@ func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
 	}
 	tl, ok := s.Kit.LookupTool(daxa2a.CreateTool)
 	if !ok {
-		t.Fatal("no peer_create tool")
+		t.Fatal("no agent_create tool")
 	}
 	if want := `tools: ["read","glob","grep","ls","bash","peek"].`; !strings.Contains(tl.Description(), want) {
-		t.Errorf("peer_create's description does not name the tools that look, %s:\n%s", want, tl.Description())
+		t.Errorf("agent_create's description does not name the tools that look, %s:\n%s", want, tl.Description())
 	}
 	if got := requestTools(wk); got != "read,write,edit,glob,grep,ls,bash,background,peek,poke,tasks,task_output,task_cancel,agent_send" {
 		t.Errorf("the peer's tools %s", got)

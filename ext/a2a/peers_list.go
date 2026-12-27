@@ -92,7 +92,7 @@ func (c *peerSet) listed(ctx context.Context) (there []*entry, more []string, er
 	}
 	// For a loop that may create a peer and holds types to give it.
 	if types := c.eventTypes(); len(types) > 0 && c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool)) {
-		more = append(more, "Event types you may give a peer: "+strings.Join(types, ", "))
+		more = append(more, "Event types you may give an agent: "+strings.Join(types, ", "))
 	}
 	return there, more, nil
 }

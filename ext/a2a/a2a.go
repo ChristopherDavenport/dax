@@ -1,6 +1,6 @@
 // Package a2a is dax-a2a, the extension that offers the session's agents:
 // those the user's config names, served elsewhere over A2A, and those a
-// conversation makes for itself with peer_create, served in this process. Both
+// conversation makes for itself with agent_create, served in this process. Both
 // are reached one way, through a2a-mcp, an MCP server of them in this process
 // (agents.go): agents lists them, agent_send gives one work or a message,
 // agent_read and agent_cancel show and stop its tasks. It is built only from
@@ -84,11 +84,11 @@ type Options struct {
 	// CardTimeout bounds each card's fetch; zero is DefaultCardTimeout.
 	CardTimeout time.Duration
 	// Subagent is ext/agents' options, which a created peer's model is
-	// resolved under. peer_create and the guide to it are offered only
+	// resolved under. agent_create and the guide to it are offered only
 	// when they name a sub-agent default (agents.Options.HasDefault).
 	Subagent agents.Options
 	// NoCreate is dax's agents setting, off: the session creates no
-	// agent, so peer_create is left out, and it runs none, so one an
+	// agent, so agent_create is left out, and it runs none, so one an
 	// earlier start of the session created is listed and not sent to. The
 	// configured agents are reached all the same. A session with no sub-agent
 	// default runs no created agent either.
@@ -164,21 +164,21 @@ func loopback(host string) bool {
 // only the start of an agent's report, so the main agent's reply is where
 // its findings reach the user.
 const (
-	// createGuide is the guide when a peer can be created.
-	createGuide = "Your context lasts the whole session; spend it on decisions, and let peers do the reading and the routine work. " +
-		"A peer is an agent you make, running beside you, that sees only what you send it.\n" +
+	// createGuide is the guide when an agent can be made.
+	createGuide = "Your context lasts the whole session; spend it on decisions, and let other agents do the reading and the routine work. " +
+		"An agent you make runs beside you and sees only what you send it.\n" +
 		"- Use one for a change you can brief completely, giving the goal, the files, the conventions and how to check it; " +
 		"and for a question whose answer means reading or searching many files: ask one focused question, ask for the conclusion with paths and lines, not file contents, " +
-		"give it only the tools that look, which " + CreateTool + "'s description lists, tell it to change nothing, and split a broad sweep over several peers.\n" +
-		"- Create a peer and send it its first message in one response: " + CreateTool + ", then " + AgentSendTool + ". " +
+		"give it only the tools that look, which " + CreateTool + "'s description lists, tell it to change nothing, and split a broad sweep over several agents.\n" +
+		"- Make an agent and send it its first message in one response: " + CreateTool + ", then " + AgentSendTool + ". " +
 		"Several such pairs in one response run side by side; give them separate files.\n" +
-		"- Send more work on the same subject to the peer that has it in a context: the next revision to a reviewer, a correction to the worker that made the change. " +
-		"For unrelated work create another, or start fresh; an idle peer costs nothing.\n" +
-		"- " + CloseTool + " ends a peer you are done with and frees its name; it refuses a peer still working.\n" +
+		"- Send more work on the same subject to the agent that has it in a context: the next revision to a reviewer, a correction to the worker that made the change. " +
+		"For unrelated work make another, or start fresh; an idle agent costs nothing.\n" +
+		"- " + CloseTool + " ends an agent you made and are done with, and frees its name; it refuses one still working.\n" +
 		"- Work directly when you know the file or symbol, when the change is small, or when you need to see the code to decide.\n" +
-		"- Do not repeat a search you delegated. Before you build on a peer's report, read the lines it depends on.\n" +
-		"- In your reply, pass on what a peer found, since the user sees only the start of its report; do not repeat file contents or command output.\n" +
-		"- A peer given " + CreateTool + " and " + AgentSendTool + " in " + CreateTool + "'s tools creates and uses peers of its own; they are not in the default set, and only the main agent and a peer that holds them can hand them on. A peer's default tools are those of the creating conversation's: a peer that creates one hands on what it holds of them.\n"
+		"- Do not repeat a search you delegated. Before you build on an agent's report, read the lines it depends on.\n" +
+		"- In your reply, pass on what an agent found, since the user sees only the start of its report; do not repeat file contents or command output.\n" +
+		"- An agent given " + CreateTool + " and " + AgentSendTool + " in " + CreateTool + "'s tools makes and uses agents of its own; they are not in the default set, and only an agent that holds them can hand them on. An agent you make has your own default tools, and one that it makes has those of them it holds.\n"
 	// configuredGuide is the guide's when the user configured an agent.
 	configuredGuide = "Agents the user configured are reached with " + AgentSendTool + ", as " + AgentsTool + " lists them.\n"
 	// sendGuide is how any agent is talked to.
@@ -204,7 +204,7 @@ func (o Options) guide() string {
 	return out
 }
 
-// creates reports whether the options offer peer_create: it is not left
+// creates reports whether the options offer agent_create: it is not left
 // out (NoCreate) and there is a sub-agent default. The guide and the tool
 // are both decided by it.
 func (o Options) creates() bool {
@@ -264,8 +264,8 @@ const (
 // frame's markers adds.
 const reportFrameBytes = 16<<10 + 4<<10
 
-// New is dax-a2a over the remotes in o. It owns the tools (peer_create,
-// peer_close, agents, agent_send, agent_read, agent_cancel), the calls a
+// New is dax-a2a over the remotes in o. It owns the tools (agent_create,
+// agent_close, agents, agent_send, agent_read, agent_cancel), the calls a
 // message to a configured agent and a created peer's model claim (PeerCall,
 // ModelCall) and the removed task tool's model claim, task_model, so that
 // a rule of the user's naming it still builds. Its rules allow the tools,
@@ -305,7 +305,10 @@ func New(o Options) extension.Extension {
 	// Declared here since dax-a2a is in every session, with agents off too.
 	e.Retired = retired
 	// A rule on a tool that has another name now, a deny above all, keeps its force.
-	e.Aliases = map[string][]string{retiredSend: {AgentSendTool}, retiredList: {AgentsTool}}
+	e.Aliases = map[string][]string{}
+	for old, now := range newNames {
+		e.Aliases[old] = []string{now}
+	}
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
 	e.Lifts = []string{PeerCall, peerFilesCall, ModelCall}
@@ -367,7 +370,7 @@ func New(o Options) extension.Extension {
 		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for _, e := range remotes {
 			if e.err != nil {
-				env.Log("[peer %s not offered: %v]", e.name, e.err)
+				env.Log("[agent %s not offered: %v]", e.name, e.err)
 			}
 		}
 		h.remotes = remotes

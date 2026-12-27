@@ -3,7 +3,7 @@
 package dax
 
 // Made workspaces through the built binary against real docker (workspace_create,
-// peer_create's workspace, workspace_close). They need the image DAX_BOX_IMAGE names,
+// agent_create's workspace, workspace_close). They need the image DAX_BOX_IMAGE names,
 // which must have sh and git (and go for the check), and DAX_BOX_RUNTIME (see
 // place_docker_test.go).
 //
@@ -229,7 +229,7 @@ func finished(name string) string { return "FINISHED-" + name }
 // peer's answer.
 func given(name string) []gatedCall {
 	return []gatedCall{
-		{"Workspace " + name + " is made", "peer_create", `{"name":"in-` + name + `","description":"commits a file","workspace":"` + name + `"}`},
+		{"Workspace " + name + " is made", "agent_create", `{"name":"in-` + name + `","description":"commits a file","workspace":"` + name + `"}`},
 		{"", "agent_send", `{"agent":"in-` + name + `","input":"do your work and commit it"}`},
 	}
 }
@@ -247,11 +247,11 @@ func TestWorkspaceFromTheDirectoryDocker(t *testing.T) {
 		gatedCall{"Workspace w is closed", "workspace_create", `{"name":"d"}`})
 	calls = append(calls, given("d")...)
 	calls = append(calls, gatedCall{finished("d"), "workspace_close", `{"name":"d","drop_work":true}`},
-		gatedCall{"its work is dropped", "peer_create", `{"name":"maker","description":"works apart","instructions":"MARK-maker.","tools":["workspace_create"]}`},
+		gatedCall{"its work is dropped", "agent_create", `{"name":"maker","description":"works apart","instructions":"MARK-maker.","tools":["workspace_create"]}`},
 		gatedCall{"", "agent_send", `{"agent":"maker","input":"make a workspace and write in it"}`},
 		gatedCall{"MAKER-FINISHED", "bash", `{"command":"sleep 2"}`},
-		gatedCall{"", "peer_close", `{"name":"maker"}`},
-		gatedCall{wait: "Closed the peer maker."})
+		gatedCall{"", "agent_close", `{"name":"maker"}`},
+		gatedCall{wait: "Closed the agent maker."})
 	parent := &gatedModel{calls: calls}
 	maker := &gatedModel{ends: true, last: "MAKER-FINISHED", calls: []gatedCall{
 		{"", "workspace_create", `{"name":"p"}`},

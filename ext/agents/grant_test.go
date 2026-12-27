@@ -152,7 +152,7 @@ func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
 func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 	t.Parallel()
 	for tools, want := range map[string]string{
-		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to a peer",
+		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to an agent you make",
 		`["fork"]`:               "tools: fork is not one of your tools",
 		`["read","nonesuch"]`:    "tools: nonesuch is not one of your tools",
 		`["read","explore"]`:     "tools: explore is not one of your tools",
@@ -189,7 +189,7 @@ func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 		subs:   map[string]scripted{"outer": {calls: outer}},
 	}
 	runGrant(t, model, &ran)
-	if got := model.toolsOf("outer"); got != "read,glob,peer_create,agent_send,tasks,task_output,task_cancel" {
+	if got := model.toolsOf("outer"); got != "read,glob,agent_create,agent_send,tasks,task_output,task_cancel" {
 		t.Fatalf("the outer peer was sent %s", got)
 	}
 	if got := model.toolsOf("more"); got != "(never started)" {
@@ -208,7 +208,7 @@ func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 	}
 }
 
-// An extension gives a created peer only tools it owns.
+// An extension gives a created agent only tools it owns.
 func TestPeerToolsAreTheExtensionsOwn(t *testing.T) {
 	t.Parallel()
 	o := withPeers(t, &byBrief{}, &agents.Options{})
@@ -218,7 +218,7 @@ func TestPeerToolsAreTheExtensionsOwn(t *testing.T) {
 		s.Close()
 		t.Fatal("a peer was given a tool its extension does not own")
 	}
-	if !strings.Contains(err.Error(), `gives a created peer "read"`) {
+	if !strings.Contains(err.Error(), `gives a created agent "read"`) {
 		t.Errorf("the error does not say which: %v", err)
 	}
 }

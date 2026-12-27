@@ -711,7 +711,7 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 	// session's model at work.
 	o.Streamer = splitModels{parent: &requestLog{scripted: &scripted{calls: [][2]string{
 		{"agent_send", `{"agent":"worker","input":"again"}`},
-		{"peer_create", `{"name":"anew","description":"does the work","tools":["mcp__p__ping"]}`},
+		{"agent_create", `{"name":"anew","description":"does the work","tools":["mcp__p__ping"]}`},
 	}}}, child: &taskModels{}}
 	r, err := Resume(t.Context(), o, id)
 	if err != nil {
@@ -725,7 +725,7 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(outputs(r), "\n")
-	for _, want := range []string{"the peer worker could not be built again", "mcp__p__ping: the record does not show", "Created the peer anew"} {
+	for _, want := range []string{"the agent worker could not be built again", "mcp__p__ping: the record does not show", "Created the agent anew"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the calls said %q, want %q", said, want)
 		}
@@ -863,11 +863,11 @@ func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
 	o, ws, _ := firstUseOptions(t)
 	models := &roleModels{
 		parent: scripted{calls: [][2]string{
-			{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","agent_send","mcp__p__ping"]}`},
+			{"agent_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["agent_create","agent_send","mcp__p__ping"]}`},
 			{"agent_send", `{"agent":"outer","input":"go"}`},
 		}},
 		outer: scripted{calls: [][2]string{
-			{"peer_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`},
+			{"agent_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`},
 			{"agent_send", `{"agent":"inner","input":"ping"}`},
 		}},
 		inner: scripted{calls: [][2]string{{"mcp__p__ping", `{}`}}},
@@ -904,8 +904,8 @@ func TestAPeersOwnPeerIsGivenAnOfferedServersTool(t *testing.T) {
 // createOuter creates a peer that may create its own and holds p's ping, and
 // createInner is what it creates.
 var (
-	createOuter = [2]string{"peer_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["peer_create","agent_send","mcp__p__ping"]}`}
-	createInner = [2]string{"peer_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`}
+	createOuter = [2]string{"agent_create", `{"name":"outer","description":"d","instructions":"ROLE-OUTER","tools":["agent_create","agent_send","mcp__p__ping"]}`}
+	createInner = [2]string{"agent_create", `{"name":"inner","description":"d","instructions":"ROLE-INNER","tools":["mcp__p__ping"]}`}
 )
 
 // A peer's own peer, built again from the peer's record, is not given a tool
@@ -958,7 +958,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	if err := answeredPeers(t.Context(), r, Rules{}); err != nil {
 		t.Fatal(err)
 	}
-	if said := strings.Join(outputs(r), "\n"); !strings.Contains(said, "the peer outer could not be built again") {
+	if said := strings.Join(outputs(r), "\n"); !strings.Contains(said, "the agent outer could not be built again") {
 		t.Errorf("the main agent's calls said %q", said)
 	}
 	models.mu.Lock()
@@ -972,7 +972,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 			told = out.Output.Text
 		}
 	}
-	for _, want := range []string{"the peer inner could not be built again", "mcp__p__ping: the record does not show"} {
+	for _, want := range []string{"the agent inner could not be built again", "mcp__p__ping: the record does not show"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the outer peer was told %q, want %q", told, want)
 		}
@@ -983,7 +983,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	}
 }
 
-// Two peer_creates that both pass the first check, one while the other
+// Two agent_creates that both pass the first check, one while the other
 // resolves its tools, are told apart by the second.
 func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
 	t.Parallel()
@@ -993,8 +993,8 @@ func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
 		second string // the name of the create that goes past the first
 		want   string
 	}{
-		{"one name", 0, "w", "a peer named w exists"},
-		{"the last slot", 255, "other", "this session has created 256 peers"},
+		{"one name", 0, "w", "an agent named w exists"},
+		{"the last slot", 255, "other", "this session has created 256 agents"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o, ws, _ := firstUseOptions(t)
@@ -1012,7 +1012,7 @@ func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
 			}
 			create, ok := s.Kit.LookupTool(daxa2a.CreateTool)
 			if !ok {
-				t.Fatal("no peer_create")
+				t.Fatal("no agent_create")
 			}
 			ctx := t.Context()
 			run := func(args string) <-chan error {
