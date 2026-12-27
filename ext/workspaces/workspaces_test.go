@@ -501,7 +501,7 @@ func TestANewSessionLeavesAWorkspaceOpen(t *testing.T) {
 		defer m.mu.Unlock()
 		return slices.Clone(m.ended)
 	}
-	for deadline := time.Now().Add(5 * time.Second); len(ended()) == 0 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(time.Minute); len(ended()) == 0 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if got := ended(); !slices.Equal(got, []string{"p1"}) {

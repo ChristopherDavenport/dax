@@ -76,7 +76,9 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 	} else {
 		m.sent = sent
 	}
-	step, task := 0, ""
+	// The calls answered since the prompt, by ID: a call's late result is another
+	// output of a call that was answered already.
+	step, task, seen := 0, "", map[string]bool{}
 	input := req.Input
 	if child {
 		input = answeredInput(req)
@@ -94,7 +96,10 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 				step = 0
 			}
 		case *openresponses.FunctionCallOutput:
-			step++
+			if !seen[v.CallID] {
+				seen[v.CallID] = true
+				step++
+			}
 			if found := startedTask.FindStringSubmatch(v.Output.Text); found != nil {
 				task = found[1]
 			}
@@ -561,7 +566,8 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
-	r.model.child = [][2]string{bashCall("w", "sleep 8; echo peer-was-here")}
+	let := filepath.Join(t.TempDir(), "let")
+	r.model.child = [][2]string{bashCall("w", "while [ ! -e "+let+" ]; do sleep 0.05; done; echo peer-was-here")}
 	create := func(args string) [2]string {
 		return [2]string{"agent_create", `{"name":"p","description":"d",` + args + `}`}
 	}
@@ -575,7 +581,7 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	}
 	out := r.run(t, create(`"workspace":"w","tools":["ls"]`),
 		[2]string{"agent_send", `{"agent":"p","input":"go"}`},
-		[2]string{"workspace_close", `{"name":"w"}`})
+		[2]string{"workspace_close", `{"name":"w"}`}, touch(let))
 	if got := strings.Join(out, "\n"); !strings.Contains(got, "w is not closed: working in it: p") {
 		t.Errorf("a close while the peer works: %q", got)
 	}

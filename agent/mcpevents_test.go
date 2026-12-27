@@ -26,10 +26,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// waitCond waits, at most ten seconds, for cond.
+// patience is how long a test waits for what is to happen: it bounds a failure,
+// and no test waits for it.
+const patience = time.Minute
+
+// waitCond waits, at most patience, for cond.
 func waitCond(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); !cond(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}

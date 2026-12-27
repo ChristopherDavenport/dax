@@ -381,11 +381,7 @@ func TestAnMCPServerRunsHereWhenTheWorkspaceCannotStartIt(t *testing.T) {
 	if ran(here) != "arg\narg\n" || !slices.Equal(s.host.Env(), env) {
 		t.Errorf("ran %q with %v", ran(here), s.host.Env())
 	}
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(got.String(), "mcp srv: down\n"); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("stderr = %q", got.String())
-		}
-	}
+	waitCond(t, "the server's last line", func() bool { return strings.Contains(got.String(), "mcp srv: down\n") })
 	s.ws = ws
 	dial, info, err = s.mcpDialOf(server)
 	if err != nil || info.Placement != PlacedWorkspace {

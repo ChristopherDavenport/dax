@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -94,6 +95,27 @@ func (r *spacesRig) peers(peers map[string]*peerModel) {
 // made is the agent_create of the peer name, marked, with more of its arguments.
 func made(name, more string) [2]string {
 	return [2]string{"agent_create", `{"name":"` + name + `","description":"d","instructions":"MARK-` + name + `."` + more + `}`}
+}
+
+// held is a command that says in the file at that it runs, and goes on until the
+// file let is there; until is one that waits for a file, and touch one that makes
+// it. With them a test's main agent does its next step once a peer is at work, and
+// lets the peer end after it, however slow the machine is.
+func held(at, let string) string {
+	return "touch '" + at + "'; while [ ! -e '" + let + "' ]; do sleep 0.05; done"
+}
+
+func until(file string) [2]string {
+	return bashOf("while [ ! -e '" + file + "' ]; do sleep 0.05; done")
+}
+
+func touch(file string) [2]string { return bashOf("touch '" + file + "'") }
+
+func bashOf(command string) [2]string { return [2]string{"bash", commandOf(command)} }
+
+func commandOf(command string) string {
+	a, _ := json.Marshal(map[string]string{"command": command})
+	return string(a)
 }
 
 func sendTo(name string) [2]string {
@@ -267,18 +289,18 @@ func TestClosingAMakerBringsItsWorkBack(t *testing.T) {
 
 // A peer still working is not closed, its own peer's work in its workspace among what
 // it works at, and nothing of it is closed.
-// Serial: the peer has 2 seconds to be at work and 4 to stay so, which load could
-// use up.
 func TestAWorkingMakerIsNotClosed(t *testing.T) {
+	t.Parallel()
+	at, let := filepath.Join(t.TempDir(), "at"), filepath.Join(t.TempDir(), "let")
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "agent_create", made("i", `,"workspace":"wa"`)[1]},
 		{"", "agent_send", sendTo("i")[1]},
 	}}
-	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"sleep 4; echo slept"}`}}}
+	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", commandOf(held(at, let) + "; echo slept")}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
-	out := r.run(t, made("a", makerTools), sendTo("a"), [2]string{"bash", `{"command":"sleep 2"}`}, [2]string{"agent_close", `{"name":"a"}`})
+	out := r.run(t, made("a", makerTools), sendTo("a"), until(at), [2]string{"agent_close", `{"name":"a"}`}, touch(let))
 	all := strings.Join(out, "\n")
 	says(t, "a close while its peer works", all, "the agent a is still working")
 	if strings.Contains(all, "is closed") {
@@ -318,19 +340,19 @@ func TestPlanModeRefusesAPeersWorkspace(t *testing.T) {
 // A drop_work close cancels the peer's work, and its peers' stops a moment behind it:
 // the close is refused while one still works in the workspace, and a second one
 // succeeds. Nothing is ever dropped.
-// Serial: the peer has 3 seconds to be at work and 9 to stay so, which load could
-// use up.
 func TestADropCloseWhileAPeerUnderStillWorks(t *testing.T) {
+	t.Parallel()
+	at, let := filepath.Join(t.TempDir(), "at"), filepath.Join(t.TempDir(), "let")
 	r := newSpacesRig(t, false, nil)
 	a := &peerModel{steps: []peerStep{
 		{"", "workspace_create", createWA},
 		{"is made", "agent_create", made("i", `,"workspace":"wa"`)[1]},
 		{"", "agent_send", sendTo("i")[1]},
 	}}
-	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", `{"command":"sleep 9; echo slept"}`}}}
+	i := &peerModel{steps: []peerStep{{"", "mcp__wa__bash", commandOf(held(at, let) + "; echo slept")}}}
 	r.peers(map[string]*peerModel{"MARK-a.": a, "MARK-i.": i})
 	drop := [2]string{"agent_close", `{"name":"a","drop_work":true}`}
-	out := r.run(t, made("a", makerTools), sendTo("a"), [2]string{"bash", `{"command":"sleep 3"}`}, drop)
+	out := r.run(t, made("a", makerTools), sendTo("a"), until(at), drop, touch(let))
 	all := strings.Join(out, "\n")
 	if !strings.Contains(all, "Closed the agent a.") {
 		says(t, "a close while a peer under it works", all, "the agent a stays: wa is not closed: working in it", "Call agent_close again")
@@ -346,9 +368,9 @@ func TestADropCloseWhileAPeerUnderStillWorks(t *testing.T) {
 // A message to a peer that is cancelled drops its loop, and the peers it made are built
 // again from the record without the workspaces they had. Closing the maker still brings
 // the work back, what such a peer made too.
-// Serial: the peer has 3 seconds to make its workspace before the cancel, which
-// load could use up.
 func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
+	t.Parallel()
+	atWork, let := filepath.Join(t.TempDir(), "at"), filepath.Join(t.TempDir(), "let")
 	r := newSpacesRig(t, false, func(o *agent.Options) { o.Policy.User.Allow = []string{"workspace_create"} })
 	p := &peerModel{steps: []peerStep{
 		{"", "workspace_create", `{"name":"w0"}`},
@@ -360,10 +382,10 @@ func TestACancelledMakersPeerLosesItsWorkspaces(t *testing.T) {
 	q := &peerModel{steps: []peerStep{
 		{"", "workspaces", `{}`},
 		{"MAKE", "workspace_create", `{"name":"w"}`},
-		{"is made", "mcp__w__bash", `{"command":"sleep 8"}`},
+		{"is made", "mcp__w__bash", commandOf(held(atWork, let))},
 	}}
 	r.peers(map[string]*peerModel{"MARK-p.": p, "MARK-q.": q})
-	at := contextIn(t, strings.Join(r.run(t, made("p", makerTools), sendTo("p"), [2]string{"bash", `{"command":"sleep 3"}`}, [2]string{"task_cancel", `{"id":"$TASK"}`}), "\n"))
+	at := contextIn(t, strings.Join(r.run(t, made("p", makerTools), sendTo("p"), until(atWork), [2]string{"task_cancel", `{"id":"$TASK"}`}, touch(let)), "\n"))
 	says(t, "before the cancel", q.read, "Workspace w is made")
 	r.run(t, [2]string{"agent_send", `{"agent":"p","input":"again","context":"` + at + `"}`})
 	if answered := p.outs[len(p.outs)-2:]; slices.ContainsFunc(answered, func(o string) bool { return !strings.HasSuffix(o, "| done") }) {
