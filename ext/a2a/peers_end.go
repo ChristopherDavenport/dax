@@ -198,6 +198,25 @@ func (c *hub) mirrored() []*mirror {
 	return out
 }
 
+// endsWith says whether k, still going as the task of the agent that has it ends, is
+// to end too (front/a2a's WithEndedTasks): only work at an agent dax made, whose
+// answer nobody will read. An agent the user configured is not ours to stop because
+// the one that gave it work failed; what a cancel stops there is endLoop's. The
+// task is looked up and its id not read, since a made agent may have made one by the
+// name of a configured one it does not reach. One not found has just ended. The
+// session's close ends itself what ends with it.
+func (c *hub) endsWith(k agentturn.KeptTask) bool {
+	if k.Tool != AgentSendTool || c.ended() != nil {
+		return false
+	}
+	for _, m := range c.mirrored() {
+		if m.task.ID() == k.TaskID {
+			return !m.kept
+		}
+	}
+	return true
+}
+
 // close is the session's close hook. The session has closed its agent's
 // tasks by now (agentturn's CloseTasks), which lets go of a mirrored
 // task without ending it, as a task of another owner's that may outlive
