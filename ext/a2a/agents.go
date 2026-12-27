@@ -179,9 +179,11 @@ type agentLink struct {
 	// from is where the next poll of each event type begins; none where the
 	// server offers no events.
 	from []mcpclient.PollParams
-	// open counts the loop's tasks, and polling says the poll loop runs.
+	// open counts the loop's tasks, polling says the poll loop runs, and soon
+	// has it hear at once, a task having begun or ended.
 	open    int
 	polling bool
+	soon    chan struct{}
 	// unheard are events no call was given yet, in order.
 	unheard []unheard
 }
@@ -310,7 +312,7 @@ func (c *peerSet) agentTool(on string) (agenttool.Tool, error) {
 }
 
 func (c *peerSet) connectAgents() (*agentLink, error) {
-	l := &agentLink{set: a2amcp.New(a2amcp.Options{Approve: c.approve}), joined: map[string]*entry{}}
+	l := &agentLink{set: a2amcp.New(a2amcp.Options{Approve: c.approve, PollInterval: taskPoll}), joined: map[string]*entry{}, soon: make(chan struct{}, 1)}
 	l.ctx, l.stop = context.WithCancel(context.Background())
 	server, err := l.set.Server()
 	if err != nil {
@@ -709,37 +711,63 @@ type unheard struct {
 	until time.Time
 }
 
-// hearEvery is how often the loop asks what its agents said, while a task of
-// its own is open.
-const hearEvery = 50 * time.Millisecond
+// The loop asks what its agents said, while a task of its own is open, hearFirst
+// after it heard something or a task began or ended, and at pauses doubling to
+// hearLast while it is quiet. taskPoll is how often its client asks for the end
+// of a task, the least it takes.
+const (
+	hearFirst = 50 * time.Millisecond
+	hearLast  = time.Second
+	taskPoll  = 100 * time.Millisecond
+)
 
 // begin has the loop hear of one more task: the first begins the poll loop.
 func (l *agentLink) begin(c *peerSet) {
 	l.hearing.Lock()
 	defer l.hearing.Unlock()
 	l.open++
+	l.wake()
 	if l.polling || len(l.from) == 0 {
 		return
 	}
 	l.polling = true
 	go func() {
-		for l.poll(c) {
+		pause := hearFirst
+		for {
+			heard, open := l.poll(c)
+			if !open {
+				return
+			}
+			if pause = min(2*pause, hearLast); heard {
+				pause = hearFirst
+			}
 			select {
 			case <-l.ctx.Done():
-			case <-time.After(hearEvery):
+			case <-l.soon:
+				pause = hearFirst
+			case <-time.After(pause):
 			}
 		}
 	}()
 }
 
-// poll hears once, and is false when no task is open or the link closed.
-func (l *agentLink) poll(c *peerSet) bool {
+// wake has the poll loop hear soon.
+func (l *agentLink) wake() {
+	select {
+	case l.soon <- struct{}{}:
+	default:
+	}
+}
+
+// poll hears once, and says whether there was something, and whether a task is
+// open and the link too.
+func (l *agentLink) poll(c *peerSet) (heard, open bool) {
 	l.hearing.Lock()
 	defer l.hearing.Unlock()
 	if l.polling = l.open > 0 && l.ctx.Err() == nil; l.polling {
-		l.hear(c)
+		heard = l.hear(c)
 	}
-	return l.polling
+	return heard, l.polling
 }
 
 // end hears once more, for a task that has just ended, and counts it out.
@@ -748,6 +776,7 @@ func (l *agentLink) end(c *peerSet) {
 	defer l.hearing.Unlock()
 	l.hear(c)
 	l.open--
+	l.wake()
 }
 
 // again counts the events of m anew: the loop has sent to its task.
@@ -760,8 +789,8 @@ func (l *agentLink) again(m *mirror) {
 // hear gives each event made since the last time to the call whose task it is
 // of. An error leaves the rest to the next time. The caller holds l.hearing,
 // over the polls too: they read what the server in this process keeps, and ask
-// no agent.
-func (l *agentLink) hear(c *peerSet) {
+// no agent. heard says whether there was any.
+func (l *agentLink) hear(c *peerSet) (heard bool) {
 	for i := range l.from {
 		p := &l.from[i]
 		for more := true; more; {
@@ -772,6 +801,7 @@ func (l *agentLink) hear(c *peerSet) {
 				break
 			}
 			p.Cursor, more = res.Cursor, res.HasMore
+			heard = heard || len(res.Events) > 0
 			for _, ev := range res.Events {
 				u := unheard{ev: agenttool.EventOccurrence{ID: ev.EventID, Name: ev.Name, Time: ev.Timestamp, Data: ev.Data}, until: time.Now().Add(callWait)}
 				if json.Unmarshal(ev.Data, &u.d) == nil {
@@ -787,6 +817,7 @@ func (l *agentLink) hear(c *peerSet) {
 		}
 		return m != nil || time.Now().After(u.until)
 	})
+	return heard
 }
 
 // agentEvent is the data of an event of an agent's (a2a-mcp's), with what dax

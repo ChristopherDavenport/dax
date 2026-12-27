@@ -451,9 +451,9 @@ func (h *hub) waiting(owners []string) bool {
 
 // landed runs when the task of p's conversation contextID, t, ended: a task
 // cancelled ends the loop the conversation was, with the peers it
-// created.
+// created. The session's close ends every loop itself, and waits for t.
 func (p *peer) landed(contextID string, t agenttool.Task) {
-	if t == nil {
+	if t == nil || p.c.hub.ended() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)

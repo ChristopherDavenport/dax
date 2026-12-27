@@ -131,9 +131,10 @@ func TestAnAgentsLaterAnswersAreNotReported(t *testing.T) {
 	ctx, sess, model, r, finish := held(t)
 	answer := func(n int) string { return fmt.Sprintf("answer-%02d.", n) }
 	for n := 1; n <= reports; n++ {
-		// One at a time: the inbox holds only so many.
+		// One at a time: the inbox holds only so many. Each is told once the next
+		// is made.
 		r <- answer(n)
-		waitUntil(t, "report "+answer(n), func() bool { return len(model.reported()) >= n })
+		waitUntil(t, "report "+answer(n-1), func() bool { return len(model.reported()) >= n-1 })
 	}
 	r <- answer(reports + 1)
 	r <- answer(reports + 2)
@@ -157,13 +158,14 @@ func TestAnAgentsLaterAnswersAreNotReported(t *testing.T) {
 		}
 	}
 	late := outputs(&agentturn.RunEnd{Items: came(sess.Agent().State().Transcript, 0)})
-	if n := strings.Count(late[0], "in an a2a.artifact event; agent_read shows it."); n != reports+3 {
-		t.Errorf("the result names %d artifacts, want %d:\n%s", n, reports+3, late[0])
+	// The last is in the result itself, the task having ended with it.
+	if n := strings.Count(late[0], "in an a2a.artifact event; agent_read shows it."); n != reports+2 || !strings.Contains(late[0], answer(reports+2)) {
+		t.Errorf("the result names %d artifacts, want %d and the last whole:\n%s", n, reports+2, late[0])
 	}
 }
 
-// abrupt is an agent that, for each message, makes an artifact once release
-// gives it a text, and ends in the same instant.
+// abrupt is an agent that, for each message, makes two artifacts once it is
+// given a text, and ends in the same instant.
 type abrupt chan string
 
 func (r abrupt) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q eventqueue.Queue) error {
@@ -174,8 +176,10 @@ func (r abrupt) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q ev
 	case text := <-r:
 		done := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateCompleted, nil)
 		done.Final = true
-		if err := q.Write(ctx, whole(reqCtx, text)); err != nil {
-			return err
+		for _, what := range []string{"FIRST-" + text, text} {
+			if err := q.Write(ctx, whole(reqCtx, what)); err != nil {
+				return err
+			}
 		}
 		return q.Write(ctx, done)
 	case <-ctx.Done():
@@ -185,8 +189,9 @@ func (r abrupt) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q ev
 
 func (abrupt) Cancel(context.Context, *a2asrv.RequestContext, eventqueue.Queue) error { return nil }
 
-// What an agent makes as its task ends reaches the model whichever of the two
-// the loop learns first: as an event beside the result, which only names it.
+// What an agent makes as its task ends reaches the model, whatever of it the loop
+// learns first: what it made before its last as an event beside the result, which
+// only names it, and its last in the result.
 func TestWhatAnAgentMakesAsItEndsIsNotLost(t *testing.T) {
 	const times = 8
 	r := make(abrupt)
@@ -211,19 +216,20 @@ func TestWhatAnAgentMakesAsItEndsIsNotLost(t *testing.T) {
 		if err := s.Agent().WaitForIdle(ctx); err != nil {
 			t.Fatal(err)
 		}
-		told, named := false, 0
+		told, named, last := false, 0, ""
 		for _, it := range s.Agent().State().Transcript {
-			if ev, ok := agenttool.EventOf(it); ok && strings.Contains(string(ev.Data), text) {
+			if ev, ok := agenttool.EventOf(it); ok && strings.Contains(string(ev.Data), "FIRST-"+text) {
 				told = true
 			}
 			if o, ok := it.(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.Text, "its text comes in an a2a.artifact event") {
 				named++
+				last = o.Output.Text
 			}
 		}
-		// The first result may hold the text too: a2a-mcp leaves it out once
-		// the loop has fetched any.
-		if !told || named < n {
-			t.Fatalf("time %d: told %v, and %d results name an artifact without its text", n, told, named)
+		// The first result may hold both: a2a-mcp leaves a text out once the
+		// loop has fetched any.
+		if !told || named < n || n > 0 && !strings.Contains(last, "| "+text) {
+			t.Fatalf("time %d: told %v, %d results name an artifact without its text, the last result %q", n, told, named, last)
 		}
 	}
 }
@@ -378,9 +384,9 @@ func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
 	for _, m := range regexp.MustCompile(`artifact \\"([^"\\]+)\\": its text comes in an a2a\.artifact event; agent_read shows it\.`).FindAllStringSubmatch(saw, -1) {
 		named[m[1]] = true
 	}
-	// The answer so far is an artifact too.
-	if len(named) != pieces+1 {
-		t.Errorf("the result the model reads names %d artifacts, want %d: %s", len(named), pieces+1, saw)
+	// The answer so far is an artifact too, and the last is there whole.
+	if last := fmt.Sprintf("  | piece-%02d.", pieces-1); len(named) != pieces || !strings.Contains(saw, last) {
+		t.Errorf("the result the model reads names %d artifacts, want %d and the last whole: %s", len(named), pieces, saw)
 	}
 	tools := s.Agent().Config().ResolveTools(ctx)
 	read := tools[slices.IndexFunc(tools, func(tl agenttool.Tool) bool { return tl.Name() == daxa2a.AgentReadTool })]

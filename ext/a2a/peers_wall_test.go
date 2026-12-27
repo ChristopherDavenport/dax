@@ -1,6 +1,6 @@
 package a2a_test
 
-// The executor's own check of a context ID (peer.owns), which holds whatever
+// The executor's own check of a context ID (peer.serves), which holds whatever
 // let the ID through: a created peer serves the conversations of its own name
 // and generation and no other session of the record.
 
