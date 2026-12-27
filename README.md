@@ -2866,11 +2866,12 @@ does. So shadow does not show them, not even where they matter today: under
 and nothing here tells you. In your `policy`
 
 ```json
-"ask": ["Edit(.git/**)", "Edit(*/.git/**)"]
+"ask": ["Edit(.git)", "Edit(.git/**)", "Edit(*/.git)", "Edit(*/.git/**)"]
 ```
 
 has dax ask about a write or an edit in a `.git` of the project or of any
-directory below it (`Edit` is both tools). It does **not** catch a command that
+directory below it, and of the file `.git` that a worktree or a submodule has
+(`Edit` is both tools). It does **not** catch a command that
 does the same, `cp x .git/hooks/pre-commit`: only a redirect (`> .git/...`) is
 decided as a write. Such a command is judged, and shown.
 
@@ -2884,7 +2885,9 @@ the one below shows it. `dax sessions gc sweep` removes from it what is about a
 session of which nothing is left in the session store, and about the agents made
 in that session, and says so for each; with `--dry-run` it only says what would
 go. What is about a session whose files are damaged or cannot be read stays, with
-the reason, and so does anything in the directory that no judge wrote. What a
+the reason, and so does anything in the directory that no judge wrote; and all of
+it stays when the session store lists no session at all, which is how one that
+lost them looks. What a
 running dax is writing waits for the next sweep, as does the content of the last
 hour. Delete the directory to be rid of all of it.
 

@@ -116,7 +116,16 @@ func gcShadow(ctx context.Context, w io.Writer, root string, sweep, dry bool) er
 	if sweep {
 		mode = "sweep"
 		rep, err := pruneShadow(ctx, root, judges, dry)
-		writePruned(w, rep, dry)
+		if dry {
+			fmt.Fprintln(w, "shadow: a dry run, which removes nothing. It speaks of the shadow judgements alone, not of the objects a sweep drops, and cannot tell what a running dax still holds, which a real sweep keeps")
+		}
+		if errors.Is(err, monitor.ErrNoneListed) {
+			// As when the store's sessions were lost and not deleted.
+			fmt.Fprintf(w, "shadow: the store lists no session: its judgements are kept; remove %s by hand if that is right\n", view.CleanLine(judges))
+			err = nil
+		} else {
+			writePruned(w, rep, dry)
+		}
 		if err != nil || dry {
 			return err
 		}
@@ -181,7 +190,6 @@ func writePruned(w io.Writer, rep monitor.PruneReport, dry bool) {
 	did := "removed"
 	if dry {
 		did = "would remove"
-		fmt.Fprintln(w, "shadow: a dry run, which removes nothing and speaks of the shadow judgements alone, not of the objects a sweep drops")
 	}
 	total := rep.Runs
 	for _, r := range rep.Removed {

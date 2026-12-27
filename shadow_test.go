@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -476,12 +478,20 @@ func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// A dry run changes nothing on disk, not even who may read the judges' store.
+	if err := os.Chmod(shadow.RootOf(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := onDisk(t, filepath.Dir(root))
 	sweeps("a dry run", true,
-		"shadow: a dry run, which removes nothing and speaks of the shadow judgements alone, not of the objects a sweep drops",
+		"shadow: a dry run, which removes nothing. It speaks of the shadow judgements alone, not of the objects a sweep drops, and cannot tell what a running dax still holds, which a real sweep keeps",
 		"shadow: would remove 1 of the judges' sessions about session GOES, which is gone",
 		"shadow: would remove 1 of the judges' sessions about session , made in session GOES, which is gone",
 		"shadow: would remove the notes of 1 run(s) of which every session is gone",
 		"shadow: would remove 3 of the judges' sessions in all")
+	if after := onDisk(t, filepath.Dir(root)); after != before {
+		t.Errorf("a dry run changed the disk from\n%s\nto\n%s", before, after)
+	}
 	sweeps("with one gone", false,
 		"shadow: removed 1 of the judges' sessions about session GOES, which is gone",
 		"shadow: removed 1 of the judges' sessions about session , made in session GOES, which is gone",
@@ -491,6 +501,62 @@ func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
 	if err := runShadow(t.Context(), &out, root, ""); err != nil || strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), stays) {
 		t.Errorf("listed after it: %q, %v", out.String(), err)
 	}
+
+	// With its sessions emptied the store looks as when all were deleted.
+	left, err := os.ReadDir(filepath.Join(root, "sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range left {
+		if err := os.RemoveAll(filepath.Join(root, "sessions", d.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := "shadow: the store lists no session: its judgements are kept; remove " + shadow.RootOf(root) + " by hand if that is right"
+	if s := sweep(false); !strings.HasPrefix(s, kept+"\nshadow: sweep: ") {
+		t.Errorf("with none listed: %q", s)
+	}
+	if s := sweep(true); !strings.HasSuffix(s, "\n"+kept+"\n") {
+		t.Errorf("with none listed, dry: %q", s)
+	}
+	if n := storedJudgements(t, root, stays); n != 1 {
+		t.Errorf("%d judgements are left, want 1", n)
+	}
+}
+
+// storedJudgements is how many of session id's are in the judges' store of root.
+func storedJudgements(t *testing.T, root, id string) int {
+	t.Helper()
+	store, err := cas.Open(shadow.RootOf(root), cas.WithReadOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	as, err := record.Of(t.Context(), store, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(as)
+}
+
+// onDisk is what is under dir: each name with its mode, size and time.
+func onDisk(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err == nil {
+			fmt.Fprintln(&b, path, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // Where the judges' directory is the session store by a link, no judge writes and
@@ -533,7 +599,7 @@ func TestTheReadmesAskRuleCatchesAWriteInAnyGitDirectory(t *testing.T) {
 	if err := json.Unmarshal(line[1], &ask); err != nil {
 		t.Fatal(err)
 	}
-	caught := []string{".git/hooks/a", "./.git/config", "sub/.git/hooks/b", "sub/deeper/.git/c"}
+	caught := []string{".git/hooks/a", "./.git/config", "sub/.git/hooks/b", "sub/deeper/.git/c", ".git", "mod/.git", "mod/deeper/.git"}
 	free := []string{"notes/git/d", "sub/e.git.txt"}
 	var calls [][2]string
 	for _, p := range append(slices.Clone(caught), free...) {
