@@ -339,8 +339,12 @@ func (p *passer) decide(el agenttool.Elicitor, mem agentmemory.Store, seen *seen
 		}
 		var d *agentturn.ToolDecision
 		if pol != nil {
+			// Alone, not beside the calls of its response: the pass puts each
+			// question here, before any of them runs, so none is held for it.
+			alone := info
+			alone.Batch = nil
 			var err error
-			if d, err = pol(ctx, info); err != nil {
+			if d, err = pol(ctx, alone); err != nil {
 				return nil, err
 			}
 		}

@@ -25,6 +25,8 @@ versions may break flags and the config file.
 - Changed: what you are told of an agent that could not be connected keeps the cause; the model reads one general sentence for any trouble with its card.
 - Fixed: a permission asked two or more levels of agents down was cancelled at once with nobody there, where it should wait.
 - Changed: the public API: `extension.Env` gains `ConnectMCP`, for an extension with an MCP server of its own. `ext/a2a` gains `AgentsTool`, `AgentSendTool`, `AgentReadTool`, `AgentCancelTool` and `Definition.Configured`, and loses `SendTool`, `ListTool`, `DefaultConversation`, `SpawnID`, `PeerTask`, `TaskNS`, `Remote.Relation`, `Subsession`, `Peer`, `Conversation` and `ConversationNS`. Gone too are `extension.LateDetails`, `LateDetailsOf` and their `Late...` constants, and `agents.LateResult`. `CreateTool` and `CloseTool` have the new names. dax-a2a claims the four old names as aliases, so an extension of yours may not have a tool of one.
+- Changed: the calls of an agent dax made are decided as the main agent's are. A call that needs no asking and stands before one that asks in the same response waits for the answer too, where only one after it did, and runs whatever the answer.
+- Fixed: what a PreToolUse hook of yours says beside a call (`additionalContext`) reaches the model of an agent dax made too, and the record names the hook as the one who allowed or refused that agent's call.
 - Dependencies: a2a-mcp v0.0.3 is new: A2A agents as an MCP server, with a2a-go v2.
 - Dependencies: agentturn v0.0.65 (from v0.0.64), and its module `tools/a2a` is no longer used.
 - Dependencies: agenttool, mcpclient and mcpserver v0.0.50 (from v0.0.49).

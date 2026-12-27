@@ -445,7 +445,7 @@ func (c *childAsked) get(callID string) (askedFor, bool) {
 // want of one, in the words of the tool's extension (GrantRule) or the
 // tool's bare name; nothing for any other question, an A2A caller's
 // sub-agent's among them. A session grant reaches the session's
-// sub-agents (sessionGrantFor) as it does the main agent, but for a
+// sub-agents (childPolicy) as it does the main agent, but for a
 // sub-agent that keeps its grants (extension.WithOwnGrants), whose
 // grant is its own alone.
 func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) GrantOffer {

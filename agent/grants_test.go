@@ -218,11 +218,12 @@ func (m exploring) CreateStream(ctx context.Context, req openresponses.Request, 
 }
 
 // A grant the person made for the session reaches its sub-agents' calls
-// too (#146's review, L3), in dontAsk as well; a sub-agent's call it
-// does not cover is still asked.
+// too (#146's review, L3), in every mode, those that refuse what they
+// would ask about among them; a sub-agent's call it does not cover is
+// still asked, or refused.
 func TestASessionGrantReachesTheSubagents(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"default", "dontAsk"} {
+	for _, mode := range []string{policy.ModeDefault, policy.ModeAcceptEdits, policy.ModeDontAsk, policy.ModePlan} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			model := exploring{
@@ -252,7 +253,7 @@ func TestASessionGrantReachesTheSubagents(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := 1
-			if mode == "dontAsk" {
+			if _, refuses := policy.Refuses(mode); refuses {
 				want = 0
 			}
 			if len(asked) != want || slices.ContainsFunc(asked, func(a string) bool { return strings.Contains(a, "touch a") }) {

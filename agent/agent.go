@@ -1487,10 +1487,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			// retiredRefusal is here, not ahead of the engine, so that the
 			// batch hold reads a sibling of a removed tool as refused and
 			// holds no call for a question nobody is asked; a child's
-			// calls pass it too (childPolicy's Would).
+			// calls pass it too (childPolicy).
 			agentpolicy.WithHooks(s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
 			agentpolicy.WithHooks(decide...),
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
+			agentpolicy.WithObserver(s.childVerdicts),
 		}
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
 		if h := a.hook(); h != nil {
@@ -3296,154 +3297,86 @@ func splitCommand(command string) ([]string, error) {
 	return fields, nil
 }
 
-// childPolicy decides a call of a sub-agent called name under the
-// parent's policy and the extensions' BeforeToolCall hooks (hook, nil
-// for none), folded deny over ask over allow: a block blocks it, an
-// allow lets it run (with the arguments a hook rewrote, a bash line
-// dax-coding stamped say), and a call either asks about is put to the
-// user, and runs rewritten too if they approve. With no one to ask, it
-// is refused. A policy that is off governs nothing, the child included.
+// childPolicy decides a call of a sub-agent called name by the session's
+// engine (agentpolicy's Engine.Decide), the extensions' hooks and the batch
+// hold in it as for the main agent's calls: under the sub-agent's own grant
+// scope and, but for an A2A caller's, whose conversation is not the
+// session's, under what the main conversation was granted, which answers
+// only an ask for want of a rule. With the policy off it decides nothing.
+// hook is the extensions' BeforeToolCall hooks, nil for none.
 //
 // The facts of the sub-agent's model response are held in set for the
-// decisions about its calls (connect.Set.PinBatch), so a call's
-// verdict, the hooks' rewrite and the decision about that rewrite come
-// from one reading of the response. The batch is let go before a
-// question, so a person's slow answer holds no reading open; the next
-// call of the response is read in a batch of its own.
-func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error), set *connect.Set) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+// decisions about its calls (connect.Set.PinBatch) and let go before a
+// question, so a person's slow answer holds no reading open; the next call of
+// the response is read in a batch of its own.
+func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook toolHook, set *connect.Set) toolHook {
 	return func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 		e := eng.Load()
 		if e == nil {
 			return nil, nil
 		}
 		// A sub-agent's own grants for the session, which a new message
-		// of the person's may have ended, are in force again.
+		// of the person's may have ended, are in force again: read before
+		// the session's are put beside them.
 		s.ownGrantsHeld(ctx)
-		bctx, done := set.PinBatch(ctx, info)
-		defer done() // a no-op after the done below, which comes before the question
-		v, err := e.Would(bctx, info)
+		var v agentpolicy.Verdict
+		bctx, done := set.PinBatch(context.WithValue(ctx, childVerdict{}, &v), info)
+		defer done()
+		_, peer := ctx.Value(peerKey{}).(string)
+		if !peer && s.Kit != nil {
+			bctx = agentpolicy.ContextWithInheritedScope(bctx, s.Kit.GrantScope(context.Background()))
+		}
+		d, err := e.Decide(bctx, info)
 		if err != nil {
 			return &agentturn.ToolDecision{Action: agentturn.Block, Reason: "the policy could not decide this call: " + err.Error()}, nil
 		}
-		v = s.sessionGrantFor(bctx, e, info, v)
-		s.recordVerdict(ctx, v)
-		s.childObserve(ctx, v)
-		var h *agentturn.ToolDecision
-		if hook != nil {
-			h, err = hook(bctx, info)
+		if d.Action != agentturn.Defer || d.Held {
+			return d, nil
 		}
-		done()
-		if err != nil {
-			return &agentturn.ToolDecision{Action: agentturn.Block, Reason: "a hook could not decide this call: " + err.Error()}, nil
+		// Asked for want of a rule: "yes, always" may be offered for it
+		// (QuestionOffer), granted to the conversation, or to the sub-agent
+		// alone when it keeps its grants (never to the conversation for want of
+		// a scope of its own). Never for an A2A caller's sub-agent, though an
+		// escalation asks the person. A verdict does not say that a hook asked,
+		// so the extensions' are read again.
+		wants := !peer && v.Rule == nil
+		if wants && hook != nil {
+			h, err := hook(bctx, info)
+			wants = err == nil && (h == nil || h.Action != agentturn.Defer)
 		}
-		switch {
-		case v.Action == agentturn.Block:
-			return &agentturn.ToolDecision{Action: agentturn.Block, Reason: v.Reason, By: agentpolicy.ByPolicy}, nil
-		case h != nil && h.Action == agentturn.Block:
-			return h, nil
-		case v.Action == agentturn.Defer || h != nil && h.Action == agentturn.Defer:
-			why, subject := v.Reason, v.Subject
-			if v.Action != agentturn.Defer {
-				why, subject = h.Reason, ""
+		set.Release(bctx)
+		if a := (askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}); wants {
+			if extension.OwnGrants(ctx) {
+				a.scope = agentpolicy.GrantScopeFromContext(ctx)
 			}
-			// Where the call acts, as this sub-agent sees it, goes before
-			// the reason; only here is the sub-agent's place on ctx.
-			asks := childAsks(name, inWorkspace(s.actsIn(info.Call.Name), why))
-			if s.spaces != nil {
-				s.spaces.remember(info.Call.CallID, asks)
+			if a.scope != "" || !extension.OwnGrants(ctx) {
+				s.childAsked.add(info.Call.CallID, a)
 			}
-			var args json.RawMessage
-			if h != nil {
-				args = h.Args
-			}
-			set.Release(bctx)
-			if _, peer := ctx.Value(peerKey{}).(string); !peer && v.Action == agentturn.Defer && v.Rule == nil && (h == nil || h.Action != agentturn.Defer) {
-				// Asked for want of a rule: "yes, always" may be
-				// offered for it (QuestionOffer), granted to the
-				// conversation, or to the sub-agent alone when it
-				// keeps its grants (never to the conversation for
-				// want of a scope of its own). Never for an A2A
-				// caller's sub-agent, whose conversation is not the
-				// session's, though an escalation asks the person.
-				a := askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}
-				if extension.OwnGrants(ctx) {
-					a.scope = agentpolicy.GrantScopeFromContext(ctx)
-				}
-				if a.scope != "" || !extension.OwnGrants(ctx) {
-					s.childAsked.add(info.Call.CallID, a)
-				}
-			}
-			// The deferral stands, and whoever runs the sub-agent puts
-			// it (a created peer's task, dax-memory's pass with
-			// agentturn.Ask): the question the fronts show is this
-			// reason (elicit), and with nobody to ask the sub-agent
-			// ends input-required.
-			// A decline is told in dax's words, as a person's refusal
-			// of the main agent's call is (Refusal), and what the
-			// answerer said follows them (agentturn.Ask, #304).
-			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: asks, Subject: subject, Args: args, By: agentpolicy.ByPolicy,
-				DeclineText: childDeclined(why)}, nil
 		}
-		// The verdict is returned rather than left implicit, so the
-		// sub-agent's session records a decision for each call, as the
-		// main agent's does through the engine's observer.
-		d := &agentturn.ToolDecision{Action: agentturn.Allow, Reason: v.Reason, By: agentpolicy.ByPolicy}
-		if h != nil && h.Args != nil {
-			d.Args = h.Args
+		// The deferral stands, and whoever runs the sub-agent puts it (a made
+		// agent's task, dax-memory's pass with agentturn.Ask): the question the
+		// fronts show is this reason, where the call acts, as this sub-agent
+		// sees it, before the policy's. A decline is told in dax's words, as a
+		// person's refusal of the main agent's call is (Refusal).
+		d.DeclineText = childDeclined(d.Reason)
+		d.Reason = childAsks(name, inWorkspace(s.actsIn(info.Call.Name), d.Reason))
+		if s.spaces != nil {
+			s.spaces.remember(info.Call.CallID, d.Reason)
 		}
 		return d, nil
 	}
 }
 
-// sessionGrantFor is v, a child's verdict under its own grant scope, or
-// the verdict under its session's scope when a grant in force there
-// allows the call: a child, a sub-agent, inherits what the
-// main conversation was granted, the person's grant for the session
-// ("a", policy.SourceSession) and the tools of a skill the main agent
-// read, for as long as the main conversation holds it. It applies only
-// where v asks for want of a rule, or is dontAsk's refusal of such a
-// call, so no ask or deny rule is passed over; and a rule that allows
-// under the session's scope where none did under the child's is a
-// granted set's, the rules of the policy itself being the same in both.
-// What a child is granted of its own stays its own. It never applies to
-// an A2A caller's sub-agent, whose conversation is not the session's.
-func (s *Session) sessionGrantFor(ctx context.Context, e *agentpolicy.Engine, info agentturn.ToolCallInfo, v agentpolicy.Verdict) agentpolicy.Verdict {
-	if _, peer := ctx.Value(peerKey{}).(string); peer || s.Kit == nil {
-		return v
-	}
-	asks := v.Action == agentturn.Defer && v.Rule == nil
-	refused := v.Action == agentturn.Block && (v.Reason == policy.DontAskNote || v.Reason == policy.PlanNote)
-	if !asks && !refused {
-		return v
-	}
-	scope := s.Kit.GrantScope(context.Background())
-	if scope == agentpolicy.GrantScopeFromContext(ctx) {
-		return v
-	}
-	g, err := e.Would(agentpolicy.ContextWithGrantScope(ctx, scope), info)
-	if err != nil || g.Action != agentturn.Allow || g.Rule == nil {
-		return v
-	}
-	return g
-}
+// childVerdict is the context key of where childPolicy is handed its verdict.
+type childVerdict struct{}
 
-// recordVerdict writes a sub-agent's verdict to its run's session under
-// agentpolicy.VerdictNS, as the kit does for each of the main agent's
-// engine verdicts: the rule, the reason and the part of the call it was
-// about (its Subject) are on the record beside the call's decision,
-// which keeps the policy's reason as it gave it. The engine's Would
-// observes nothing, so the hook writes it. A write that fails is lost,
-// as an observer's is.
-func (s *Session) recordVerdict(ctx context.Context, v agentpolicy.Verdict) {
-	rec := agentkit.RecorderFromContext(ctx)
-	if rec == nil {
-		rec = s.Kit.Recorder()
+// childVerdicts is the engine's observer of the sub-agents' calls: childPolicy
+// has the verdict, a nested call's too, and childConsent what allowed it.
+func (s *Session) childVerdicts(ctx context.Context, v agentpolicy.Verdict) {
+	if out, ok := ctx.Value(childVerdict{}).(*agentpolicy.Verdict); ok {
+		*out = v
+		s.childObserve(ctx, v)
 	}
-	if rec == nil {
-		return
-	}
-	ns, data := v.Record()
-	_, _ = rec.Annotate(ctx, ns, json.RawMessage(data))
 }
 
 // childAsks is the question a sub-agent's deferred call puts, as the
