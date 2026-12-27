@@ -23,6 +23,7 @@ func (c bareControl) Agent() *agentturn.Agent { return c.ag }
 // A one-shot run does not wait forever on input queued with nothing to
 // take it: a delivery starts no run, so awaitTasks returns once it has
 // stayed queued, leaving it on the record for a resume.
+// Serial: it bounds how long awaitTasks takes.
 func TestAwaitTasksReturnsOnInputNoRunWillTake(t *testing.T) {
 	a := agentturn.New(agentturn.Config{Model: &echo.Adapter{}})
 	if err := a.Redeliver(context.Background(), openresponses.UserText("a process exited")); err != nil {
@@ -61,6 +62,7 @@ func (e slowEnd) State(context.Context) (agenttool.TaskState, error) {
 // A task's result still on its way when the task has left the agent's list
 // is waited for, with the run it starts.
 func TestAwaitTasksWaitsForAResultOnItsWay(t *testing.T) {
+	t.Parallel()
 	model := &flow{steps: []flowStep{{name: "slow", args: `{}`}}}
 	done := make(chan struct{})
 	close(done)
@@ -92,6 +94,8 @@ func TestAwaitTasksWaitsForAResultOnItsWay(t *testing.T) {
 // A run a late result started that ends asking is answered once the agent is
 // idle: its end is told first, and an answer there at once (piped input) was
 // refused with ErrRunning.
+// Serial: the run stays going 200 ms after its end is told, within which
+// awaitTasks has to look.
 func TestAwaitTasksAsksOnceTheRunIsOver(t *testing.T) {
 	model := &flow{steps: []flowStep{{name: "slow", args: `{}`}, {name: "ask", args: `{}`, after: "the late answer"}}}
 	done := make(chan struct{})

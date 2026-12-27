@@ -26,6 +26,7 @@ import (
 // $? knows what happened (#138): 0 done, 1 an error, and one each for
 // stopped, input required and aborted.
 func TestExitStatusOfARunsEnd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		reason agentturn.Reason
 		want   int
@@ -99,6 +100,7 @@ func runEndOf(t *testing.T, sess *agent.Session) *agentsession.RunEntry {
 
 // --timeout ends the run aborted, its cause the timeout, on the record
 // and in the exit status; a run that finishes in time exits 0.
+// Serial: the run has to be going within the short timeout.
 func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
 	t.Cleanup(g.let)
@@ -131,6 +133,7 @@ func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
 // --result writes the run's end and usage as JSON, matching the record,
 // and the run then exits 0 however it ended, for a harness that counts
 // any other status as its own failure.
+// Serial: the run has to be going within the short timeout.
 func TestPrintResultMatchesTheRecord(t *testing.T) {
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
 	t.Cleanup(g.let)
@@ -171,6 +174,7 @@ func TestPrintResultMatchesTheRecord(t *testing.T) {
 
 // --timeout, --result, --trajectory and --snapshot are -p's.
 func TestTimeoutAndResultGoWithPrint(t *testing.T) {
+	t.Parallel()
 	for _, flag := range [][]string{{"--timeout", "1m"}, {"--result", "r.json"}, {"--trajectory", "t.json"}, {"--snapshot=false"}} {
 		err := run(t.Context(), append(flag, "--sessions", ""), program{name: "dax", version: "test"})
 		name, _, _ := strings.Cut(flag[0], "=")
@@ -206,6 +210,7 @@ func sharedSession(t *testing.T, root string, streamer openresponses.Streamer) *
 // and --trajectory writes that session as ATIF with a delegated child
 // embedded: two runs sharing one store each find their own (#140).
 func TestPrintNamesItsSessionAndWritesItsTrajectory(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	for i := range 2 {
 		m := &steps{parent: askPeer("say hi")}
@@ -244,6 +249,7 @@ func TestPrintNamesItsSessionAndWritesItsTrajectory(t *testing.T) {
 
 // --timeout bounds a run that waits on standard input for an answer: a
 // harness that leaves stdin open does not hang past the deadline (#138).
+// Serial: the run has to be going within the short timeout.
 func TestPrintTimeoutEndsAWaitOnStdin(t *testing.T) {
 	sess, _ := sessionOver(t, &steps{parent: [][2]string{{"bash", `{"command":"touch ASKED"}`}}})
 	pr, pw := io.Pipe()

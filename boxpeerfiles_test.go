@@ -17,6 +17,7 @@ import (
 // the box server's relay, a link refused there too, and not the directory's of
 // the same name, though it was given read too.
 func TestAPeerInAMadeWorkspaceSendsItsFiles(t *testing.T) {
+	t.Parallel()
 	r := newSpacesRig(t, false, func(o *agent.Options) {
 		o.Policy.User = policy.Rules{Deny: []string{"read(secret.txt)"}}
 		o.TakesImages = func(context.Context, string) bool { return true }

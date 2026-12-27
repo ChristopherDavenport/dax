@@ -6,6 +6,7 @@ import "testing"
 // set subagent_model, even to the main model, or the provider has one
 // of its own; only the bare fall-back to the main model means none.
 func TestTheSubagentDefaultIsWhatTheUserSet(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, main, sub, source, want string
 	}{

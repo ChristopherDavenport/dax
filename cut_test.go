@@ -69,6 +69,7 @@ func geminiCut(t *testing.T, requests *atomic.Int32) openresponses.Streamer {
 // it had, and Gemini's CONTINUATION with no token, which used to fail
 // the run with model_error (openresponses providers v0.0.22).
 func TestPrintSaysAProvidersCut(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		streamer func(*testing.T, *atomic.Int32) openresponses.Streamer

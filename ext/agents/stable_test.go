@@ -108,6 +108,7 @@ func (m *stableModel) late() []string {
 // first request it was made for: the parent's next request and a request
 // after a resume send the same bytes.
 func TestALateOutputIsSentTheSameBytesEveryTime(t *testing.T) {
+	t.Parallel()
 	m := &stableModel{gate: make(chan struct{})}
 	o := withPeers(t, m, &agents.Options{Model: "flash"})
 	o.Extensions = append(o.Extensions, tasks.New())

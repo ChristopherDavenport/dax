@@ -83,6 +83,7 @@ func (m *busy) told() (first, requests int) {
 // A side unit that reaches its last turn is told so and answers with
 // what it has; one that calls a tool all the same stops with max_turns.
 func TestASideUnitOutOfTurnsIsToldToAnswer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		turns int
@@ -93,6 +94,7 @@ func TestASideUnitOutOfTurnsIsToldToAnswer(t *testing.T) {
 		{name: "calls a tool anyway and stops", turns: 100, want: "stopped (max_turns) without a final answer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			model := &busy{parent: scripted{calls: sideCalls("look around")}, heed: tc.heed}
 			o := withPeers(t, model, &agents.Options{})
 			o.Policy = &policy.Settings{Builtin: true, Fallback: "allow"}

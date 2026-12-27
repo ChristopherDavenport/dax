@@ -17,6 +17,7 @@ import (
 // settings, and the old one is closed; whoever closes the session at
 // the end is told of the new one.
 func TestTheREPLMovesToANewSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sess, _ := printSession(t, ctx, &steps{})
 	pr, pw := io.Pipe()
@@ -57,6 +58,7 @@ func TestTheREPLMovesToANewSession(t *testing.T) {
 // /new and /clear wait for the run, take no argument, and are refused
 // over dax attach, whose views all act on the one served conversation.
 func TestNewIsRefusedWhereItCannotMove(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fc := &fakeControls{}
 	for _, tc := range []struct {
@@ -79,6 +81,7 @@ func TestNewIsRefusedWhereItCannotMove(t *testing.T) {
 // In the terminal client, /new ends the client over the old session
 // with the new one to move to, which Run enters the client again over.
 func TestTheTUIsNewEndsTheClientWithTheSessionToMoveTo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sess, _ := printSession(t, ctx, &steps{})
 	cctx, leave := context.WithCancel(ctx)

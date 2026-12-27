@@ -233,6 +233,7 @@ func decisions(sess *agentsession.Session) []string {
 // principal, the session is listed with the project's, a second message
 // continues it, and nothing of it is written into the served session.
 func TestAnA2AConversationIsASessionOfItsOwn(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{}, policy.Rules{}, false)
 	alice := s.client(aliceToken)
 	for _, text := range []string{"hello", "and again"} {
@@ -279,6 +280,7 @@ func TestAnA2AConversationIsASessionOfItsOwn(t *testing.T) {
 // which the control and the store take, is not one. No cross-origin
 // header lets a page in a browser read the card.
 func TestA2ANeedsAToken(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{}, policy.Rules{}, false)
 	cardURL := s.url + a2asrv.WellKnownAgentCardPath
 	for _, tc := range []struct{ name, token string }{{"no token", ""}, {"a wrong token", "not-a-token"}, {"serve's token", serveTok}} {
@@ -346,6 +348,7 @@ func TestA2ANeedsAToken(t *testing.T) {
 // store; and serve's token does not reach A2A. Each token is in a file
 // of its own that only the user can read.
 func TestTheA2ATokenReachesOnlyA2A(t *testing.T) {
+	t.Parallel()
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	a2aToken := s.a2aToken()
 	if a2aToken == s.token {
@@ -390,6 +393,7 @@ func TestTheA2ATokenReachesOnlyA2A(t *testing.T) {
 // TLS; without it, served over TLS, the card names https at the origin
 // reached.
 func TestTheCardNamesWhereServeIsReached(t *testing.T) {
+	t.Parallel()
 	behind := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) {
 		f.a2a, f.a2aDir, f.a2aURL = true, t.TempDir(), "https://agent.example/dax/"
 	})
@@ -418,6 +422,7 @@ func TestTheCardNamesWhereServeIsReached(t *testing.T) {
 // --a2a-url is https, or http to loopback, with a host and nothing a
 // URL could hide in.
 func TestTheA2AURLIsChecked(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		url string
 		ok  bool
@@ -476,6 +481,7 @@ func tunnel(t *testing.T, addr string) string {
 // The owners are kept with the conversations, so a restart keeps them,
 // and the conversation's creator continues it in the same session.
 func TestAnA2AConversationIsItsCreatorsAcrossARestart(t *testing.T) {
+	t.Parallel()
 	rig := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
 	dir := t.TempDir()
 	s := serveA2A(t, rig, false, dir)
@@ -567,6 +573,7 @@ func (v *answeringView) questions() []string {
 // whoever attaches, never allowed. Either way the conversation's session
 // records it, and the served session holds none of it.
 func TestAPolicyQuestionInAnA2AConversationIsTheServedSessions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		answer  agenttool.Action // "" is no view attached
@@ -613,6 +620,7 @@ func TestAPolicyQuestionInAnA2AConversationIsTheServedSessions(t *testing.T) {
 // The context ID a caller chose is quoted in the question a view is
 // shown, so it cannot pass for the call asked about.
 func TestAQuestionQuotesTheCallersContextID(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, false)
 	v := &answeringView{}
 	v.attach(t, s.rig.sess, agenttool.ActionDecline)
@@ -632,6 +640,7 @@ func TestAQuestionQuotesTheCallersContextID(t *testing.T) {
 // while it waits leaves nobody to answer, so the call is refused then,
 // never allowed, and the record says so.
 func TestAnA2AQuestionNeedsAnAttachedView(t *testing.T) {
+	t.Parallel()
 	t.Run("a view attached over the wire answers", func(t *testing.T) {
 		s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, false)
 		ctl, err := control.Dial(t.Context(), s.url+controlPrefix, control.WithHTTPClient(bearerClient(t, s.url, serveTok)))
@@ -719,6 +728,7 @@ func TestAnA2AQuestionNeedsAnAttachedView(t *testing.T) {
 // caller; with no view attached it is refused at once and the sub-agent
 // told so.
 func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		escalate, view bool
@@ -778,6 +788,7 @@ func TestASubagentsQuestionInAnA2AConversationNeedsAView(t *testing.T) {
 // last view has been gone for the grace: the call does not run, and the
 // message to the sub-agent ends naming it.
 func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
+	t.Parallel()
 	for _, escalate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("escalate %v", escalate), func(t *testing.T) {
 			m := &lastRead{Streamer: &steps{
@@ -831,6 +842,7 @@ func TestASubagentsQuestionIsRefusedOnceTheViewsAreGone(t *testing.T) {
 // waiting, and its answer decides the call; and a reply that comes
 // first stands though the last view then detaches.
 func TestAWaitingA2AQuestionOutlivesAReconnect(t *testing.T) {
+	t.Parallel()
 	rig := startRig(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, func(o *agent.Options) { o.ViewGrace = 10 * time.Second }, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
 	first := &answeringView{}
@@ -891,6 +903,7 @@ func (b byPrompt) CreateStream(ctx context.Context, req openresponses.Request, s
 // another conversation while it lasts, nor one in the conversation's
 // next task.
 func TestASkillGrantLastsForItsTask(t *testing.T) {
+	t.Parallel()
 	model := byPrompt{
 		"greet": {parent: [][2]string{{"skill", `{"name":"greet"}`}, {"bash", `{"command":"echo hello"}`}, {"write", `{"path":"W","content":"x"}`}}},
 		"echo":  {parent: [][2]string{{"bash", `{"command":"echo hello"}`}}},
@@ -987,6 +1000,7 @@ func TestASkillGrantLastsForItsTask(t *testing.T) {
 // Two conversations at once run side by side, each recorded in a
 // session of its own.
 func TestTwoA2AConversationsAtOnce(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{}, policy.Rules{}, false)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
@@ -1023,6 +1037,7 @@ func TestTwoA2AConversationsAtOnce(t *testing.T) {
 // is refused while the first holds it, and takes it once it lets go.
 // What a write cut short left is swept when the store opens.
 func TestTheConversationsDirectoryIsOneServes(t *testing.T) {
+	t.Parallel()
 	rig := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
 	dir := t.TempDir()
 	first, err := newA2APeers(rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}, stop: t.Context()})
@@ -1052,6 +1067,7 @@ func TestTheConversationsDirectoryIsOneServes(t *testing.T) {
 // with one root, two containers say, are two, and so are two projects
 // served on one image.
 func TestTheConversationsDirectoryIsKeyedByStoreAndWorkspace(t *testing.T) {
+	t.Parallel()
 	local := workspace.Descriptor{Kind: workspace.KindLocal, Root: "/work"}
 	a := workspace.Descriptor{Kind: workspace.KindContainer, Ref: "image-a", Root: "/workspace"}
 	b := workspace.Descriptor{Kind: workspace.KindContainer, Ref: "image-b", Root: "/workspace"}
@@ -1100,6 +1116,7 @@ func TestServeRefusesAnA2ATokenThatIsServes(t *testing.T) {
 // Only a lock another holds is another dax serve's: any other error,
 // as a file system without locks gives, is said as itself.
 func TestALockErrorIsSaidAsItIs(t *testing.T) {
+	t.Parallel()
 	if err := lockError("/d", lockResult(syscall.EWOULDBLOCK)); !strings.Contains(err.Error(), "another dax serve --a2a keeps its conversations in /d") {
 		t.Errorf("a held lock: %v", err)
 	}
@@ -1113,6 +1130,7 @@ func TestALockErrorIsSaidAsItIs(t *testing.T) {
 // then lets go of the directory: a request after it is refused, nothing
 // is written to the directory after it, and another serve may take it.
 func TestClosingStopsA2AWorkBeforeLettingGo(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, false)
 	v := &answeringView{}
 	v.attach(t, s.rig.sess, "")
@@ -1157,6 +1175,7 @@ func TestClosingStopsA2AWorkBeforeLettingGo(t *testing.T) {
 // A call the policy asked about with no rewrite is kept as it was, and
 // read back so: "Args": null is no rewrite, not arguments of null.
 func TestAnEscalatedCallReadsBackAsKept(t *testing.T) {
+	t.Parallel()
 	store, err := openA2AStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1184,6 +1203,7 @@ func TestAnEscalatedCallReadsBackAsKept(t *testing.T) {
 // until the caller gives the task up: the call is then refused, never
 // allowed, and the record says it was asked.
 func TestAnUnansweredQuestionWaitsUntilTheCallerGivesUp(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, false)
 	v := &answeringView{}
 	v.attach(t, s.rig.sess, "")
@@ -1235,6 +1255,7 @@ func TestAnUnansweredQuestionWaitsUntilTheCallerGivesUp(t *testing.T) {
 // the task waits for input with the call and the policy's reason, and
 // the caller's approval, under its principal, runs it or refuses it.
 func TestAnEscalatedQuestionGoesToTheCaller(t *testing.T) {
+	t.Parallel()
 	for _, approve := range []bool{true, false} {
 		t.Run(map[bool]string{true: "approved", false: "refused"}[approve], func(t *testing.T) {
 			s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, true)
@@ -1294,6 +1315,7 @@ func TestAnEscalatedQuestionGoesToTheCaller(t *testing.T) {
 // caller's principal, the conversation keeps no unanswered call and
 // waits on no task, and its next message starts clean.
 func TestACanceledEscalationIsSettled(t *testing.T) {
+	t.Parallel()
 	s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch PEER"}`}}}, policy.Rules{}, true)
 	alice := s.client(aliceToken)
 	task, err := send(t, alice, say("c1", "make it"))
@@ -1362,6 +1384,7 @@ func TestACanceledEscalationIsSettled(t *testing.T) {
 // Without --a2a dax serve mounts no A2A; with it, the endpoint is
 // and the card are behind the A2A token.
 func TestServeMountsA2AOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	get := func(t *testing.T, url, token string) int {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, url, nil)
@@ -1631,6 +1654,7 @@ func TestAnEscalatedCallNobodyAnswersEndsTheCallNamingIt(t *testing.T) {
 // at the first run's end and the late result started a run on an agent
 // nobody held.
 func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
+	t.Parallel()
 	// The command ends a while after the turn that started it has, however
 	// long that turn took.
 	m := &backgroundThenEnd{command: "while [ ! -e ended ]; do sleep 0.05; done; sleep 1.5; echo DONE-P"}
@@ -1688,6 +1712,8 @@ func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
 // the agent reads it before its next answer, and the task goes on to
 // its end. Before, the message was refused as the conversation's task
 // in flight.
+// Serial: the message has the 3 seconds of the command to arrive in, which load
+// could use up.
 func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 	m := &backgroundThenEnd{command: "sleep 3; echo DONE-P"}
 	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
@@ -1860,6 +1886,7 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 // served agent's last answer still arrives as the call's late result. A
 // task that ended while the session was closed is found too, and gives
 // its answer.
+// Serial: it sets BUILDER_TOKEN.
 func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 	for _, c := range []struct {
 		name  string

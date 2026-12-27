@@ -67,6 +67,7 @@ func (s withCategory) Send(ev openresponses.StreamEvent) error {
 // (#206), and so does an answer its provider ended incomplete with no
 // reason (agentturn v0.0.41).
 func TestPrintSaysARefusalAndACut(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		reason  openresponses.IncompleteReason
 		status  int
@@ -119,6 +120,7 @@ func TestPrintSaysARefusalAndACut(t *testing.T) {
 // The REPL prints a refusal's text and category, and ends the run's
 // line refused (#206).
 func TestTheREPLPrintsARefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sess, _ := sessionOver(t, stoppedShort{reason: openresponses.IncompleteReasonContentFilter})
 	pr, pw := io.Pipe()
@@ -141,6 +143,7 @@ func TestTheREPLPrintsARefusal(t *testing.T) {
 // refusal, and one whose answer the output limit cut with max_tokens
 // (#206).
 func TestACPSaysARefusalAndACut(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		reason openresponses.IncompleteReason
 		want   string

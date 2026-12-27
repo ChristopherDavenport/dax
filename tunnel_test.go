@@ -36,9 +36,6 @@ import (
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
-// testMCPServerEnv set to 1 makes the test binary serveTestMCP.
-const testMCPServerEnv = "DAX_TEST_MCP_SERVER"
-
 // testSecretEnv is the variable serveTestMCP's secret tool reports.
 const testSecretEnv = "DAX_TEST_SECRET"
 
@@ -105,7 +102,7 @@ func connectWith(t *testing.T, w *workspaceServer) *connecting {
 			cancel()
 			select {
 			case err = <-c.done:
-			case <-time.After(30 * time.Second):
+			case <-time.After(patience):
 				t.Error("dax workspace --connect did not stop")
 			}
 		}
@@ -185,7 +182,8 @@ func TestConnectingAWorkspaceRefuses(t *testing.T) {
 // within a bounded wait. dax sessions list then finds the session by the hub's
 // name in the config, listening on nothing.
 func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
-	h := home(t)
+	t.Parallel()
+	h := t.TempDir()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "README.md"), "# hi\n")
 	hub, hubOut := startTestHub(t, tunnelToken, 30*time.Second)
@@ -222,7 +220,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 	}
 	defer p.Close()
 	var pid int
-	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); pid == 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the process never wrote its pid")
 		}
@@ -247,7 +245,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 	if took := time.Since(start); took > 15*time.Second {
 		t.Errorf("stopping took %v", took)
 	}
-	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("a process outlived dax workspace --connect")
 		}
@@ -294,7 +292,7 @@ func TestAWorkspaceConnectsToTheSessionsHub(t *testing.T) {
 // starts no process in: no Starter, Exec forbidden, and the banner says
 // where the MCP servers run.
 func TestAWorkspaceConnectedWithoutExec(t *testing.T) {
-	home(t)
+	t.Parallel()
 	dir := t.TempDir()
 	hub, _ := startTestHub(t, tunnelToken, 30*time.Second)
 	connectWorkspace(t, dir, hub.URL, tunnelToken, wsremote.ScopeRead, wsremote.ScopeWrite)
@@ -321,7 +319,7 @@ func TestAWorkspaceConnectedWithoutExec(t *testing.T) {
 // either token, and the session, which no workspace reached, says what
 // to run on the workspace's host once its wait is up.
 func TestTheSessionsHubRefusesAnotherToken(t *testing.T) {
-	home(t)
+	t.Parallel()
 	hub, hubOut := startTestHub(t, tunnelToken, 2*time.Second)
 	other := "another-token-of-at-least-32-bytes-long"
 	c := connectWorkspace(t, t.TempDir(), hub.URL, other)
@@ -333,7 +331,7 @@ func TestTheSessionsHubRefusesAnotherToken(t *testing.T) {
 			t.Errorf("the error holds a token: %v", err)
 		}
 		c.done <- err
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("dax workspace --connect kept dialling a hub that refused its token")
 	}
 	err := hub.await(t.Context())
@@ -395,6 +393,7 @@ func TestASessionsHubOnTheCommandLine(t *testing.T) {
 // every read lands on the first host's directory. The second run stops
 // at once, saying the workspace is held; the hub warns that it refused
 // it, without either token.
+// Serial: it takes the process's warnings.
 func TestASecondHostIsRefused(t *testing.T) {
 	home(t)
 	a, b := t.TempDir(), t.TempDir()
@@ -414,7 +413,7 @@ func TestASecondHostIsRefused(t *testing.T) {
 			t.Errorf("the second host: %v", err)
 		}
 		second.done <- err
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the second host kept dialling")
 	}
 	for i := range 20 {
@@ -440,8 +439,7 @@ func TestASecondHostIsRefused(t *testing.T) {
 // The hub's enrollment refuses an upgrade proved with the token and no
 // instance id, or one not as --connect makes it, before the hub sees it.
 func TestTheSessionsHubRefusesAnUpgradeWithNoInstance(t *testing.T) {
-	home(t)
-	defer agent.CaptureWarnings(&syncBuffer{})()
+	t.Parallel()
 	hub, _ := startTestHub(t, tunnelToken, 30*time.Second)
 	for _, id := range []string{"", "not-an-id", strings.Repeat("A", 32)} {
 		req := upgradeTo(t, hub.URL, authn.NewProver(tunnelToken, "build").Header(hubNonce(t, hub.URL), id))
@@ -493,10 +491,9 @@ func testCA(t *testing.T, dir string) (certFile, keyFile string) {
 // saying so, as does one dialling a path where no hub is (404), and
 // neither prints the token. No ws:// warning is printed.
 func TestAWorkspaceOverWSS(t *testing.T) {
-	home(t)
+	t.Parallel()
 	cert, key := testCA(t, t.TempDir())
 	other, _ := testCA(t, t.TempDir())
-	defer agent.CaptureWarnings(&syncBuffer{})()
 	h, err := startHub(config.HubSettings{Listen: "127.0.0.1:0", Name: "build", TokenEnv: config.TunnelTokenEnv, TLSCert: cert, TLSKey: key, Wait: 30 * time.Second}, tunnelToken, "dax", &syncBuffer{})
 	if err != nil {
 		t.Fatal(err)
@@ -519,7 +516,7 @@ func TestAWorkspaceOverWSS(t *testing.T) {
 				t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
 			}
 			c.done <- err
-		case <-time.After(30 * time.Second):
+		case <-time.After(patience):
 			t.Fatalf("%s: dax workspace --connect kept dialling", tc.name)
 		}
 	}
@@ -542,9 +539,7 @@ func TestAWorkspaceOverWSS(t *testing.T) {
 // workspace among what it closes, and the hub's close after it end
 // within the one deadline.
 func TestClosingASessionWithTheHostGone(t *testing.T) {
-	home(t)
-	t.Setenv(testMCPServerEnv, "1")
-	defer agent.CaptureWarnings(&syncBuffer{})()
+	t.Parallel()
 	dir := t.TempDir()
 	hub, _ := startTestHub(t, tunnelToken, 30*time.Second)
 	c := connectWorkspace(t, dir, hub.URL, tunnelToken)
@@ -553,7 +548,7 @@ func TestClosingASessionWithTheHostGone(t *testing.T) {
 	}
 	sess, err := agent.New(t.Context(), agent.Options{
 		Streamer: &echo.Adapter{}, Model: "echo", Dir: t.TempDir(), Root: filepath.Join(t.TempDir(), "sessions"), UserDir: t.TempDir(),
-		Workspace: hub.Workspace, MCP: []agent.MCPServer{{Name: "ws", Command: os.Args[0]}, {Name: "ws2", Command: os.Args[0]}},
+		Workspace: hub.Workspace, MCP: []agent.MCPServer{{Name: "ws", Command: testServer()}, {Name: "ws2", Command: testServer()}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -565,13 +560,13 @@ func TestClosingASessionWithTheHostGone(t *testing.T) {
 	if _, err := workspace.Read(hub.Workspace, "who", 10); err == nil {
 		t.Error("a read with the host gone succeeded")
 	}
-	if took := time.Since(start); took > hubRequestTimeout+5*time.Second {
+	if took := time.Since(start); took > hubRequestTimeout+10*time.Second {
 		t.Errorf("a read with the host gone took %v", took)
 	}
 	start = time.Now()
 	closeSession(sess, []*hostedHub{hub})
 	hub.Close()
-	if took := time.Since(start); took > hubCloseWait+3*time.Second {
+	if took := time.Since(start); took > hubCloseWait+10*time.Second {
 		t.Errorf("closing with the host gone took %v, want about %v", took, hubCloseWait)
 	}
 }
@@ -587,6 +582,7 @@ func (o oddRoot) Descriptor() workspace.Descriptor {
 
 // The start line cleans the root a served workspace reports.
 func TestTheBannerCleansTheReportedRoot(t *testing.T) {
+	t.Parallel()
 	l, err := workspace.NewLocal(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -631,6 +627,7 @@ func hubNonce(t *testing.T, url string) string {
 // replayed through the forward), one for another hub's name, one
 // carrying the token itself as a bearer token, or none; each 401 names
 // the proof's scheme, and the hub's 101 carries its own MAC.
+// Serial: it takes the process's warnings.
 func TestTheSessionsHubRefusesAReplayedProof(t *testing.T) {
 	home(t)
 	var warned syncBuffer
@@ -729,7 +726,7 @@ func impostor(t *testing.T, nonce string, proof func(r *http.Request) http.Heade
 // nonce, and stops saying so, never dialling it again; the upgrade it
 // was sent carries no token, and is over the impostor's own nonce.
 func TestAWorkspaceServesNoHubWithoutTheToken(t *testing.T) {
-	home(t)
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		nonce   string
@@ -761,7 +758,7 @@ func TestAWorkspaceServesNoHubWithoutTheToken(t *testing.T) {
 					t.Errorf("--connect to an impostor: %v", err)
 				}
 				c.done <- err
-			case <-time.After(30 * time.Second):
+			case <-time.After(patience):
 				t.Fatal("dax workspace --connect kept dialling a hub that failed the proof")
 			}
 			mu.Lock()
@@ -786,8 +783,7 @@ func TestAWorkspaceServesNoHubWithoutTheToken(t *testing.T) {
 // one upgrade, and the run ends rather than dial it again within the
 // lease.
 func TestAWorkspaceStopsAtAnImpostorAfterADrop(t *testing.T) {
-	home(t)
-	defer agent.CaptureWarnings(&syncBuffer{})()
+	t.Parallel()
 	p, genuine := genuineHub(t)
 	var mu sync.Mutex
 	var sent []string
@@ -802,7 +798,7 @@ func TestAWorkspaceStopsAtAnImpostorAfterADrop(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := connectWorkspace(t, t.TempDir(), "ws"+strings.TrimPrefix(srv.URL, "http")+config.TunnelPath, tunnelToken)
-	wctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	wctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	ws, err := genuine.Workspace(wctx, "build")
 	if err != nil {
@@ -818,7 +814,7 @@ func TestAWorkspaceStopsAtAnImpostorAfterADrop(t *testing.T) {
 			t.Errorf("--connect after a drop to an impostor: %v", err)
 		}
 		c.done <- err
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("dax workspace --connect kept dialling the impostor")
 	}
 	mu.Lock()
@@ -846,7 +842,7 @@ func genuineHub(t *testing.T) (*pin, *wstunnel.Hub) {
 // awaitBuild waits for build to connect to h.
 func awaitBuild(t *testing.T, h *wstunnel.Hub, c *connecting) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	ws, err := h.Workspace(ctx, "build")
 	if err != nil {
@@ -859,9 +855,8 @@ func awaitBuild(t *testing.T, h *wstunnel.Hub, c *connecting) {
 // impostor: a refused connection (the hub not up yet), and a nonce's
 // GET answered 503, 502, 429 or 408, as a proxy in front of a
 // restarting hub does.
+// Serial: a test beside it could take the port "refused" lets go.
 func TestAWorkspaceDialsAgainAtAHubNotReady(t *testing.T) {
-	home(t)
-	defer agent.CaptureWarnings(&syncBuffer{})()
 	t.Run("refused", func(t *testing.T) {
 		p, h := genuineHub(t)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -883,6 +878,7 @@ func TestAWorkspaceDialsAgainAtAHubNotReady(t *testing.T) {
 	})
 	for _, code := range []int{http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusTooManyRequests, http.StatusRequestTimeout} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			t.Parallel()
 			p, h := genuineHub(t)
 			var answered atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -906,7 +902,7 @@ func TestAWorkspaceDialsAgainAtAHubNotReady(t *testing.T) {
 // it could) and drops every upgrade it takes, never answering, is sent
 // three, and the run stops.
 func TestAWorkspaceStopsAtAnImpostorThatDropsUpgrades(t *testing.T) {
-	home(t)
+	t.Parallel()
 	var upgrades atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") == "" {

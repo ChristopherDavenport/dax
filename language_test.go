@@ -48,6 +48,7 @@ func goplsRunningUnder(t *testing.T, dir string) []string {
 // rules: the person is asked once for the start, the answer names the place of
 // the definition, and the server ends with the session.
 func TestLanguageToolsThroughAnExecutor(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc")
 	}
@@ -142,7 +143,7 @@ func TestLanguageToolsThroughAnExecutor(t *testing.T) {
 	if err := ex.Close(); err != nil {
 		t.Logf("closing the executor: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(patience)
 	for time.Now().Before(deadline) && len(goplsRunningUnder(t, dir)) > 0 {
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -157,6 +158,7 @@ func TestLanguageToolsThroughAnExecutor(t *testing.T) {
 // command (`dax execute`, `dax workspace-mcp`) never has it: the library's own
 // --language-servers serves the set there, and the two must not offer one set.
 func TestDaxLanguageIsBuiltOnlyWhenTurnedOnAndNeverServed(t *testing.T) {
+	t.Parallel()
 	var p program
 	for _, tc := range []struct {
 		servers []string
@@ -182,6 +184,7 @@ func TestDaxLanguageIsBuiltOnlyWhenTurnedOnAndNeverServed(t *testing.T) {
 // In a box the box host config's language_servers decide, not the session's:
 // one line says which applies when the session gave its own.
 func TestABoxsLanguageServersAreTheBoxHostConfigs(t *testing.T) {
+	t.Parallel()
 	host := func(servers ...string) boxconfig.HostConfig {
 		return boxconfig.HostConfig{LanguageServers: servers, Units: map[string]boxconfig.Unit{"workspace": {}}}
 	}
@@ -210,6 +213,7 @@ func TestABoxsLanguageServersAreTheBoxHostConfigs(t *testing.T) {
 // One line is said when language servers were asked for and the workspace does not
 // serve the set, and none otherwise; the box's wording is its own.
 func TestTheLanguageNoteIsOneLineWhenAskedForAndNotServed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		asked, serves, inBox bool

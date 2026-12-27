@@ -39,6 +39,7 @@ func asDax(ctx context.Context, args ...string) *exec.Cmd {
 // version, which is the version a copy of dax on a remote's PATH is matched
 // by. It exits with the command's status, and what failed is said once.
 func TestWorkspaceMCPCommand(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	version := buildVersion(agent.Version)
@@ -84,6 +85,7 @@ func TestWorkspaceMCPCommand(t *testing.T) {
 
 // The command is not listed in dax's help.
 func TestWorkspaceMCPIsHidden(t *testing.T) {
+	t.Parallel()
 	root := newRootCmd(program{name: "dax"})
 	for _, name := range []string{workspaceMCPWord, "execute"} {
 		cmd, _, err := root.Find([]string{name})
@@ -101,6 +103,7 @@ func TestWorkspaceMCPIsHidden(t *testing.T) {
 // execute` caps it by --max-read-bytes; its standard output carries MCP and
 // nothing else; and a signal ends it and the processes it started.
 func TestWorkspaceMCPServesTheSets(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		args  []string
@@ -187,7 +190,7 @@ func TestWorkspaceMCPServesTheSets(t *testing.T) {
 				if err != nil {
 					t.Errorf("exited: %v\nstderr: %s", err, stderr.String())
 				}
-			case <-time.After(20 * time.Second):
+			case <-time.After(patience):
 				t.Fatalf("did not exit at the signal\nstderr: %s", stderr.String())
 			}
 			if exec.Command("kill", "-0", pid).Run() == nil {

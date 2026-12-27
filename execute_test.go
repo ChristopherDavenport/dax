@@ -31,24 +31,29 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
 )
 
-// executeRoot is set in the environment of the test binary run as
-// `dax execute`.
-const executeRoot = "DAX_TEST_EXECUTE_ROOT"
-
-// runDaxEnv has the test binary be dax, and staysArg an MCP server.
+// The test binary is also the servers the tests start, told which by its
+// arguments, which no parallel test need set a variable for.
 const (
+	// testServerArg makes it a stdio MCP server (serveTestMCP); the words
+	// after it only tell one command line from another.
+	testServerArg = "dax-test-mcp"
+	// testExecutorArg, with a directory or a link to one after it, makes it
+	// `dax execute` over that directory, with the words after that added.
+	testExecutorArg = "dax-test-executor"
+	// staysArg makes it an MCP server that ignores the end of its input.
+	staysArg = "mcp-that-stays"
+	// runDaxEnv has it be dax, whose arguments are its own.
 	runDaxEnv = "DAX_TEST_RUN_DAX"
-	staysArg  = "mcp-that-stays"
 )
 
-// executeListen, set with executeRoot, has the test binary serve over
-// HTTP at that address.
-const executeListenEnv = "DAX_TEST_EXECUTE_LISTEN"
+// testServer is the test MCP server's command line.
+func testServer() string { return os.Args[0] + " " + testServerArg }
 
-// TestMain lets the test binary be `dax execute` over the directory in
-// DAX_TEST_EXECUTE_ROOT, with an extension whose tool prints to
-// standard output as a careless tool might; or, with
-// DAX_TEST_MCP_SERVER=1, a stdio MCP server (serveTestMCP).
+// testExecutorArgv is the command of `dax execute` over dir, then more.
+func testExecutorArgv(dir string, more ...string) []string {
+	return append([]string{os.Args[0], testExecutorArg, dir}, more...)
+}
+
 // testImage and testInstance are the image digest and the container
 // ID the test's executor says it serves, as a box host's does; its
 // project is "box".
@@ -57,9 +62,15 @@ const (
 	testInstance = "c0ffee000001"
 )
 
+// TestMain lets the test binary be what a test starts: the servers above,
+// the executor with an extension whose tool prints to standard output as a
+// careless tool might, or dax itself.
 func TestMain(m *testing.M) {
-	// atexit_test.go's: a server that ignores the end of its input, asked
-	// for by its arguments since it inherits dax's environment, and dax.
+	// A program built with -race sleeps a second as it exits, and the children
+	// these tests start are this program. A race a child hits while it runs is
+	// still printed; one its goroutines would reach in that second is not. This
+	// process read GORACE as it started, and sleeps.
+	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	if len(os.Args) == 3 && os.Args[1] == staysArg {
 		if os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o600) == nil {
 			serveTestMCP()
@@ -67,29 +78,83 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(1)
 	}
-	if os.Getenv(runDaxEnv) == "1" {
-		os.Exit(Main(context.Background(), os.Args[1:]))
-	}
-	if os.Getenv(testMCPServerEnv) == "1" {
+	if len(os.Args) > 1 && os.Args[1] == testServerArg {
 		os.Exit(serveTestMCP())
 	}
-	if dir := os.Getenv(executeRoot); dir != "" {
-		args := []string{"execute", "--root", dir, "--kind", "container", "--ref", testImage, "--instance", testInstance, "--project", "box"}
-		if addr := os.Getenv(executeListenEnv); addr != "" {
-			args = append(args, "--listen", addr)
+	if len(os.Args) > 1 && os.Args[1] == testExecutorArg {
+		if len(os.Args) < 3 {
+			os.Exit(2) // and not run the tests
 		}
+		dir := os.Args[2]
+		if to, err := os.Readlink(dir); err == nil {
+			dir = to
+		}
+		args := []string{"execute", "--root", dir, "--kind", "container", "--ref", testImage, "--instance", testInstance, "--project", "box"}
+		args = append(args, os.Args[3:]...)
 		os.Exit(Main(context.Background(), args, WithExtension(stray)))
+	}
+	// Its own children inherit the variable, so one told nothing by its arguments
+	// is dax too, on purpose, and never the tests again. fakeSSH unsets it.
+	if os.Getenv(runDaxEnv) == "1" {
+		os.Exit(Main(context.Background(), os.Args[1:]))
 	}
 	if os.Getenv(workspaceMCPEnv) == "1" {
 		os.Exit(Main(context.Background(), os.Args[1:], WithExtension(stray)))
 	}
-	// What a fake ssh runs of this binary's copy (ssh_test.go).
+	// What a fake ssh runs of this binary's copy (ssh_test.go), which unsets
+	// runDaxEnv as ssh carries no variables: a child told nothing but dax's own
+	// command is dax, on purpose.
 	if len(os.Args) > 1 && os.Args[1] == workspaceMCPWord {
 		os.Exit(Main(context.Background(), os.Args[1:]))
 	}
 	// The tests may run in a herdr pane: no front of theirs reports to it.
 	herdrGetenv = func(string) string { return "" }
-	os.Exit(m.Run())
+	// Nor does one serve with a token of the person's.
+	os.Unsetenv(serveTokenEnv)
+	os.Unsetenv(a2aTokenEnv)
+	restore, err := ownHome()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	restore()
+	os.Exit(code)
+}
+
+// ownHome gives the tests an empty home, so that none reads the person's files
+// or writes among them, and returns what removes it. Go's own directories stay
+// where they were: the tests' go commands build with what is there. A test that
+// puts files in its home, or looks for what was put there, takes one of its own
+// (home).
+func ownHome() (remove func(), err error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range map[string]string{
+		"GOENV": filepath.Join(cfg, "go", "env"), "GOCACHE": filepath.Join(cache, "go-build"), "GOPATH": filepath.Join(home, "go"),
+	} {
+		if os.Getenv(k) == "" {
+			os.Setenv(k, v)
+		}
+	}
+	h, err := os.MkdirTemp("", "dax-test-home")
+	if err != nil {
+		return nil, err
+	}
+	os.Setenv("HOME", h)
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
+	os.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))
+	return func() { os.RemoveAll(h) }, nil
 }
 
 // stray is an extension whose tool prints to os.Stdout.
@@ -99,6 +164,11 @@ var stray = extension.Extension{Name: "stray", Tools: func(extension.ToolEnv) []
 		return agenttool.Text("shouted"), nil
 	})}
 }}
+
+// patience is how long a test waits for what it knows will come. It is there
+// for what never does, and is no claim of how soon: tests beside each other on a
+// loaded machine take several times as long as alone.
+const patience = time.Minute
 
 // lockedBuffer is a buffer two goroutines may use.
 type lockedBuffer struct {
@@ -125,13 +195,14 @@ func (l *lockedBuffer) String() string {
 // is refused there, because the key that signs stamps is the
 // executor's own. The executor's own stamp runs.
 func TestExecuteServesTheToolsOverStdio(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("notes\n"), 0o644)
 
-	cmd := exec.CommandContext(ctx, os.Args[0])
-	cmd.Env = append(os.Environ(), executeRoot+"="+dir)
+	argv := testExecutorArgv(dir)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +331,7 @@ func TestExecuteServesTheToolsOverStdio(t *testing.T) {
 
 // execute takes its own flags and refuses what it cannot serve.
 func TestExecuteRefusesBadFlags(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -289,12 +361,13 @@ func TestExecuteRefusesBadFlags(t *testing.T) {
 // standard error, to more than one session; a signal ends it and the
 // processes it started.
 func TestExecuteServesOverHTTP(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("notes\n"), 0o644)
-	cmd := exec.CommandContext(ctx, os.Args[0])
-	cmd.Env = append(os.Environ(), executeRoot+"="+dir, executeListenEnv+"=127.0.0.1:0")
+	argv := testExecutorArgv(dir, "--listen", "127.0.0.1:0")
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +428,7 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 		if err != nil {
 			t.Errorf("execute exited: %v", err)
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("execute did not exit at the signal")
 	}
 	if exec.Command("kill", "-0", pid).Run() == nil {
@@ -366,6 +439,7 @@ func TestExecuteServesOverHTTP(t *testing.T) {
 
 // --listen takes a loopback address, or any with --insecure-no-auth.
 func TestExecuteListensOnLoopbackUnlessTold(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		addr     string
 		insecure bool
@@ -402,12 +476,13 @@ func TestExecuteListensOnLoopbackUnlessTold(t *testing.T) {
 // A signal to `dax execute` ends the processes it started for the
 // session, a read waiting on one included, and then the executor: the
 // session's close does not wait on the read.
+// Serial: the read has 50 ms to be waiting when the signal comes.
 func TestExecuteEndsItsProcessesAtASignal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	cmd := exec.CommandContext(ctx, os.Args[0])
-	cmd.Env = append(os.Environ(), executeRoot+"="+dir)
+	argv := testExecutorArgv(dir)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +525,7 @@ func TestExecuteEndsItsProcessesAtASignal(t *testing.T) {
 		if err != nil {
 			t.Errorf("execute exited: %v\nstderr: %s", err, stderr.String())
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(patience):
 		cmd.Process.Kill()
 		t.Fatalf("execute did not exit at the signal\nstderr: %s", stderr.String())
 	}

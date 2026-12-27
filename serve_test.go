@@ -77,8 +77,6 @@ func startServeFront(t *testing.T, m *steps, rules policy.Rules, tweak func(*age
 // carries (runSession), so the serving has one.
 func startServeIn(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.Options), front func(*serveFront), place *placeEnd) *served {
 	t.Helper()
-	t.Setenv(serveTokenEnv, "")
-	t.Setenv(a2aTokenEnv, "")
 	rig := startRig(t, m, rules, tweak, nil, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	if place != nil {
@@ -101,7 +99,7 @@ func startServeIn(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.
 		cancel()
 		select {
 		case <-s.done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(patience):
 			t.Error("dax serve did not stop")
 		}
 	})
@@ -109,7 +107,7 @@ func startServeIn(t *testing.T, m *steps, rules policy.Rules, tweak func(*agent.
 	case s.url = <-ready:
 	case err := <-s.done:
 		t.Fatalf("serve: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("dax serve never listened")
 	}
 	data, err := os.ReadFile(s.tokenFile())
@@ -165,6 +163,7 @@ func (s *served) attach() *tuiRig {
 // the session's tools act, and the reply is shown from the record the
 // view follows over the wire.
 func TestAnAttachedViewDrivesTheServedSession(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{parent: [][2]string{{"bash", `{"command":"touch SERVED"}`}}}, policy.Rules{})
 	r := s.attach()
 	r.type_("go\r")
@@ -190,6 +189,7 @@ func TestAnAttachedViewDrivesTheServedSession(t *testing.T) {
 // A sub-agent's question, asked while the served session's run goes, is
 // answered from the attached view with a note, which reaches the child.
 func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
+	t.Parallel()
 	m := &steps{
 		parent: askPeer("write the file"),
 		child:  [][2]string{{"write", `{"path":"NOTED","content":"x"}`}},
@@ -218,6 +218,7 @@ func TestASubagentsQuestionIsAnsweredWithANoteFromAnAttachedView(t *testing.T) {
 // A slash command in the attached view runs against the served session
 // through the served commands.
 func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
+	t.Parallel()
 	// A sub-agent default, so /model subagent has one to change.
 	s := startServeWith(t, &steps{}, policy.Rules{}, func(o *agent.Options) { o.SubagentModel = "echo" })
 	r := s.attach()
@@ -232,7 +233,7 @@ func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
 	// renderer, redrawing only what differs, may not send again. What
 	// the command prints is commands_test.go's.
 	r.type_("/model subagent small-model\r")
-	for deadline := time.Now().Add(15 * time.Second); s.rig.sess.SubagentModel() != "small-model"; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(patience); s.rig.sess.SubagentModel() != "small-model"; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the served session's sub-agent model is %q, want small-model", s.rig.sess.SubagentModel())
 		}
@@ -246,9 +247,9 @@ func TestASlashCommandRunsAgainstTheServedSession(t *testing.T) {
 // the session's own front would: the listing crosses the wire in its
 // Info and is cleaned where it is shown.
 func TestAnAttachedViewListsTheServedSessionsMCPServers(t *testing.T) {
-	t.Setenv(testMCPServerEnv, "1")
+	t.Parallel()
 	s := startServeWith(t, &steps{}, policy.Rules{}, func(o *agent.Options) {
-		o.MCP = []agent.MCPServer{{Name: "docs", Command: os.Args[0], Host: true, Description: "the \x1b[31mdocs\nindex"}}
+		o.MCP = []agent.MCPServer{{Name: "docs", Command: testServer(), Host: true, Description: "the \x1b[31mdocs\nindex"}}
 	})
 	r := s.attach()
 	r.type_("/mcp\r")
@@ -261,6 +262,7 @@ func TestAnAttachedViewListsTheServedSessionsMCPServers(t *testing.T) {
 // says the servers are not listed rather than that there are none; a
 // session with none sends an empty list, which the view calls none.
 func TestAnAttachedViewDoesNotSayNoneOfAnOlderServe(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	const token = "the-older-serve-token"
 	for _, c := range []struct {
@@ -310,6 +312,7 @@ func TestAnAttachedViewDoesNotSayNoneOfAnOlderServe(t *testing.T) {
 // Two views attached to one served session drive one conversation: what
 // one asks, the other shows, and the other can go on with it.
 func TestTwoAttachedViewsDriveOneConversation(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	a, b := s.attach(), s.attach()
 	// Both views are up before either prompts.
@@ -328,6 +331,7 @@ func TestTwoAttachedViewsDriveOneConversation(t *testing.T) {
 // Nothing is served without the token, on either prefix, and each
 // refusal names dax's Bearer challenge.
 func TestServingNeedsTheToken(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	id := s.rig.sess.ID()
 	for _, path := range []string{controlPrefix + "/", controlPrefix + "/state", storePrefix + "/v1/", storePrefix + "/v1/sessions/" + id} {
@@ -364,6 +368,7 @@ func TestServingNeedsTheToken(t *testing.T) {
 
 // dax serve listens on loopback only, and says to tunnel otherwise.
 func TestServeListensOnLoopbackOnly(t *testing.T) {
+	t.Parallel()
 	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:7878", "[::]:0", "example.com:80"} {
 		if _, err := listenLoopback(addr); err == nil || !strings.Contains(err.Error(), "ssh -L") {
 			t.Errorf("listen %s: %v, want a refusal that says to tunnel", addr, err)
@@ -437,6 +442,7 @@ func TestTheServeTokenFileIsPrivate(t *testing.T) {
 // Serving ends when its context does: the token file goes, and the
 // command that resumes the session is printed.
 func TestServeStopsAndSaysHowToResume(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	s.stop()
 	select {
@@ -445,7 +451,7 @@ func TestServeStopsAndSaysHowToResume(t *testing.T) {
 			t.Fatalf("serve: %v", err)
 		}
 		s.done <- nil // for the cleanup's wait
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("dax serve did not stop")
 	}
 	if !strings.Contains(s.out.String(), resumeLine("dax", s.rig.sess.ID())) {
@@ -459,6 +465,7 @@ func TestServeStopsAndSaysHowToResume(t *testing.T) {
 // A session nothing is kept of has no record to follow, so it is not
 // served.
 func TestServeRefusesASessionNothingIsKeptOf(t *testing.T) {
+	t.Parallel()
 	rig := startRig(t, &steps{}, policy.Rules{}, func(o *agent.Options) { o.Root = "" }, nil, false)
 	f := &serveFront{info: frontInfo{Name: "dax"}, addr: "127.0.0.1:0", out: &syncBuf{}, tokenDir: t.TempDir()}
 	if err := f.Run(context.Background(), rig.sess); err == nil || !strings.Contains(err.Error(), "session store") {
@@ -489,6 +496,7 @@ func (g *gated) let() { g.once.Do(func() { close(g.release) }) }
 // going: other views, or a later one, follow it. ctrl+c in a view that
 // is up still aborts it.
 func TestLeavingAnAttachedViewLeavesTheRunGoing(t *testing.T) {
+	t.Parallel()
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
 	t.Cleanup(g.let)
 	s := startServeWith(t, g.steps, policy.Rules{}, func(o *agent.Options) { o.Streamer = g })
@@ -502,7 +510,7 @@ func TestLeavingAnAttachedViewLeavesTheRunGoing(t *testing.T) {
 
 	r := s.attach()
 	r.type_("go\r")
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !s.rig.sess.State().Running {
 		if time.Now().After(deadline) {
 			t.Fatal("the run never started")
@@ -515,7 +523,7 @@ func TestLeavingAnAttachedViewLeavesTheRunGoing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("attach: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the view did not leave")
 	}
 	if !s.rig.sess.State().Running {
@@ -527,7 +535,7 @@ func TestLeavingAnAttachedViewLeavesTheRunGoing(t *testing.T) {
 		if e.Reason != agentturn.ReasonDone {
 			t.Errorf("the run ended %q, want done", e.Reason)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the run never ended")
 	}
 
@@ -537,7 +545,7 @@ func TestLeavingAnAttachedViewLeavesTheRunGoing(t *testing.T) {
 	g.once = sync.Once{}
 	g2.waitOutput("say something")
 	g2.type_("again\r")
-	for deadline := time.Now().Add(10 * time.Second); !s.rig.sess.State().Running; {
+	for deadline := time.Now().Add(patience); !s.rig.sess.State().Running; {
 		if time.Now().After(deadline) {
 			t.Fatal("the second run never started")
 		}
@@ -549,7 +557,7 @@ func TestLeavingAnAttachedViewLeavesTheRunGoing(t *testing.T) {
 		if e.Reason != agentturn.ReasonAborted {
 			t.Errorf("the run ended %q after ctrl+c, want aborted", e.Reason)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("ctrl+c did not abort the run")
 	}
 	g2.quit()
@@ -637,7 +645,7 @@ func leafLabels(sess *agentsession.Session) int {
 // messages want, in order.
 func (s *served) waitPath(want ...string) *agentsession.Session {
 	s.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(patience)
 	for {
 		sess := s.recorded()
 		if got := userTexts(sess); slices.Equal(got, want) && !s.rig.sess.State().Running {
@@ -654,6 +662,7 @@ func (s *served) waitPath(want ...string) *agentsession.Session {
 // the served session's head moves there, the move is on the record as a
 // leaf label, and the next prompt continues from there.
 func TestAnAttachedViewContinuesFromAnEarlierEntry(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	r := s.attach()
 	r.waitOutput("say something")
@@ -676,7 +685,7 @@ func TestAnAttachedViewContinuesFromAnEarlierEntry(t *testing.T) {
 	// The view takes the move once it has seen the second run end, which
 	// can be after the record has its entries; until then it says a run
 	// goes, and the key is pressed again.
-	for deadline := time.Now().Add(15 * time.Second); !strings.Contains(ansi.Strip(r.out.String()), "head moved to"); {
+	for deadline := time.Now().Add(patience); !strings.Contains(ansi.Strip(r.out.String()), "head moved to"); {
 		if time.Now().After(deadline) {
 			t.Fatalf("the head never moved; output:\n%q", r.out.String())
 		}
@@ -695,6 +704,7 @@ func TestAnAttachedViewContinuesFromAnEarlierEntry(t *testing.T) {
 // controller as the session's own error: an entry that leaves a call
 // without its output, and any move while a run goes.
 func TestAMoveTheServedSessionRefusesComesBack(t *testing.T) {
+	t.Parallel()
 	g := &gated{steps: &steps{parent: [][2]string{{"bash", `{"command":"touch MOVED"}`}}}, release: make(chan struct{})}
 	g.let()
 	s := startServeWith(t, g.steps, policy.Rules{Allow: []string{"bash(touch:*)"}}, func(o *agent.Options) { o.Streamer = g })
@@ -792,6 +802,7 @@ func portOf(t *testing.T, raw string) string {
 // address; a view attached over https with the certificate's CA drives
 // the session, and the token is still needed.
 func TestServingOverTLSTakesAnyAddress(t *testing.T) {
+	t.Parallel()
 	cert, key := selfSigned(t)
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) {
 		f.addr, f.tlsCert, f.tlsKey = "0.0.0.0:0", cert, key
@@ -839,6 +850,7 @@ func TestServingOverTLSTakesAnyAddress(t *testing.T) {
 // dax attach verifies the server's certificate: against the system's
 // roots, a self-signed one is refused, and nothing is sent the session.
 func TestAttachVerifiesTheServersCertificate(t *testing.T) {
+	t.Parallel()
 	cert, key := selfSigned(t)
 	s := startServeFront(t, &steps{}, policy.Rules{}, nil, func(f *serveFront) {
 		f.tlsCert, f.tlsKey = cert, key
@@ -847,7 +859,7 @@ func TestAttachVerifiesTheServersCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	f := &attachFront{name: "dax", hc: hc, out: &syncBuf{}}
 	err = f.Run(ctx, s.url, s.token)
@@ -860,6 +872,7 @@ func TestAttachVerifiesTheServersCertificate(t *testing.T) {
 // dax attach refuses a URL that would send the token in the clear, and
 // any it cannot verify, before anything is sent.
 func TestAttachTakesOnlyAURLItCanSendTheTokenTo(t *testing.T) {
+	t.Parallel()
 	cert, _ := selfSigned(t)
 	for _, tc := range []struct {
 		url, ca, wants string
@@ -891,6 +904,7 @@ func TestAttachTakesOnlyAURLItCanSendTheTokenTo(t *testing.T) {
 // Without a certificate dax serve stays on loopback; with one it takes
 // any address, and one of the two files alone is refused.
 func TestServeTakesAnyAddressOnlyWithTLS(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		addr, cert, key string
 		ok              bool
@@ -923,6 +937,7 @@ func bearerClient(t *testing.T, url, token string) *http.Client {
 // trigger (front/control's WithTriggerClaims), and attach claims kind
 // human for a typed line, as the local client does (#183).
 func TestATypedLineInAnAttachedViewIsThePersons(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	r := s.attach()
 	r.type_("hello from attach\r")
@@ -937,6 +952,7 @@ func TestATypedLineInAnAttachedViewIsThePersons(t *testing.T) {
 // its input runs as control, naming it, whatever trigger its client put
 // on the context (#183).
 func TestAControlPrincipalWithoutTheScopeRunsAsControl(t *testing.T) {
+	t.Parallel()
 	s := startServe(t, &steps{}, policy.Rules{})
 	const token = "a-token-without-the-typed-scope"
 	srv := httptest.NewServer(serveControl(s.rig.sess, s.rig.dir, map[string]control.Principal{
@@ -983,6 +999,7 @@ func sourceOf(t *testing.T, sess *agent.Session, text string) agentsession.Trigg
 // the steer is queued while the run is still going, so an attached view
 // steers without waiting out a tool; Deliver is served too (#183).
 func TestTheServedSessionAcceptsASteerWhileARunGoes(t *testing.T) {
+	t.Parallel()
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
 	t.Cleanup(g.let)
 	s := startServeWith(t, g.steps, policy.Rules{}, func(o *agent.Options) { o.Streamer = g })
@@ -995,7 +1012,7 @@ func TestTheServedSessionAcceptsASteerWhileARunGoes(t *testing.T) {
 		_, err := ctl.Prompt(context.WithoutCancel(t.Context()), openresponses.UserText("go"))
 		ran <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !s.rig.sess.State().Running {
 		if time.Now().After(deadline) {
 			t.Fatal("the run never started")

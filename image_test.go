@@ -31,6 +31,7 @@ func (f *fakeImager) Image(_ context.Context, path string) (*openresponses.Input
 // name is text; an image that cannot be attached sends nothing, said
 // cleaned. Over dax attach the line goes as typed.
 func TestATypedLineAttachesItsImages(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeImager{}
 	items, err := typedItems(ctx, f, "fix this @/tmp/form.png, see @/tmp/form.png. and @notes.txt or me@x.png", nil)
@@ -65,6 +66,7 @@ func (f *fakeImager) ImageData(_ context.Context, data []byte) (*openresponses.I
 // attachment, so the client pastes the text; a read that fails, or an
 // image the session refuses, is said. Over dax attach, whose controls
 // take no image as bytes, nothing is offered.
+// Serial: it sets readClipboard.
 func TestAPasteIsTheClipboardsImage(t *testing.T) {
 	ctx := context.Background()
 	var clip []byte
@@ -98,6 +100,7 @@ func TestAPasteIsTheClipboardsImage(t *testing.T) {
 // A line with pasted images sends the client's content, each image at
 // its reference, and any @path.png after it.
 func TestALineWithPastedImages(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeImager{}
 	img := &openresponses.InputImage{ImageURL: "data:image/png;base64,BB=="}
@@ -140,6 +143,7 @@ func (f *fakeBoth) IsMCPMention(word string) bool { return strings.HasPrefix(wor
 // does is the server's, never a path: @team:shot.png attaches the
 // resource and reads no file; a name no server has stays a path.
 func TestAnMCPMentionWinsOverAnImagePath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeBoth{}
 	items, err := typedItems(ctx, f, "see @team:shot.png and @other:x.png", nil)

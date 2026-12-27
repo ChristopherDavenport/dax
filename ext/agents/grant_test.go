@@ -97,6 +97,7 @@ func runGrant(t *testing.T, model *byBrief, ran *int) *agent.Session {
 // to hold it to less, or a tool of the kit's, which the default does not
 // hold, and may call it.
 func TestAPeerIsGivenTheToolsItsCreationNames(t *testing.T) {
+	t.Parallel()
 	var ran int
 	calls := peerCalls("one", "look", map[string]any{"tools": []string{"read", "glob"}})
 	calls = append(calls, peerCalls("two", "probe it", map[string]any{"tools": []string{"read", "probe"}})...)
@@ -127,6 +128,7 @@ func TestAPeerIsGivenTheToolsItsCreationNames(t *testing.T) {
 // A tools list sent as a string holding the array is the array, and tools
 // left out, or null, is the default set.
 func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
+	t.Parallel()
 	var ran int
 	calls := peerCalls("one", "look", map[string]any{"tools": `["read"]`})
 	calls = append(calls, peerCalls("two", "as ever", nil)...)
@@ -148,6 +150,7 @@ func TestAPeerIsGivenToolsSentAsAStringHoldingTheList(t *testing.T) {
 // own, and a name that is no tool of the caller's, a removed tool's among
 // them. Each is refused and no peer of the name is there to send to.
 func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
+	t.Parallel()
 	for tools, want := range map[string]string{
 		`["read","memory_save"]`: "tools: memory_save is the main conversation's own and cannot be given to a peer",
 		`["fork"]`:               "tools: fork is not one of your tools",
@@ -176,6 +179,7 @@ func TestAPeerIsRefusedToolsThatAreNotItsCreatorsToGive(t *testing.T) {
 // no more than it has: a tool it was not given is refused, and a peer it
 // creates with no tools named has those of the default it holds itself.
 func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
+	t.Parallel()
 	var ran int
 	outer := peerCalls("more", "more", map[string]any{"tools": []string{"read", "write"}})
 	outer = append(outer, peerCalls("same", "same", nil)...)
@@ -206,6 +210,7 @@ func TestAPeerHandsOnNoMoreThanItHas(t *testing.T) {
 
 // An extension gives a created peer only tools it owns.
 func TestPeerToolsAreTheExtensionsOwn(t *testing.T) {
+	t.Parallel()
 	o := withPeers(t, &byBrief{}, &agents.Options{})
 	o.Extensions = append(o.Extensions, extension.Extension{Name: "test-stray", Owns: []string{"mine"}, PeerTools: []string{"read"}})
 	s, err := agent.New(context.Background(), o)

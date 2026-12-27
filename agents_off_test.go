@@ -20,6 +20,7 @@ import (
 // The agents setting, off, tells dax-a2a to create no peer, which its
 // guide shows; on, it offers side units.
 func TestAgentsOffSelectsNoSideUnits(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{true, false} {
 		var p program
 		exts, err := p.selected(choice{Agents: on, SubagentModel: "m"})

@@ -82,6 +82,7 @@ var where = []struct {
 // .env while the question was open is refused with "ask again", and
 // .env reaches no model.
 func TestAnApprovedCallRunsOnTheFactsItWasAskedAbout(t *testing.T) {
+	t.Parallel()
 	for _, w := range where {
 		t.Run(w.name, func(t *testing.T) {
 			_, seen := callIn(t, w.kind, [2]string{"read", `{"path":"notes.txt"}`}, policy.Rules{Ask: []string{"read(notes.txt)"}},
@@ -108,6 +109,7 @@ func TestAnApprovedCallRunsOnTheFactsItWasAskedAbout(t *testing.T) {
 // was held beside it, and by a change made while cat's own question
 // (a rule asks about notes.txt) was open.
 func TestABashLineRunsOnTheFactsItWasDecidedOn(t *testing.T) {
+	t.Parallel()
 	lnThenCat := [][2]string{
 		{"bash", `{"command":"ln -sf .env notes.txt"}`},
 		{"bash", `{"command":"cat notes.txt"}`},
@@ -142,6 +144,7 @@ func TestABashLineRunsOnTheFactsItWasDecidedOn(t *testing.T) {
 // stamp of its facts in place of the forged one, and an approved bash
 // line with the forged stamp taken off, as written.
 func TestAForgedStampIsReplacedOnAnApprovedCall(t *testing.T) {
+	t.Parallel()
 	for _, w := range where {
 		for _, tc := range []struct {
 			name string
@@ -172,6 +175,7 @@ func TestAForgedStampIsReplacedOnAnApprovedCall(t *testing.T) {
 // one path while the tool acts on another. On main, the read below was
 // allowed unasked and returned .env.
 func TestAKeyInAnotherCaseRunsNothing(t *testing.T) {
+	t.Parallel()
 	for _, w := range where {
 		for _, call := range [][2]string{
 			{"read", `{"path":"notes.txt","Path":".env"}`},
@@ -202,6 +206,7 @@ func TestAKeyInAnotherCaseRunsNothing(t *testing.T) {
 // a write of .env, which the user's deny refuses. Before, it was a
 // write of "notes", which asked, and a yes wrote .env.
 func TestARedirectThroughALinkMeetsTheDenyOfItsTarget(t *testing.T) {
+	t.Parallel()
 	link := func(dir string) {
 		if err := os.Symlink(".env", filepath.Join(dir, "notes")); err != nil {
 			t.Fatal(err)
@@ -234,6 +239,7 @@ func TestARedirectThroughALinkMeetsTheDenyOfItsTarget(t *testing.T) {
 // "ask again", and .env is not written. Unchanged, the approved line
 // runs as typed.
 func TestAnApprovedRedirectRunsOnTheFactsItWasAskedAbout(t *testing.T) {
+	t.Parallel()
 	for _, w := range where {
 		t.Run(w.name+"/swapped", func(t *testing.T) {
 			dir, seen := callIn(t, w.kind, [2]string{"bash", bash("echo pwn > notes.txt")}, policy.Rules{},

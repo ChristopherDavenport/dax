@@ -288,6 +288,7 @@ func runSide(t *testing.T, childCalls [][2]string, rules policy.Rules, fallback 
 var writeHello = [][2]string{{"write", `{"path":"hello.txt","content":"hi\n"}`}}
 
 func TestACreatedPeerChangesTheProject(t *testing.T) {
+	t.Parallel()
 	o, model, s := runSide(t, writeHello, policy.Rules{}, "allow", nil)
 	if data, err := os.ReadFile(filepath.Join(o.Dir, "hello.txt")); err != nil || string(data) != "hi\n" {
 		t.Fatalf("hello.txt: %q, %v", data, err)
@@ -335,6 +336,7 @@ func TestACreatedPeerChangesTheProject(t *testing.T) {
 }
 
 func TestASideUnitIsGovernedByThePolicy(t *testing.T) {
+	t.Parallel()
 	// A deny holds in the side unit.
 	o, model, _ := runSide(t, writeHello, policy.Rules{Deny: []string{"write"}}, "allow", nil)
 	if _, err := os.Stat(filepath.Join(o.Dir, "hello.txt")); err == nil {
@@ -378,6 +380,7 @@ func oneShot(o *agent.Options) { o.OneShot = true }
 // A side unit's session records a decision for each call the policy
 // allowed, as the main agent's does.
 func TestASideUnitRecordsItsPolicyDecisions(t *testing.T) {
+	t.Parallel()
 	o, _, s := runSide(t, writeHello, policy.Rules{}, "allow", nil)
 	parent := s.ID()
 	if err := s.Close(); err != nil {
@@ -408,6 +411,7 @@ func TestASideUnitRecordsItsPolicyDecisions(t *testing.T) {
 // message to a peer is given work; each is refused before one starts,
 // and the main agent sees why.
 func TestASideUnitsArgumentsAreChecked(t *testing.T) {
+	t.Parallel()
 	create := func(extra string) [2]string {
 		return [2]string{daxa2a.CreateTool, `{"name":"x","description":"d",` + extra + `}`}
 	}
@@ -447,6 +451,7 @@ func TestASideUnitsArgumentsAreChecked(t *testing.T) {
 // note alike, and with nobody to answer, under -p, the call is refused
 // with a reason the model can act on.
 func TestASideUnitsHeldCallIsAQuestion(t *testing.T) {
+	t.Parallel()
 	type outcome struct {
 		allow bool
 		note  string
@@ -594,6 +599,7 @@ func investigateAndWork(look []string, work string) [][2]string {
 // given them, a peer has exactly those, beside its own task tools. A
 // program named otherwise names itself to its peers.
 func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
+	t.Parallel()
 	model := &childModels{parent: scripted{calls: investigateAndWork([]string{"read", "glob", "grep", "ls", "bash", "peek"}, "poke it")}}
 	o := options(t, model)
 	o.Name, o.Version = "acme", "1.0"
@@ -637,6 +643,7 @@ func TestThePeersTakeEveryExtensionsTools(t *testing.T) {
 // whatever tools they were given, and the main model hears only the main
 // conversation.
 func TestThePeersAskTheSubagentsOwnModel(t *testing.T) {
+	t.Parallel()
 	main := &childModels{parent: scripted{calls: investigateAndWork([]string{"read", "glob", "grep", "ls", "bash"}, "write nothing")}}
 	sub := &childModels{}
 	o := withPeers(t, main, &agents.Options{})
@@ -665,6 +672,7 @@ func TestThePeersAskTheSubagentsOwnModel(t *testing.T) {
 // starts with over the options' own, and, for a peer created after it, the
 // one SetSubagentModel names.
 func TestThePeersRunTheSessionsSubagentModel(t *testing.T) {
+	t.Parallel()
 	model := &sideModels{parent: scripted{calls: peerCalls("first", "write hello.txt saying hi", nil)}}
 	o := withPeers(t, model, &agents.Options{Model: "flash"})
 	o.Model, o.SubagentModel = "pro", "session-sub"
