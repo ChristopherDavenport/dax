@@ -734,6 +734,9 @@ type Session struct {
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
+	// spending is what the extensions' own model calls took past the
+	// session's limits (beside.go).
+	spending besideTally
 	// reserved are the names no other server may take: the offered
 	// servers' final names, a box's units' among them, and those a
 	// resumed session recorded.

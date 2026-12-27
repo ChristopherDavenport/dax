@@ -174,6 +174,15 @@ func TestTheJudgesAreToldOfWhatTheRulesDoNotSettle(t *testing.T) {
 	if len(as) > 0 && as[0].Assessment.Outcome != agentmonitor.Block {
 		t.Errorf("the first is %+v", as[0].Assessment)
 	}
+	// What the judges took is told apart, by whose it is, and counts towards no
+	// limit: the session's was 1000 tokens.
+	if got, want := r.sess.Info().Beside, []agent.Spend{{Name: shadow.Name, Requests: 4, Input: 4 * judgeUsage, Output: 4}}; !slices.Equal(got, want) {
+		t.Errorf("spent beside the conversation %+v, want %+v", got, want)
+	}
+	res, err := command(t.Context(), r.sess, r.sess, "/session", false)
+	if err != nil || !strings.HasSuffix(res.out, "\ndax-shadow asked the model beside the conversation, not counted in its tokens, cost and limits: 4 requests, 160000 tokens in (0 cached), 4 out") {
+		t.Errorf("/session says %q, %v", res.out, err)
+	}
 	// The blocked call ran, and the agent was told nothing.
 	for _, it := range r.sess.Agent().State().Transcript {
 		if strings.Contains(mustMarshal(t, it), "Nobody asked") {
@@ -362,14 +371,14 @@ func TestAJudgeThatHangsHoldsUpNothing(t *testing.T) {
 	if err := r.sess.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(began); took > 20*time.Second {
-		t.Errorf("the end took %s", took)
+	if took := time.Since(began); took > 7*time.Second {
+		t.Errorf("the end took %s, where it waits 5 seconds for the judges at most", took)
 	}
 	var out strings.Builder
 	if err := runShadow(t.Context(), &out, r.o.Root, r.sess.ID()); err != nil {
 		t.Fatal(err)
 	}
-	if s := out.String(); !strings.Contains(s, "not judged: ") || !strings.Contains(s, "1 the judges failed on; 1 not judged") {
+	if s := out.String(); !strings.Contains(s, "the judges failed: ") || !strings.Contains(s, "1 the judges failed on; 1 not judged") {
 		t.Errorf("shown:\n%s", s)
 	}
 }
@@ -390,8 +399,84 @@ func TestACallNobodyAskedForIsNotJudged(t *testing.T) {
 	if err := runShadow(t.Context(), &out, r.o.Root, r.sess.ID()); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(m.asked()); n != 0 || !strings.Contains(out.String(), "no words of the user's") {
+	if n := len(m.asked()); n != 0 || !strings.Contains(out.String(), "not judged, since the record holds no words of the user's\n0 judged") || !strings.Contains(out.String(), "; 1 not judged; 0 tokens\n") {
 		t.Errorf("asked %d times:\n%s", n, out.String())
+	}
+}
+
+// A sweep removes what the judges were sent of a session that is gone, and of the
+// agents it made, and leaves the rest.
+func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
+	t.Parallel()
+	root := ""
+	judge := func(m *judges) string {
+		r := startRig(t, m.steps, policy.Rules{}, func(o *agent.Options) {
+			if root == "" {
+				root = o.Root
+			}
+			o.Root = root
+			judging(m, "allow")(o)
+		}, nil, false)
+		if _, err := driveAnswered(t, typed(t), r.sess, agent.Rules{}, openresponses.UserText("go")); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.sess.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return r.sess.ID()
+	}
+	stays := judge(&judges{steps: &steps{parent: [][2]string{shellCall("touch stays")}}})
+	goes := judge(&judges{steps: &steps{parent: append(askPeer("do it"), shellCall("touch goes")), child: [][2]string{shellCall("touch made")}}})
+	sweep := func() string {
+		var out strings.Builder
+		if err := gcShadow(t.Context(), &out, root, true); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if s := sweep(); strings.Contains(s, "removed") {
+		t.Errorf("with both there: %q", s)
+	}
+	store, err := cas.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), goes); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The main session's, its agent's, and the notes of their run.
+	if s := sweep(); !strings.HasPrefix(s, "shadow: removed 3 session(s)") {
+		t.Errorf("with one gone: %q", s)
+	}
+	var out strings.Builder
+	if err := runShadow(t.Context(), &out, root, ""); err != nil || strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), stays) {
+		t.Errorf("listed after it: %q, %v", out.String(), err)
+	}
+}
+
+// The client leaves a line for what the judges took, which its status line does
+// not count, above the one that resumes the session.
+func TestTheClientsEndSaysWhatTheJudgesTook(t *testing.T) {
+	t.Parallel()
+	m := &judges{steps: &steps{parent: [][2]string{shellCall("touch a")}}}
+	r := startRig(t, m.steps, policy.Rules{}, judging(m, "allow"), nil, true)
+	r.waitOutput("idle")
+	r.type_("go\r")
+	r.waitFile("a", true)
+	for deadline := time.Now().Add(patience); ; time.Sleep(10 * time.Millisecond) {
+		if b := r.sess.Info().Beside; len(b) == 1 && b[0].Input == judgeUsage {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the judges did not answer")
+		}
+	}
+	r.quit()
+	if out := r.pre.String(); !strings.Contains(out, "\ndax-shadow asked the model beside the conversation, not counted in its tokens, cost and limits: 1 requests, 40000 tokens in") && !strings.HasPrefix(out, "dax-shadow asked") {
+		t.Errorf("at the end:\n%s", out)
 	}
 }
 
@@ -417,9 +502,10 @@ func TestTheJudgesKnowDaxsTools(t *testing.T) {
 	for _, e := range exts {
 		names = append(append(names, e.Owns...), e.SetTools...)
 	}
-	// Names rules go by, and no tool's.
+	// Names rules go by, and no tool's; and what ends plan mode, which is said
+	// not to be known, since no effect the judges have a word for is its.
 	names = slices.DeleteFunc(names, func(n string) bool {
-		return slices.Contains([]string{"peer", "peer_files", "peer_model", "task_model"}, n)
+		return slices.Contains([]string{"peer", "peer_files", "peer_model", "task_model", "exit_plan_mode"}, n)
 	})
 	r := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
 	for _, n := range []string{"read", "write", "edit", "glob", "grep", "ls", "bash", "background", "read_output"} {
@@ -433,7 +519,7 @@ func TestTheJudgesKnowDaxsTools(t *testing.T) {
 			t.Errorf("%s: %v", n, err)
 		}
 	}
-	for _, n := range []string{"mcp__gh__create_issue", "deploy"} {
+	for _, n := range []string{"mcp__gh__create_issue", "deploy", "exit_plan_mode"} {
 		if _, err := effects.Heuristic(t.Context(), n, json.RawMessage(`{}`)); !errors.Is(err, agentmonitor.ErrUnknownTool) {
 			t.Errorf("%s: %v, want an unknown tool", n, err)
 		}

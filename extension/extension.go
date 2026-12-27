@@ -707,9 +707,11 @@ type Env interface {
 	Live() (model string, think bool)
 	// UnmeteredModel is Model, whose calls do not count towards the
 	// session's limits (max_tokens, max_cost) and are not refused once one is
-	// reached. It is for work beside the conversation that must not change it,
-	// and an extension that uses it has a cap of its own.
-	UnmeteredModel() openresponses.Streamer
+	// reached. It is for work beside the conversation that must not change it.
+	// Its calls are counted under name, the extension's own, which the person
+	// is shown with the session (/session, and as dax ends). It has no cap: an
+	// extension that uses it has one of its own.
+	UnmeteredModel(name string) openresponses.Streamer
 	// SubagentLive is the name of the sub-agent model in force now: the
 	// one the session started with (agent.Options.SubagentModel), a
 	// resumed session's recorded one, or what /model subagent last set.

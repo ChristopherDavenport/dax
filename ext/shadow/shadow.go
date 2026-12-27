@@ -210,5 +210,5 @@ type fitted struct{ env extension.Env }
 
 func (f fitted) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
 	req.Reasoning = f.env.Fit(ctx, req.Model, req.Reasoning)
-	return f.env.UnmeteredModel().CreateStream(ctx, req, sink)
+	return f.env.UnmeteredModel(Name).CreateStream(ctx, req, sink)
 }

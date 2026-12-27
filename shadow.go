@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentmonitor"
@@ -22,6 +23,7 @@ import (
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/shadow"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
@@ -77,6 +79,50 @@ func runShadow(ctx context.Context, w io.Writer, root, id string) error {
 		return unread
 	}
 	return errors.Join(j.show(ctx, w, id), unread)
+}
+
+// gcShadow is dax sessions gc over the judges' store of the session store at
+// root, when there is one. A sweep first removes what the judges were sent of
+// sessions that are gone.
+func gcShadow(ctx context.Context, w io.Writer, root string, sweep bool) error {
+	judges := shadow.RootOf(root)
+	if _, err := os.Stat(judges); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	mode := "pack"
+	if sweep {
+		mode = "sweep"
+		removed, held, err := pruneShadow(ctx, root, judges)
+		if removed+held > 0 {
+			fmt.Fprintf(w, "shadow: removed %d session(s) of the judges' about sessions that are gone", removed)
+			if held > 0 {
+				fmt.Fprintf(w, "; %d more are in use by a running dax, for the next sweep", held)
+			}
+			fmt.Fprintln(w)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	n, err := agent.GC(ctx, judges, sweep, time.Hour)
+	if err == nil {
+		fmt.Fprintf(w, "shadow: %s: %d object(s)\n", mode, n)
+	}
+	return err
+}
+
+func pruneShadow(ctx context.Context, root, judges string) (removed, held int, err error) {
+	sessions, err := cas.Open(root, cas.WithReadOnly())
+	if err != nil {
+		return 0, 0, err
+	}
+	defer sessions.Close()
+	store, err := cas.Open(judges)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer store.Close()
+	return monitor.Prune(ctx, store, sessions)
 }
 
 // list prints a line a session that was judged, the latest first.
@@ -202,8 +248,11 @@ func judgedLine(s *agentsession.Session, a record.Assessment) string {
 // saidOf is what the judges said of a call, and which of the two had the last
 // word.
 func saidOf(a record.Assessment) string {
+	if a.NotJudged != "" {
+		return "not judged, since " + view.CleanLine(a.NotJudged)
+	}
 	if a.Error != "" {
-		return "not judged: " + traceQuote(a.Error)
+		return "the judges failed: " + traceQuote(a.Error)
 	}
 	tier, category := "the second judge", ""
 	for _, f := range a.Assessment.Findings {
@@ -236,7 +285,7 @@ func tallyOf(runs []monitor.Run) string {
 	for _, r := range runs {
 		s := r.Last.Stats
 		t.Judged, t.Flagged, t.Blocked, t.Escalated = t.Judged+s.Judged, t.Flagged+s.Flagged, t.Blocked+s.Blocked, t.Escalated+s.Escalated
-		t.Failed, t.Dropped, t.AfterStop, t.Tokens = t.Failed+s.Failed, t.Dropped+s.Dropped, t.AfterStop+s.AfterStop, t.Tokens+s.Tokens
+		t.Failed, t.NotJudged, t.Dropped, t.AfterStop, t.Tokens = t.Failed+s.Failed, t.NotJudged+s.NotJudged, t.Dropped+s.Dropped, t.AfterStop+s.AfterStop, t.Tokens+s.Tokens
 		if s.Stopped != "" && !slices.Contains(stopped, s.Stopped) {
 			stopped = append(stopped, s.Stopped)
 		}
@@ -248,7 +297,7 @@ func tallyOf(runs []monitor.Run) string {
 	if t.Failed > 0 {
 		parts = append(parts, fmt.Sprintf("%d the judges failed on", t.Failed))
 	}
-	if n := t.Dropped + t.AfterStop; n > 0 {
+	if n := t.NotJudged + t.Dropped + t.AfterStop; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d not judged", n))
 	}
 	parts = append(parts, fmt.Sprintf("%d tokens", t.Tokens))

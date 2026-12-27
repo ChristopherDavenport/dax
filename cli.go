@@ -304,6 +304,7 @@ func newSessionsCmd(p program) *cobra.Command {
 			n, err := agent.GC(cmd.Context(), root, args[0] == "sweep", time.Hour)
 			if err == nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s: %d object(s)\n", args[0], n)
+				err = gcShadow(cmd.Context(), cmd.OutOrStdout(), root, args[0] == "sweep")
 			}
 			return err
 		},

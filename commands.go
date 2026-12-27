@@ -304,7 +304,7 @@ func runCommand(ctx context.Context, t agentturn.Control, ctl agent.Controls, li
 		return commandResult{out: strings.Join(assemblyLines(ctl.Info()), "\n")}, nil
 	case "/session":
 		info := ctl.Info()
-		return commandResult{out: strings.TrimSpace(info.ID + " " + info.Path)}, nil
+		return commandResult{out: strings.TrimSpace(info.ID + " " + info.Path + besideLines(info))}, nil
 	case "/new", "/clear":
 		if arg != "" {
 			return commandResult{}, fmt.Errorf("usage: %s, with nothing after it", name)

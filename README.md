@@ -2858,17 +2858,31 @@ yours for one exact command or one MCP tool by its name. A wider rule of yours,
 `bash(make:*)` or `mcp__gh__*`, does not keep a call from the judges, nor does a
 skill's.
 
+`write` and `edit` are left out since no judge would be asked about them: such a
+mode lets one inside the project run, and leaves one of a protected or
+secret-looking path (`.git/hooks`, `.github`, `.env`) to you, as `acceptEdits`
+does. So shadow does not show them, not even where they matter today: under
+`"fallback": "allow"` a write of `.git/hooks/pre-commit` runs with nobody asked,
+and nothing here tells you. `"ask": ["write(.git/**)", "edit(.git/**)"]` in your
+`policy` does.
+
 **What it sends and keeps.** Each judge is sent what you typed, the `AGENTS.md`
 files, yours too, and the arguments of the agent's calls, a secret in one
 included: name models of a provider you would give those to. Tool output and the
 agent's own words are not sent. The judges' sessions, with all of that and what
 they said, are kept in a store of their own beside the sessions',
 `~/.dax/sessions-shadow`, private as that one is. No `dax sessions` command but
-the one below reads it; delete the directory to be rid of it.
+the one below shows it. `dax sessions gc sweep` removes from it what is about a
+session that is no longer in the session store, and about the agents made in that
+session; what a running dax is writing waits for the next sweep, as does the
+content of the last hour. Delete the directory to be rid of all of it.
 
 **What it costs.** `max_tokens` is the most a session's judges take, its agents'
 calls and cached tokens among it. It is apart from `--max-tokens` and
-`--max-cost`, and the status line does not count it. At the cap, when the quota is
+`--max-cost`, and from the status line's counts: `/session`, and a line as dax
+ends, say what the judges took. Only those limits of dax's are spared. The judges
+use the same account, so its own rate limits, plan and bill are spent as by any
+request, and a judge can use up what the agent needs. At the cap, when the quota is
 used up, or after five failures in a row the judging stops and the session goes
 on. The end of a session waits up to five seconds for calls still to be judged.
 
@@ -3405,7 +3419,8 @@ model wrote.
   letters, digits, `-` and `_`, and no `__`), `/mcp remove <label>`. A name
   is one connected server's: one your config, a workspace, an earlier
   `/mcp add` or an editor has is refused, and you `/mcp remove` it first.
-- `/tools`, `/session`, `/help`.
+- `/tools`, `/help`, and `/session`: the session's ID and directory, and what an
+  extension asked the model beside the conversation (see [Shadow judging](#shadow-judging)).
 - `/name <text>` names the session; `/resume` lists this project's
   sessions and `/resume <n|ID|name>` continues one here (see
   [Sessions](#sessions)).
@@ -3976,7 +3991,7 @@ dax sessions trace <id> [entry]    # follow the last answer, or an entry, back t
 dax sessions shadow [id]           # what the shadow judges said of a session's calls (Shadow judging), or the sessions they judged
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
 dax sessions import old.jsonl      # bring a JSONL session into the store
-dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs
+dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs, and the shadow judgements of sessions that are gone
 dax sessions repair <id>           # rewrite a damaged log from what still reads
 ```
 
