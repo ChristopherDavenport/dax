@@ -3,6 +3,7 @@ package toolrender
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -61,28 +62,42 @@ func realProcessEnd(t *testing.T, command string) view.Call {
 	return c
 }
 
+// ranFor is how long the state line says a process ran.
+var ranFor = regexp.MustCompile(`^\[1\] exited -?\d+ after (\S+): `)
+
 func TestABackgroundProcessEndIsDrawnAsACommandsOutput(t *testing.T) {
 	rs := Renderers("")
 	for _, tc := range []struct {
 		name, command    string
-		first            string // the state line the tool wrote, as far as the test can know it
+		first            string // the state line the tool wrote, as far as the test can know it, TIME how long it says it ran
 		collapsed        []string
 		expanded         []string
 		collapsedNoLines bool
 	}{
-		{name: "exit 0", command: "sleep 1.4; echo one; echo two", first: "[1] exited 0 after 1s: sleep 1.4; echo one; echo two",
+		{name: "exit 0", command: "sleep 1.4; echo one; echo two", first: "[1] exited 0 after TIME: sleep 1.4; echo one; echo two",
 			collapsed: []string{"· 2 lines (ctrl+o)"},
-			expanded:  []string{"one", "two", "exit 0 after 1s"}},
-		{name: "exit 0 with no output", command: "sleep 1.4", first: "[1] exited 0 after 1s: sleep 1.4",
+			expanded:  []string{"one", "two", "exit 0 after TIME"}},
+		{name: "exit 0 with no output", command: "sleep 1.4", first: "[1] exited 0 after TIME: sleep 1.4",
 			collapsed: []string{},
-			expanded:  []string{"exit 0 after 1s"}},
-		{name: "exit 3", command: "sleep 1.4; echo a; echo b; echo c; echo d; echo oops; exit 3", first: "[1] exited 3 after 1s: ",
-			collapsed: []string{"exit 3 after 1s", "… 2 lines before", "c", "d", "oops"},
-			expanded:  []string{"a", "b", "c", "d", "oops", "exit 3 after 1s"}},
+			expanded:  []string{"exit 0 after TIME"}},
+		{name: "exit 3", command: "sleep 1.4; echo a; echo b; echo c; echo d; echo oops; exit 3", first: "[1] exited 3 after TIME: ",
+			collapsed: []string{"exit 3 after TIME", "… 2 lines before", "c", "d", "oops"},
+			expanded:  []string{"a", "b", "c", "d", "oops", "exit 3 after TIME"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := realProcessEnd(t, tc.command)
-			if !strings.HasPrefix(c.Output, tc.first) {
+			// How long it ran is the machine's to say: it is drawn as the tool wrote it.
+			took := ranFor.FindStringSubmatch(c.Output)
+			if took == nil {
+				t.Fatalf("the tool wrote %q, which says no time", c.Output)
+			}
+			timed := func(s string) string { return strings.ReplaceAll(s, "TIME", took[1]) }
+			for _, lines := range [][]string{tc.collapsed, tc.expanded} {
+				for i := range lines {
+					lines[i] = timed(lines[i])
+				}
+			}
+			if tc.first = timed(tc.first); !strings.HasPrefix(c.Output, tc.first) {
 				t.Fatalf("the tool wrote %q, want it to start %q", c.Output, tc.first)
 			}
 			if got, want := head(rs["background"], c), "background $ "+strings.Split(tc.command, "\n")[0]; got != want {
