@@ -441,6 +441,11 @@ func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
 		t.Logf("gc sweep, dry %v:\n%s", dry, out.String())
 		return out.String()
 	}
+	// The judges work beside each other, so whose session was written last, by
+	// which the lines are ordered, is not known.
+	sorted := func(s string) string {
+		return strings.Join(slices.Sorted(strings.SplitSeq(s, "\n")), "\n")
+	}
 	sweeps := func(what string, dry bool, want ...string) {
 		t.Helper()
 		got := madeUp.ReplaceAllStringFunc(sweep(dry), func(id string) string {
@@ -449,8 +454,8 @@ func TestAGoneSessionsJudgementsAreSweptWithIt(t *testing.T) {
 		if !dry {
 			got = regexp.MustCompile(`shadow: sweep: \d+ object\(s\)\n$`).ReplaceAllString(got, "")
 		}
-		if want := strings.Join(want, "\n") + "\n"; got != want {
-			t.Errorf("%s:\n%s\nwant\n%s", what, got, want)
+		if want := strings.Join(want, "\n") + "\n"; sorted(got) != sorted(want) {
+			t.Errorf("%s:\n%s\nwant, in any order,\n%s", what, got, want)
 		}
 	}
 	sweeps("with both there", false, "shadow: removed 0 of the judges' sessions in all")
