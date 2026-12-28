@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.115 - 2026-12-28
 
 - Fixed: an agent dax made that answered just as you closed the session lost its answer: the record said that the close had cancelled its task, or nothing, and the resumed session told the model that it was cut or lost. The answer is on the record now, and the resumed session's model has it.
 - Fixed: a background command that ended by itself just as you closed the session was recorded as cancelled by the close. It has its own end now, once, and the resumed session's model has its output.
