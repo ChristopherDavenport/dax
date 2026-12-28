@@ -108,10 +108,11 @@ func (e *evalSlot) session() *Session {
 
 // SessionOptionsOf are the options a recorder of a session under o is
 // opened with, as dax opens its own: the environment entry from the
-// workspace the tools act in, and the instructions as the kit's parts.
-// Both read the session Build opens over that recorder, which the last
-// option binds them to: o itself is only what Build is given.
-func SessionOptionsOf(Options) []session.Option {
+// workspace the tools act in, the instructions as the kit's parts, and the
+// links to the agents its calls reach (linkedTools), of which the tools are
+// o's extensions'. The first two read the session Build opens over that
+// recorder, which the last option binds them to.
+func SessionOptionsOf(o Options) []session.Option {
 	slot := &evalSlot{}
 	return []session.Option{
 		session.WithEnv(func(ctx context.Context) (*agentsession.EnvEntry, error) {
@@ -128,6 +129,7 @@ func SessionOptionsOf(Options) []session.Option {
 			}
 			return s.Kit.PartsFor(ctx, req)
 		}),
+		linkedTools(o.Extensions),
 		func(r *session.Recorder) { evalBound.Store(r, slot) },
 	}
 }

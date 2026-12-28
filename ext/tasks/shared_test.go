@@ -2,9 +2,12 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
@@ -46,33 +49,34 @@ func (c cancellable) State(context.Context) (agenttool.TaskState, error) {
 
 func (c cancellable) Cancel(context.Context) error { close(c.done); return nil }
 
-// The reader's own tasks come first, then the list's that are not among
-// them, each once; another agent's says whose it is, its name quoted where
-// not plain, and cancelling or reading its end promises no late result.
+// The reader's own tasks and the list's that are not among them come each once,
+// the longest waited for first, one of no known start last; another agent's says
+// whose it is, its name quoted where not plain, and cancelling or reading its end
+// promises no late result.
 func TestOtherAgentsTasksFollowTheReadersOwn(t *testing.T) {
 	own := cancellable{"own-task", make(chan struct{})}
 	peers := cancellable{"peer-task", make(chan struct{})}
 	odd := cancellable{"odd-task", make(chan struct{})}
 	env := &sharedEnv{shared: []extension.SharedTask{
 		{Call: "c1", Tool: "background", Task: own},
-		{Call: "c1", Tool: "background", Agent: "bee", Task: peers},
+		{Call: "c1", Tool: "background", Agent: "bee", Task: peers, Args: json.RawMessage(`{"command": "make"}`), Started: time.Now().Add(-90 * time.Second)},
 		{Call: "c3", Tool: "background", Agent: "a b\nc", Task: odd},
 	}}
 	r := &registry{env: env}
 	handBack(r, "c1", "background", own)
 
 	got := strings.Split(run(t, r, taskguide.ListTool, listArgs{}), "\n")
-	want := []string{"[own-task] background (call c1) working", "[peer-task] background (call c1) (started by the agent bee) working", `[odd-task] background (call c3) (started by the agent "a b\nc") working`}
-	if len(got) != len(want) {
-		t.Fatalf("tasks = %q, want %d lines", got, len(want))
+	want := []string{
+		"3 running",
+		`  eer-task    1m  background "{\"command\":\"make\"}"  (started by the agent bee)`,
+		`  own-task    0s  background "{\"n\":1}"`,
+		`  odd-task  background  (started by the agent "a b\nc")`,
 	}
-	for i, w := range want {
-		if !strings.HasPrefix(got[i], w) {
-			t.Errorf("line %d = %q, want it to start %q", i, got[i], w)
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tasks = %q, want %q", got, want)
 	}
 	// A call ID two agents share is the reader's own.
-	if got := run(t, r, taskguide.CancelTool, cancelArgs{ID: "c1"}); !strings.Contains(got, "[own-task]") || !strings.HasSuffix(got, "[cancelled; its end comes to you as the call's late result]") {
+	if got := run(t, r, taskguide.CancelTool, cancelArgs{ID: "c1"}); !strings.HasPrefix(got, "own-task  background ") || !strings.HasSuffix(got, "[cancelled; its end comes to you as the call's late result]") {
 		t.Errorf("cancelling one's own = %q", got)
 	}
 	if got := run(t, r, taskguide.CancelTool, cancelArgs{ID: "peer-task"}); !strings.HasSuffix(got, "\n[cancelled]") {
@@ -90,10 +94,10 @@ func TestOtherAgentsTasksFollowTheReadersOwn(t *testing.T) {
 // first; a running one stays.
 func TestEndedTasksAreBoundedOverAllCallers(t *testing.T) {
 	r := &registry{}
-	r.add("first", "call_run", "t", opaque2("running"))
+	r.add("first", "call_run", "t", nil, opaque2("running"))
 	for c := range keepEndedAll/keepEnded + 1 {
 		for i := range keepEnded {
-			r.add(fmt.Sprintf("caller-%02d", c), "call", "t", ended(fmt.Sprintf("%02d-%02d", c, i)))
+			r.add(fmt.Sprintf("caller-%02d", c), "call", "t", nil, ended(fmt.Sprintf("%02d-%02d", c, i)))
 		}
 	}
 	if len(r.all) != keepEndedAll+1 {
@@ -118,7 +122,7 @@ func TestARegistryKeepsCallersApart(t *testing.T) {
 	}
 	handBack(r, "c2", "remote", opaque2("alices"))
 	env.who = ""
-	if got := run(t, r, taskguide.ListTool, listArgs{}); strings.Contains(got, "alices") || !strings.Contains(got, "the-persons") {
+	if got := run(t, r, taskguide.ListTool, listArgs{}); !strings.HasPrefix(got, "1 running\n  -persons ") {
 		t.Errorf("the person reads %q, want the person's alone", got)
 	}
 	if got := run(t, r, taskguide.CancelTool, cancelArgs{ID: "alices"}); !strings.HasPrefix(got, "ERR no task") {
@@ -132,12 +136,12 @@ func TestAnotherHandleOfATaskIsReadFromThen(t *testing.T) {
 	first, second := cancellable{"one", make(chan struct{})}, cancellable{"one", make(chan struct{})}
 	env := &sharedEnv{shared: []extension.SharedTask{{Call: "c1", Tool: "background", Agent: "bee", Task: first}}}
 	r := &registry{env: env}
-	if got := run(t, r, taskguide.ListTool, listArgs{}); !strings.Contains(got, " working") {
+	if got := run(t, r, taskguide.ListTool, listArgs{}); !strings.HasPrefix(got, "1 running\n  one  background") {
 		t.Fatalf("tasks = %q", got)
 	}
 	close(first.done)
 	env.shared[0].Task = second
-	if got := run(t, r, taskguide.ListTool, listArgs{}); !strings.Contains(got, " working") {
+	if got := run(t, r, taskguide.ListTool, listArgs{}); !strings.HasPrefix(got, "1 running\n  one  background") {
 		t.Errorf("tasks = %q, want the new handle's state", got)
 	}
 }

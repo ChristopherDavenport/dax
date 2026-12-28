@@ -63,14 +63,14 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 				t.Errorf("the agent is offered %v, want its grant and the task tools %v", got, want)
 			}
 			read := model.of("A").everRead
-			if len(read) != 2 || !strings.Contains(read[1], pidfile) || strings.Contains(read[1], daxa2a.AgentSendTool) {
+			if len(read) != 2 || commands(read[1]) != 1 || !strings.Contains(read[1], "echo $$ > ") || strings.Contains(read[1], "builder: ") {
 				t.Fatalf("the agent read %q, want its tasks to list its own command and nothing of the main agent's", read)
 			}
 			id := heldTask.FindStringSubmatch(read[0])
 			if id == nil {
 				t.Fatalf("no task in %q", read[0])
 			}
-			if list := toolOf(t, s, "tasks", `{}`); !strings.Contains(list, daxa2a.AgentSendTool) || len(commandsOf(t, s, "builder")) != 1 {
+			if list := toolOf(t, s, "tasks", `{}`); !strings.Contains(list, `"builder: go"`) || len(commandsOf(t, s, "builder")) != 1 {
 				t.Errorf("the main agent's tasks = %q, want its message and the agent's command as the agent's", list)
 			}
 
@@ -90,5 +90,30 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 				t.Errorf("%d questions were put to the person, want none", n)
 			}
 		})
+	}
+}
+
+// Two conversations of one agent count each other's ended work as the agent's own
+// (madeTools), and the list says that a result may have gone to the other.
+func TestAnAgentsOtherConversationCountsItsEndedWork(t *testing.T) {
+	t.Parallel()
+	model := script(map[string][][2]string{
+		"main": {makesWith("builder", "A", "background"), sendAgent("builder", "go")},
+		"A":    {startIn("sleep 2; echo THE-RESULT")},
+	})
+	s, _, _ := rolesSession(t, model, func(o *agent.Options) { o.Policy.User.Allow = append(o.Policy.User.Allow, "bash") })
+	begun(t, s)
+	waitUntil(t, "the result in the first conversation", func() bool { return model.told("A", "[The late result", "THE-RESULT") })
+	rest(t, s)
+
+	model.then(map[string][][2]string{"main": {sendAgent("builder", "and now")}, "A": {{"tasks", `{}`}}})
+	begun(t, s)
+	rest(t, s)
+	got := model.of("A")
+	if want := "nothing is running\n1 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours."; !strings.HasPrefix(got.read, want) {
+		t.Errorf("the other conversation's tasks = %q, want %q", got.read, want)
+	}
+	if slices.ContainsFunc(got.users, func(u string) bool { return strings.Contains(u, "THE-RESULT") }) {
+		t.Errorf("the other conversation was sent the result: %q", got.users)
 	}
 }

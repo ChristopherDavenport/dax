@@ -75,8 +75,7 @@ func New(maxRead int64) extension.Extension {
 			}
 			return tool.BuiltinsWith(e.Files, maxRead, proc)
 		},
-		TaskWords: taskWords,
-		ReadOnly:  []string{"read", "glob", "grep", "ls", "bash"},
+		ReadOnly: []string{"read", "glob", "grep", "ls", "bash"},
 		// read_output reads the session's own kept outputs, so it runs
 		// where the session does, through the kit.
 		Owns: []string{"read_output"},
@@ -112,17 +111,6 @@ func New(maxRead int64) extension.Extension {
 			"read_output": toolview.Harness,
 		},
 	}
-}
-
-// taskWords is what a background process's task is doing: its command.
-func taskWords(name string, args json.RawMessage) string {
-	var in struct {
-		Command string `json:"command"`
-	}
-	if name != "background" || json.Unmarshal(args, &in) != nil {
-		return ""
-	}
-	return in.Command
 }
 
 // gitAfterBash is dax-coding's after-call hook: a bash call whose

@@ -131,6 +131,7 @@ func (s *handOrders) offered(marker string) []string {
 // order, with what each answered, and logged the lines of its log.
 type handSession struct {
 	t     *testing.T
+	maker *fakeMaker
 	s     *agent.Session
 	opts  func() agent.Options
 	logMu sync.Mutex
@@ -139,10 +140,13 @@ type handSession struct {
 
 // newHandSession is a session with a workspace w, a peer rev in it and a peer
 // holder that was given rev.
-func newHandSession(t *testing.T, model *handOrders) *handSession {
+func newHandSession(t *testing.T, model *handOrders, edit ...func(*handSession)) *handSession {
 	t.Helper()
 	base := t.TempDir()
-	h := &handSession{t: t}
+	h := &handSession{t: t, maker: &fakeMaker{}}
+	for _, f := range edit {
+		f(h)
+	}
 	h.opts = func() agent.Options {
 		return agent.Options{
 			Model: "scripted", Streamer: model, Dir: base, WorkspaceName: "here",
@@ -155,7 +159,7 @@ func newHandSession(t *testing.T, model *handOrders) *handSession {
 			},
 			Policy: &policy.Settings{Builtin: true, Fallback: "ask"},
 			Extensions: []extension.Extension{
-				workspaces.New(&fakeMaker{}), tasks.New(),
+				workspaces.New(h.maker), tasks.New(),
 				daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "scripted"}}),
 			},
 		}
@@ -171,15 +175,47 @@ func newHandSession(t *testing.T, model *handOrders) *handSession {
 	return h
 }
 
+// slowly has the maker do what verbs name only some time after the run that asked
+// for it ended, told that the call goes on, as a machine at work may.
+func slowly(verbs ...string) func(*handSession) {
+	return func(h *handSession) {
+		h.maker.during = map[string]func(){}
+		for _, v := range verbs {
+			h.maker.during[v] = func() {
+				told := func() bool {
+					st := h.s.State()
+					if st.Running {
+						return false
+					}
+					for _, it := range st.Transcript {
+						o, ok := it.(*openresponses.FunctionCallOutput)
+						if ok && strings.Contains(o.Output.Text, slowWords[v]) {
+							return true
+						}
+					}
+					return false
+				}
+				for end := time.Now().Add(20 * time.Second); !told() && time.Now().Before(end); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+	}
+}
+
+// slowWords begin what the call says that has the maker do each verb.
+var slowWords = map[string]string{"make": making, "return": closing}
+
 // order has the main agent make one call, and returns what it answered: a
-// message's answer, once it has come.
+// message's answer, once it has come, and what a call that took long came to.
 func (h *handSession) order(o string) string {
 	h.t.Helper()
 	return h.ordered(o, true)
 }
 
 // send has the main agent make one call, and returns what the call itself
-// returned, without waiting for a message's answer.
+// returned, or came to when it took long, without waiting for a message's answer.
 func (h *handSession) send(o string) string {
 	h.t.Helper()
 	return h.ordered(o, false)
@@ -194,9 +230,11 @@ func (h *handSession) ordered(o string, wait bool) string {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	going := []string{making, closing}
 	if wait {
-		answered(h.t, ctx, h.s, allow)
+		going = append(going, sentTo)
 	}
+	answered(h.t, ctx, h.s, allow, going...)
 	return strings.Join(outputs(h.s.State().Transcript, end.Items), "\n")
 }
 
@@ -211,8 +249,13 @@ func (h *handSession) want(o, part string) {
 // holder lacks; a closed workspace ends what it takes, and a resumed session
 // does not run it.
 func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
+	t.Run("at once", func(t *testing.T) { handedOn(t) })
+	t.Run("the workspace slow to make and to close", func(t *testing.T) { handedOn(t, slowly("make", "return")) })
+}
+
+func handedOn(t *testing.T, edit ...func(*handSession)) {
 	model := &handOrders{}
-	h := newHandSession(t, model)
+	h := newHandSession(t, model, edit...)
 	first := h.order(`agent_send {"agent":"holder","input":"go"}`)
 	if !strings.Contains(first, "got: ran it") {
 		t.Fatalf("the holder answered %q", first)

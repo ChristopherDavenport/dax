@@ -6,14 +6,17 @@ package a2a_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -101,12 +104,17 @@ func tellMain(t *testing.T, s *agent.Session, name, args string) (returned, resu
 	return returned, lateOf(s, returned)
 }
 
-// beginMain has the main agent make a call, and is what it returned.
+// beginMain has the main agent make a call, and is what it returned. A run
+// that something late began by itself is waited for.
 func beginMain(t *testing.T, s *agent.Session, name, args string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText(name+" "+args))
+	for errors.Is(err, agentturn.ErrRunning) && ctx.Err() == nil {
+		time.Sleep(10 * time.Millisecond)
+		end, err = agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText(name+" "+args))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

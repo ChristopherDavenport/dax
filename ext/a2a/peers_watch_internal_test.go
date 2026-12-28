@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 
@@ -86,8 +87,8 @@ func TestLeftRunningIsOfToolsTheLoopHolds(t *testing.T) {
 		want bool
 	}{
 		{"the main conversation", &peerSet{hub: h}, true},
-		{"a peer that holds the tool", &peerSet{hub: h, key: "peer_a_main", noted: loopNote{held: []string{"bash"}, holder: &extension.Holder{}}}, true},
-		{"a peer that does not", &peerSet{hub: h, key: "peer_a_main", noted: loopNote{held: []string{"read"}, holder: &extension.Holder{}}}, false},
+		{"a peer that holds the tool", &peerSet{hub: h, key: "peer_a_main", noted: loopNote{has: agentkit.Definition{Tools: []string{"bash"}}, holder: &extension.Holder{}}}, true},
+		{"a peer that does not", &peerSet{hub: h, key: "peer_a_main", noted: loopNote{has: agentkit.Definition{Tools: []string{"read"}}, holder: &extension.Holder{}}}, false},
 	} {
 		if got := tc.c.leftRunning(t.Context(), "helper"); got != tc.want {
 			t.Errorf("%s: leftRunning = %v, want %v", tc.name, got, tc.want)

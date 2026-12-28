@@ -259,6 +259,9 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 	defer cancel()
 	srv.Shutdown(sctx)
 	srv.Close()
+	if l := strings.TrimSpace(besideLines(sess.Info())); l != "" {
+		fmt.Fprintln(out, l)
+	}
 	fmt.Fprintln(out, resumeLine(f.info.Name, si.ID))
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return serveErr

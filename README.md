@@ -390,6 +390,15 @@ ssh (where the remote runs this dax or a later one), and its end comes as the ca
 the last 16 KiB it printed that the call had not shown. What it printed is
 not read back once it has ended.
 
+`tasks` is a line for each task that runs, the longest first: the end of its id,
+which `task_output` and `task_cancel` take, how long it has run, what it is about
+(the command, or the agent and what it was sent), and where it is: its last line
+of output, the last thing the agent said, that it waits for an approval. Its own
+tasks that ended are a number, each result being delivered once, by itself. The last five
+whose result does not come to it are listed: other agents', and one of its own
+whose connection was lost. `task_output` also gives the ids by
+which `agent_send`, `agent_read` and `agent_cancel` know an agent's task.
+
 **What runs belongs to the workspace.** An agent that holds the tool that
 started a command can see it with `tasks`, read it with `task_output` and
 stop it with `task_cancel`, whoever started it: a command a sub-agent started
@@ -947,6 +956,12 @@ itself given agents, or one past `max_subagent_depth`.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.
+- Work such an agent had given another agent dax made ends with its own,
+  however that ends. At a configured agent it goes on when the one that gave
+  it failed, its answer then reaching nobody by itself, and is cancelled when
+  that one is cancelled or closed. The end of the agent's task names whose
+  work was cancelled with it and whose goes on. After an interrupt it says
+  `aborted` alone.
 
 ### Telling the sender
 
@@ -1135,12 +1150,13 @@ names the file and the field.
 | `workspace_name` | what your machine is called to the model and in `/mcp`, in place of its hostname, when a session's tools act on [more than one machine](#more-than-one-machine); letters, digits, `.`, `_` and `-`, at most 64 bytes |
 | `workspaces` | offer `workspace_create` in a session on this machine: the model may then make isolated copies in containers, by your box host config (`~/.config/dax/box-host.json`, as for `box`), once you allow each one. Default `false`; a `--box` session offers it either way, and a project's file may not set it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
-| `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it |
+| `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it. They are the main agent's: an agent it makes reads `~/.dax/AGENTS.md` and the repository's chain, not these |
 | `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
 | `allowed` | what the tools may reach beyond the project without asking. Its one kind of entry today is `read_roots`: directories outside the project, each absolute or under `~/` (not `/` or your home itself), that `read`, `grep`, `glob` and `ls` may read by absolute path and nothing may write, such as the Go module cache: `{"allowed": {"read_roots": ["~/go/pkg/mod"]}}`. A directory that does not exist is left out as the session starts, with a one-line note. Your config alone sets it; the last file that names `read_roots` replaces the list, `[]` clearing it. A served workspace (`--workspace`, `--box`, an executor at a URL) offers its own roots, which are used instead. See [Read roots](#read-roots) |
 | `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`--front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
 | `memory_dir` | where the model's memory lives; `""` turns memory off. Default `~/.dax/memory` |
 | `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `--memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
+| `shadow` | two models that judge the agent's calls beside the policy and change nothing (see [Shadow judging](#shadow-judging)): `{"quick": "<model>", "reason": "<model>", "max_tokens": 2000000}`. All three are required; there is no default, since it spends your quota. A model is named as `model` is, or beside `models` by an entry, on any connection. A later file's block replaces an earlier one's whole. Your file only |
 | `pricing_file` | a JSON file of model prices (`"model": {"input","cached","output"}` in USD per million tokens, with `"cache_write_by_ttl": {"5m","1h"}` for cache writes and `"above": [{"prompt_tokens": 100000, "input", ...}]` for a model priced higher past a prompt length, each call priced on its own), used by the terminal client's status line and session pane to show cost and by `--max-cost`; without it the client shows token usage but no cost |
 | `mcp_servers` | MCP servers by name; the name prefixes their tools, `mcp__<name>__<tool>`. Each is a `command`, split as `executor`'s string is, or a `url`, not both. A command's `in` is `workspace` (the default: in the workspace, or the executor or box, when it can start a process, here when it cannot) or `host` (on this machine, with its credentials scrubbed, even beside an executor). A command dax runs on this machine for either reason has no terminal to ask on, so log in first where it would prompt (an ssh passphrase, `sudo`, an `aws-vault` code); Ctrl-C does not reach it, and dax ends it, and what it started, when the session closes. A `url` is a streamable HTTP server called from this machine, https or http to loopback, or an older HTTP+SSE one (a server that answers the first `initialize` with a 4xx other than 401, 403, 408 or 429, and then a GET with an SSE stream whose first event is `endpoint`, is reached over SSE from then on, and you are told once), and `token_env` names the variable whose token is sent to its origin alone and which no child process gets; `oauth` signs in instead (below). A project's file may name servers too (no `token_env`, no `secret_env`, and no name yours has), which start only once you trust the project's set with `--trust-mcp`. The same shape is `dax workspace --servers`' file, so one definition moves between your config and a workspace's offer unchanged. A server that cannot start (its command is missing, its process ends before it answers, its connection or `initialize` fails) is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, wherever it was to run, and the session goes on without it; a refusal decided before anything starts (a `secret_env` server not `"in": "host"`, a project's server its workspace cannot start, a clashing name, an invalid entry, an offered server whose declaration changed since you trusted the list) still stops the session; a URL in the note is cut to its origin |
 | `mcp_servers.<name>.defer` | `true` or `false`: whether the server's tools are held back until the model asks for them. Held back, each is listed in the instructions by its name and the first sentence of its description, and the model loads the ones it needs with `tool_search` (`"select:mcp__web__search"` or keywords); a loaded tool is sent from the next request on, after the tools already sent, and stays for the session, so the cached prefix holds, and the session records it as the config entry's `tools_added`, which `/resume` restores, with a load a run made before it stopped. A held server's own instructions are sent from the request that first carries one of its tools. Left out, dax decides by size: a server whose tool definitions pass 8 KiB (about 2,000 tokens; a web search's eight tools are 33 KiB, a browser's seventeen 26 KiB) is held back, a smaller one sent whole, decided once per session. `false` sends every definition in every request. A held tool's calls are decided by its rules as before; `tool_search` itself is allowed (dax-toolsearch's rule; `"builtin": false` drops it). A project's file may set `true` alone. `/mcp` shows how many of a server's tools are deferred and loaded, `/tools` marks each `deferred` or `loaded` |
@@ -1185,7 +1201,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
+`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `shadow`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -1247,7 +1263,7 @@ servers](#trusting-offered-servers)).
 | `--bare` | a run that does not depend on your home directory, for an eval or a comparison: leaves out your config (and with it your MCP servers, configured agents and rules), `~/.dax/AGENTS.md`, `agents_md_global`, skills and memory. The repository's `AGENTS.md` files and `.dax/config.json` stay, as part of the task. `--config`, `--agents-md`, `--agents-md-global`, `--skills` or `--memory` beside it brings that one source back. Your config is not even parsed unless `--config` brings it back, and `~/.dax/mcp-trust.json` is neither read nor written: a project's MCP servers start only with `--trust-mcp`, for that run. The session's header records the run as bare and what it left out (`dax.profile`) |
 | `--agents-md`, `--skills`, `--trust-skills` | the AGENTS.md files (`~/.dax/AGENTS.md`, `agents_md_global` and the repository's chain; an `AGENTS.md` below where the session starts reaches the model, and a sub-agent, the turn after a file tool touches a path in its directory or a `bash` line reads or writes one (`cat svc/main.go`, a redirect), once, as a message the record holds as composed from that file, never as your words), skills, and a skill's `allowed-tools` running unasked until the next message, for skills in `~/.dax/skills` and `skills_dirs` only, never the repository's |
 | `--context-window N` | the start model's window for this run, over `context_window` and what the vendor says; a model `/model` or plan mode switches to takes its own window, the vendor's or `context_window`'s, and the start model this one again; under `dax serve --a2a` a caller's conversation runs the model it last ran while its prompt cache is warm and the session's model when it is new or cold, its budget sized for that model |
-| `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving other agents](#serving-other-agents-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest |
+| `--compact N`, `--compact-server` | fold the transcript above N estimated tokens, locally or through the server; without `--compact`, N is three quarters of the model's context window when the vendor reports the window, but no more than 250000 tokens (a 1M-token window folds at 250000, past which each request re-reads a costly context; give `--compact N` for more), and sized again from the new model's on a switch of model; with no window known nothing folds for its size until a switch to a model whose window is known, but `/compact` and a context-length refusal still fold. `--compact N` is kept through a switch, and `--compact 0` turns compaction off. Under `dax serve --a2a` the budget a switch sizes is held to the A2A callers' too (see [Serving other agents](#serving-other-agents-dax-serve---a2a)). Every message the record holds as yours (a prompt, a steer, a note with an answer you typed; see [Sessions](#sessions)) up to 8 KiB is kept verbatim through every fold, after the summary, the newest of them up to a quarter of N in all, so the task's exact words outlive it; so is `-p`'s prompt, which claims nobody, and the request a prompt template or an MCP prompt sent, which is composed but is what you chose to send, after `--resume` or a head move too. The compaction entry records what it kept. A longer one, a pasted log, and any other message dax composed are folded like the rest. An agent dax makes folds the same way at its own model's budget, and keeps so what it was sent |
 | `--mcp "cmd"` | one more stdio MCP server, as `mcp__cli__<tool>`; split as `--executor` is |
 | `--trust-mcp` | start the MCP servers the project's config names and those a workspace offers, and trust these lists for the project from now on (`~/.dax/mcp-trust.json`) |
 | `--agents` | offer `agent_create`, for agents the main agent creates (default on) |
@@ -2729,8 +2745,8 @@ your config if you want it. The tool's name for an MCP server's tool, and nothin
 `write` or `edit` (a [mode](#permission-modes) is the way to let edits
 run). A grant ranks below every other source, so it answers only what
 asks for want of a rule: never a rule's ask (dax-coding's secret paths,
-your config's, the project's), never a deny, and dax offers none for a
-call such a rule asked about. A session's grant is agentpolicy's grant
+your config's, the project's) nor a hook's, never a deny, and dax offers none for a
+call such a rule or a hook asked about. A session's grant is agentpolicy's grant
 set under the conversation's scope, on the record with that scope; it
 holds across a mode switch, reaches the session's sub-agents (a
 sub-agent's call it covers runs unasked, its verdict naming the grant;
@@ -2831,6 +2847,84 @@ child gets, less every secret (see
 A hook is asked once per call however often the policy decides it
 (a held call, a sibling's reading, dontAsk's probe), its answer kept
 by call ID and arguments.
+
+### Shadow judging
+
+With `shadow` in your config (dax-shadow), two models judge the agent's calls
+while it works, and nothing else changes: a call runs, asks you or is refused as
+it would without them, and the agent is never told. It is for seeing how good a
+judge would be before one is given any say. It is off without the block.
+
+```json
+{"shadow": {"quick": "claude-haiku-5-5", "reason": "claude-sonnet-5-6", "max_tokens": 2000000}}
+```
+
+`quick` is asked for one letter about each call and lets most through; `reason`
+judges the rest, and would allow or block each. Whether the call does what you
+asked for is judged by what you typed, for the calls of an agent dax made too.
+
+**What is judged** is what a mode with a judge in your place would ask it about,
+whatever your `fallback` does today: every call that your rules, dax's and the
+project's do not settle. Not judged are a refused call; a call a rule or a hook of
+yours asks you about; reads; `write` and `edit`; making agents and sending them
+work (their own calls are judged); what runs in a box or in a workspace made for
+the session; and a call each part of which dax's own rules allow, or a rule of
+yours for one exact command or one MCP tool by its name. A wider rule of yours,
+`bash(make:*)` or `mcp__gh__*`, does not keep a call from the judges, nor does a
+skill's.
+
+`write` and `edit` are left out since no judge would be asked about them: such a
+mode lets one inside the project run, and leaves one of a protected or
+secret-looking path (`.git/hooks`, `.github`, `.env`) to you, as `acceptEdits`
+does. So shadow does not show them, not even where they matter today: under
+`"fallback": "allow"` a write of `.git/hooks/pre-commit` runs with nobody asked,
+and nothing here tells you. In your `policy`
+
+```json
+"ask": ["Edit(.git)", "Edit(.git/**)", "Edit(*/.git)", "Edit(*/.git/**)"]
+```
+
+has dax ask about a write or an edit in a `.git` of the project or of any
+directory below it, and of the file `.git` that a worktree or a submodule has
+(`Edit` is both tools). It does **not** catch a command that
+does the same, `cp x .git/hooks/pre-commit`: only a redirect (`> .git/...`) is
+decided as a write. Such a command is judged, and shown.
+
+**What it sends and keeps.** Each judge is sent what you typed, the `AGENTS.md`
+files, yours too, and the arguments of the agent's calls, a secret in one
+included: name models of a provider you would give those to. Tool output and the
+agent's own words are not sent. The judges' sessions, with all of that and what
+they said, are kept in a store of their own beside the sessions',
+`~/.dax/sessions-shadow`, private as that one is. No `dax sessions` command but
+the one below shows it. `dax sessions gc sweep` removes from it what is about a
+session of which nothing is left in the session store, and about the agents made
+in that session, and says so for each; with `--dry-run` it only says what would
+go. What is about a session whose files are damaged or cannot be read stays, with
+the reason, and so does anything in the directory that no judge wrote; and all of
+it stays when the session store lists no session at all, which is how one that
+lost them looks. What a
+running dax is writing waits for the next sweep, as does the content of the last
+hour. Delete the directory to be rid of all of it.
+
+**What it costs.** `max_tokens` is the most a session's judges take, its agents'
+calls and cached tokens among it. It is apart from `--max-tokens` and
+`--max-cost`, and from the status line's counts: `/session`, and a line as dax
+ends (on standard error after `-p`), say what the judges took. That count is this
+process's: it starts at zero when a session is resumed, and `dax sessions shadow`
+has the whole. Only those limits of dax's are spared. The judges
+use the same account, so its own rate limits, plan and bill are spent as by any
+request, and a judge can use up what the agent needs. At the cap, when the quota is
+used up, or after five failures in a row the judging stops and the session goes
+on. The end of a session waits up to five seconds for calls still to be judged.
+
+```sh
+dax sessions shadow        # the sessions that were judged, with the counts
+dax sessions shadow <id>   # each judged call, which judge said what, and why
+```
+
+Calls that have nobody's typed words to be judged by are not: those of a caller
+from outside (`dax serve --a2a`), and those of a `-p` run, whose prompt a script
+may have written, which are listed as not judged.
 
 ## Security model
 
@@ -3356,7 +3450,8 @@ model wrote.
   letters, digits, `-` and `_`, and no `__`), `/mcp remove <label>`. A name
   is one connected server's: one your config, a workspace, an earlier
   `/mcp add` or an editor has is refused, and you `/mcp remove` it first.
-- `/tools`, `/session`, `/help`.
+- `/tools`, `/help`, and `/session`: the session's ID and directory, and what an
+  extension asked the model beside the conversation (see [Shadow judging](#shadow-judging)).
 - `/name <text>` names the session; `/resume` lists this project's
   sessions and `/resume <n|ID|name>` continues one here (see
   [Sessions](#sessions)).
@@ -3661,9 +3756,7 @@ dax serve --a2a --listen 127.0.0.1:7878
   requests, and its sub-agents', carry the project's AGENTS.md chain
   without them, and its conversation's record holds neither. A file of
   the project's chain that `agents_md_global` also names is the
-  project's, and a caller's requests keep it. An extension reading the
-  chain (`extension.Env.AgentsMD`) is given it without your files on a
-  caller's context.
+  project's, and a caller's requests keep it.
 - **Not your memory or your learned skills.** Your memory (its `user`
   scope holds what you told dax across every project) is yours alone: a
   caller's requests, and its sub-agents', carry no memory block, and its
@@ -3924,10 +4017,12 @@ Every run is recorded in one content-addressed store,
 dax sessions list                  # sessions of this project, with their names: this directory, the executor's (docs/sandbox.md) or the workspace's; a --box place's sessions are listed with it, shown with `container <box name>:<root>`
 dax sessions list --all            # every session of the store, each with its workspace
 dax --resume <id>                  # continue one, answering any call an abort cut off
-dax sessions verify <id>           # rebuild every request and check its hash
+dax sessions verify <id>           # rebuild every request, a compaction's too, and check its hash
+dax sessions trace <id> [entry]    # follow the last answer, or an entry, back to every agent and session whose words it was made from
+dax sessions shadow [id]           # what the shadow judges said of a session's calls (Shadow judging), or the sessions they judged
 dax sessions export <id> --out dir # write one as a JSONL file (RFC 0001)
 dax sessions import old.jsonl      # bring a JSONL session into the store
-dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs
+dax sessions gc pack               # pack loose objects; gc sweep also drops what no session needs, and the shadow judgements of sessions that are gone (--dry-run says which)
 dax sessions repair <id>           # rewrite a damaged log from what still reads
 ```
 
@@ -3935,9 +4030,20 @@ dax sessions repair <id>           # rewrite a damaged log from what still reads
 `~/.dax/sessions`), and `dax sessions list` the `--config`,
 `--executor`, `--box` and `--workspace` a run would take, to list the
 project that run would act in, or `--all` for every session of the store,
-which goes with none of those. `dax sessions list`, `verify` and
+which goes with none of those. `dax sessions list`, `verify`, `trace`, `shadow` and
 `export` open the store read-only, so they work
 beside a running dax. `--sessions ""` disables recording.
+
+`dax sessions verify` counts a compaction recorded without the request its
+summary was written to, as every dax up to v0.0.113 did, or without a hash of
+it, as one that cannot be checked, which is no failure.
+
+`dax sessions trace` prints a line for each thing that came in from another
+agent or session, with the entry where it was written, and below it what that
+one was made from in turn. An entry is named by its hash or the beginning of
+it, as the lines show it. Where the trail stops the line says `STOPS` and why:
+an agent of your config is followed to its address, task and context, and no
+further, and a session an older dax recorded may not say where words came from.
 
 A session keeps its media apart from its log (agentsession's sidecar
 media, the header's `"media": "sidecar"`): an image a `read` returned
@@ -4067,7 +4173,7 @@ out), and `WithExtension` adds the program's after them.
 | `Tools` | tools (`agenttool.Tool`), in order, for the main agent and for the agents it makes |
 | `ReadOnly` | the names of its tools that only look, which the main agent is told to give an agent that investigates; one annotated destructive is refused |
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
-| `SubagentTools` | tools among those it owns that the sub-agents take too (`Env.SubagentTools`), built before any `Kit`: read-only control tools, such as dax-memory's `memory_search`; one it does not own, or one not annotated read-only, is refused |
+| `Agent` | what it gives an agent the session makes, beside its `Tools`: options of that agent's kit, such as dax-memory's store, and which of them the agent has by default, its scopes to read and `memory_search`; a default tool it does not own is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
 | `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls, `peer_create` for the `agent_create` that took its place |
 | `Policy` | the allow, ask and deny rules it ships for its tools |

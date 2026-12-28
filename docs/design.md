@@ -138,8 +138,7 @@ Where dax does not keep to this yet, and what each needs:
   so the offering names the set whose tools it runs. `--workspace
   ssh://` takes the same executor path (`agent.SSHWorkspace`): it needs no
   dax installed there. A server over ssh keeps the default read ceiling.
-- Agents: a configured one leaves no link on the record, only the call and
-  what came of it. Of `dax serve --a2a`: a2a-go's task store is in
+- Agents, of `dax serve --a2a`: a2a-go's task store is in
   memory, so a task waiting for input does not survive a restart, though
   its conversation does, and after one the caller cannot cancel that
   task; front/a2a writes a conversation's transcript, its escalated
@@ -157,8 +156,10 @@ Where dax does not keep to this yet, and what each needs:
 | The agent loop, events, steering, follow-ups, retry | `agentturn` | `agent` configures and drives it |
 | Assembling a loop from parts | `agentkit` | `agent.open` is one `agentkit.New` call over the session's options and every extension's |
 | What the model can do | dax's extensions; a program's | `extension` is the type; `ext/coding` (dax-coding), `ext/skills` (dax-skills), `ext/memory` (dax-memory), `ext/a2a` (dax-a2a), `ext/language` (dax-language, off unless `language_servers`, or a box's config names them), `ext/boxcheck` (dax-check), `ext/boxservice` (dax-service): claims in every executor session (box, executor command or URL, ssh), whose tools and instructions the session has only when the workspace serves the set at the version dax runs (`Extension.InstructWhenBound`, read when the tools are bound, not guessed from the mode); `ext/workspaces` (dax-workspaces): `workspace_create`, `workspaces` and `workspace_close`, in a `--box` session, or with the user's `workspaces` |
+| Where an agent's words came from | `agentturn/session` writes it: the link of a call to the agent it reached, by a2a-mcp's record beside the result, and the entry of the agent's session that wrote its words, once it is found there; `front/a2a` carries that between the two sides; `agentsession`'s `Trace` walks it | says which tools' word a link is written on, those its extensions own (`linkedTools` in `agent/agent.go`, for every recorder it opens), and asks a2a-mcp's server alone for that record (`connectAgents` in `ext/a2a`), no server of the user's config; and for an agent it made, and no other, that the two sides may name each other's sessions, and which `agent_send` a message is of (`peer.origin` in `ext/a2a`) |
+| Judging the calls beside the policy | `agentmonitor`: what a judge is shown of a session, the two judges, the runner that judges in the background under a cap, their record | dax-shadow: which calls it is told of (`ext/shadow/gate.go`, from the verdict alone: `Verdict.AllowedBy`, never a second decision), the live sessions, the judges' store beside the sessions', the models (`Env.UnmeteredModel`, past the session's limits, which the judges must not reach for it, counted under the extension's name in `agent.Info.Beside`); `dax sessions gc sweep` prunes the store of sessions that are gone; `shadow.go`, `dax sessions shadow`. No verdict of a judge reaches the engine, the agent or the judged session's record |
 | Reaching an agent | `a2a-mcp`: an MCP server over A2A agents, its card and client (`connect`), following tasks and finding them again, what a model reads | dax-a2a: a server and client of its own for each loop, in memory (`Env.ConnectMCP`); `agents`, `agent_send`, `agent_read`, `agent_cancel` passed to it; the claim by a configured agent's name, files read from paths, the person's answer to an approval (`Options.Approve`), events to the inbox of the call whose task they are of |
-| A made agent | `agentturn/front/a2a`, joined in memory to `a2a-mcp` | dax-a2a: `agent_create`, `agent_close`; its configuration from `ext/agents` (`agents.Options.PeerConfig`), its conversations recorded as subsessions |
+| A made agent | `agentturn/front/a2a`, joined in memory to `a2a-mcp` | dax-a2a: `agent_create`, `agent_close`; what it is and has from `ext/agents` (`agents.Options.Define`, one `agentkit.Definition`), one kit for all its conversations (`Env.NewAgent`), each recorded as subsessions |
 | The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
@@ -256,12 +257,14 @@ names in `agents_md_global`, for every session whatever the repository
 holds; like `~/.dax/AGENTS.md` they are the user's, not the project's,
 so they are read on this machine whatever the workspace, a container's
 included, and are not screened. A project's config may not set it.
-An A2A caller's requests, and its sub-agents', carry the chain without
+The agents the main agent makes read the chain with the user's
+`~/.dax/AGENTS.md` and without `agents_md_global`, which is the main agent's.
+An A2A caller's requests carry the chain without
 the user's files (`agent/caller.go`): a BeforeModelCall after the
-kit's, and the sub-agents' `Env.ChildBeforeModelCall`, put the part
-rendered without them in its place, and refuse a request that still
-names one (a guard rewrote the part), so the caller's record holds what
-it was sent.
+kit's put the part rendered without them in its place, and refuse a request
+that still names one (a guard rewrote the part), so the caller's record
+holds what it was sent. The agents a caller makes are defined without them
+(`Env.AgentDefault`).
 What a layer left out, a file over the budget or a skill that
 would not load, is printed at start as `omitted:`. The AGENTS.md
 chain's budget is the user's `agents_md_budget` (64 KiB by default),
@@ -293,8 +296,8 @@ agents make agents (`Env.SubagentDepth`).
 
 An `agent_create` may name a working directory, `workdir`, for its agent:
 focus and not isolation. It is carried on the context of the agent's run
-(`extension.WithWorkdir`), set by `agents.PeerConfig`, which wraps the
-agent's policy hook and tools, and the session's binding of the executor
+(`extension.WithWorkdir`), set where the run is recorded (`peer.record`),
+which its hooks and tools derive from, and the session's binding of the executor
 (`agent/indir.go`) has a call, its claim and its replay made from that
 directory by the extension's `InDir` (dax-coding's `ext/coding/indir.go`:
 the file tools' paths joined to it, a command prefixed with `cd`), so the
@@ -314,7 +317,7 @@ kept, and agentkit's tool filter keeps the box's lifecycle tools from every
 model. The extension keeps the table; a name is used once. A close marks
 the workspace closing, so that no agent starts in it, then returns the
 place, and brings a copy's work into its source or lands it. An agent made
-with `workspace` is built from what the join found (`agents.PeerConfig`),
+with `workspace` is built from what the join found (`agents.Options.Define`),
 and no resumed session builds it again.
 
 A made agent given the three tools makes its own. What an agent may list and
@@ -356,7 +359,7 @@ building on it and passes the findings on in its reply, since a front
 shows only the start of a report. The tools' descriptions say how each
 works; the guide says how to divide the work. A made agent is told
 the main prompt without it (`Env.SystemPrompt` leaving dax-a2a out). The memory block and the AGENTS.md chain
-follow as the kit's own parts (`Kit.ChildConfig`): rendered again for
+follow as parts of its own kit: rendered again for
 each of the child's requests and recorded in its session with their
 source and trust, so a memory entry a model wrote is recorded as
 untrusted there as it is in the main session, not as the product's
@@ -364,15 +367,15 @@ prompt. An `AGENTS.md` below the start directory reaches the model the
 turn after the work reaches its directory, through a file tool's path or
 the reads and writes a bash line's facts claim names, as one message
 recorded as composed from the file (`nestedmd.go`, read back from the
-transcript, so a resume or a fold needs no state); the made agents take the
-same hook (`Env.ChildBeforeTurn`), so each is given what its own work
+transcript, so a resume or a fold needs no state); the made agents have the
+same hook (`Env.NewAgent`), so each is given what its own work
 reaches. A message dax composes from someone else's text and sends with
 the person's line, an MCP server's prompt (`/mcp__S__P`) or a resource
 the line mentions (`@S:uri`, `agent/mcpresource.go`), is marked with
 agentturn's `WithProvenance`: the prompt or the resource as
 its instructions layer, and untrusted, so the record never reads a
 server's text as the person's words. Of the memory tools a made agent has
-`memory_search` alone by default, dax-memory's `SubagentTools`; another
+`memory_search` alone by default (dax-memory's `Extension.Agent`); another
 extension's kit tool reaches it only when its `agent_create` names it.
 
 ## Tools
@@ -651,8 +654,7 @@ the session shows it to a model whose vendor says it takes images
 (`Options.TakesImages`, from `internal/modelinfo`) and puts a line in
 its place otherwise. The test is made again on every request, by the
 model the request names, in the session's BeforeModelCall
-(`beforeModelCall`, the main agent's and, through
-`Env.ChildBeforeModelCall`, a child's): a sub-agent on a
+(`beforeModelCall`, the main agent's and a made agent's): a sub-agent on a
 model of its own is judged by that model, and the images a
 conversation holds are said, not sent, once `/model`, a resume or
 `/resume` moves it to a model that takes none. Being a hook, it acts
@@ -975,9 +977,12 @@ A loop reaches the configured agents its conversation was given: the main
 one all of them, a made agent's those handed on to it (`Definition.Handed`),
 and an A2A caller's conversation, with every loop under it, none.
 
-A made agent is a configuration `ext/agents` builds
-(`agents.Options.PeerConfig`: the model, the tool grant, and the main
-agent's instructions or else the sub-agent preamble and prompt),
+A made agent is an `agentkit.Definition` that `ext/agents` writes
+(`agents.Options.Define`: the session's default, `Env.AgentDefault`, with the
+model, the tools and the instructions its maker names, never more than the maker
+has) and one kit built from it over what the session has (`Env.NewAgent`), its
+MCP servers the main agent's own connections, lent. The kit has no policy: its
+calls are decided by the session's engine through a hook. It is
 served by its own front/a2a `Executor` and reached as any agent is, over the
 in-memory join. Its definition is a custom entry
 (`dax.peer`) on the creating conversation's session's path, and a resumed
@@ -1289,7 +1294,9 @@ them: `Decide` folds strictest-wins and is recorded with its decider;
 `Answer` may lift only an ask of rank 0 or below (the project's rules,
 the fallback), never an extension's or the user's ask, a deny, or an
 A2A caller's call (`agent/policyhooks.go`, `notForCallers`). With the
-policy off, `Decide` runs as a main-agent `BeforeToolCall`. dax-hooks
+policy off, `Decide` runs as a main-agent `BeforeToolCall`. `Observe` is
+told of each verdict once it is made and changes nothing (agentpolicy's
+`WithObserver`): it is what dax-shadow (`ext/shadow`) is built on. dax-hooks
 (`ext/hooks`) is the user's own hooks over it, run on this machine
 whatever the workspace (each is told the workspace's kind, host, ref and
 root; over `--workspace ssh://` PostToolUse hooks do not run, since the
@@ -1466,7 +1473,7 @@ task ends; dax-tasks bounds its own the same way. No output and no
 history are kept.
 
 An extension reads it with `Env.SharedTasks(ctx, holds)`. dax-tasks shows
-an agent's own tasks, then those of the list it does not have, so an agent
+an agent's own tasks and those of the list it does not have, so an agent
 that holds the tool that started a command lists, reads (from an offset of
 its own) and stops it, whoever started it; one without the tool sees none.
 One boundary, closed when unsure: an A2A caller's items are that caller's
@@ -1515,13 +1522,15 @@ every front's input passes there) and the set of open tasks, each one's
 tool and id in whatever order, differs from what the last note told, the
 session appends one hidden item (`agentturn.Hidden`) to that input
 (`agent/background.go`): `[Background, still running]` and a line for
-each task, oldest first and those with no known start last: the tool,
-the task id (what `task_cancel` takes, quoted unless it is plain and cut
-at 256 bytes, `internal/foreign`), words of the call (quoted, one line,
-cut to 80 runes) and the clock time it started. The words are the
-extension's (`Extension.TaskWords`, from the call's arguments alone:
-`background`'s command, `agent_send`'s agent), or else
-the arguments as compact JSON.
+each task, oldest first and those with no known start last: the short id
+that dax-tasks' list gives it too (the end of its own, what `task_cancel`
+takes, quoted unless it is plain), what it is about (quoted, one line, cut
+to 80 runes) and the clock time it started. What it is about the task says
+itself (agenttool's `TaskAbout`: `background`'s command, the agent and what
+`agent_send` sent it), with no call to its owner; one that does not say, an
+MCP server's of another's or one found again after a restart, is told by its
+tool and the call's arguments as compact JSON. `tasks` writes a task the
+same way (`foreign.Work`).
 
 For the main agent's own tasks the session keeps each call's tool,
 arguments and time as its after-tool hook sees the task handed back, until

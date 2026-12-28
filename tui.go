@@ -247,7 +247,7 @@ func (f *tuiFront) Run(ctx context.Context, sess *agent.Session) error {
 			f.restore()
 			f.restore = nil
 		}
-		f.flush(out, si)
+		f.flush(out, sess.Info())
 		if r != nil {
 			panic(r)
 		}
@@ -264,7 +264,7 @@ func (f *tuiFront) Run(ctx context.Context, sess *agent.Session) error {
 		}
 		f.info.moved(sess, next)
 		hh.Move(next)
-		sess, si = next, next.Info()
+		sess = next
 	}
 }
 
@@ -809,9 +809,23 @@ func (f *tuiFront) flush(out io.Writer, si agent.Info) {
 			fmt.Fprintln(out, view.Clean(l))
 		}
 	}
+	if l := strings.TrimSpace(besideLines(si)); l != "" {
+		fmt.Fprintln(out, l)
+	}
 	if si.Recorded {
 		fmt.Fprintln(out, resumeLine(f.info.Name, si.ID))
 	}
+}
+
+// besideLines are a line, each after a newline, for what an extension spent on
+// the model so far that the counts of the conversation leave out.
+func besideLines(si agent.Info) string {
+	var b strings.Builder
+	for _, s := range si.Beside {
+		fmt.Fprintf(&b, "\n%s asked the model beside the conversation, not counted in its tokens, cost and limits: %d requests, %d tokens in (%d cached), %d out",
+			view.CleanLine(s.Name), s.Requests, s.Input, s.Cached, s.Output)
+	}
+	return b.String()
 }
 
 // sessionLine is the start line naming the session: its ID, and its

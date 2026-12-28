@@ -70,8 +70,8 @@ type grants struct {
 
 // GrantOffer is the grant dax offers for the pending call callID: a rule
 // only when the policy asked about it for want of one (its deferred
-// verdict names no rule: a grant never answers a rule's ask, dax-coding's
-// secret paths among them), in the words of the tool's extension
+// verdict names no rule and no hook: a grant never answers a rule's ask,
+// dax-coding's secret paths among them, nor a hook's), in the words of the tool's extension
 // (extension.Extension.GrantRule), or the tool's bare name for a tool no
 // extension's GrantRule speaks for. A call not pending, or one the
 // engine did not defer in the run that left it, is offered nothing.
@@ -86,7 +86,7 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 	}
 	call := st.Pending[i].Call
 	v, ok := s.Kit.Engine().Deferred(st.RunID, callID)
-	if !ok || v.Action != agentturn.Defer || v.Rule != nil {
+	if !ok || v.Action != agentturn.Defer || v.Rule != nil || v.Hooked {
 		return GrantOffer{}
 	}
 	rule := call.Name
@@ -445,7 +445,7 @@ func (c *childAsked) get(callID string) (askedFor, bool) {
 // want of one, in the words of the tool's extension (GrantRule) or the
 // tool's bare name; nothing for any other question, an A2A caller's
 // sub-agent's among them. A session grant reaches the session's
-// sub-agents (sessionGrantFor) as it does the main agent, but for a
+// sub-agents (childPolicy) as it does the main agent, but for a
 // sub-agent that keeps its grants (extension.WithOwnGrants), whose
 // grant is its own alone.
 func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) GrantOffer {

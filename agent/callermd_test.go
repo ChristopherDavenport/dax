@@ -8,14 +8,11 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agentkit"
-
-	"github.com/ChristopherDavenport/dax/extension"
 )
 
 // A file of the project's chain that agents_md_global also names is the
 // project's, not the person's own: a caller's requests keep it. The
-// person's own file is left out of what Env.AgentsMD gives on a
-// caller's context, and kept on the person's (round 2, R2-3b, R2-3d).
+// person's own file is left out (round 2, R2-3b, R2-3d).
 func TestACallerKeepsTheProjectsAgentsMDAGlobalNames(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -37,17 +34,11 @@ func TestACallerKeepsTheProjectsAgentsMDAGlobalNames(t *testing.T) {
 		}
 	}
 	o.AgentsMDGlobal = []string{filepath.Join(repo, "AGENTS.md"), filepath.Join(o.Dir, "AGENTS.md")}
-	var env extension.Env
-	o.Extensions = append(o.Extensions, extension.Extension{Name: "seer", Kit: func(e extension.Env) ([]agentkit.Option, error) {
-		env = e
-		return nil, nil
-	}})
 	s, err := New(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	caller := context.WithValue(ctx, peerKey{}, "c1")
 	got, err := s.callerMD.instructions("prompt" + agentkit.Separator + s.callerMD.all)
 	if err != nil {
 		t.Fatal(err)
@@ -59,11 +50,5 @@ func TestACallerKeepsTheProjectsAgentsMDAGlobalNames(t *testing.T) {
 	}
 	if strings.Contains(got, "PERSONAL-RULE-ostrich") {
 		t.Errorf("a caller's instructions carry the person's own:\n%s", got)
-	}
-	if md := env.AgentsMD(caller); strings.Contains(md, "PERSONAL-RULE-ostrich") || !strings.Contains(md, "REPO-RULE-otter") {
-		t.Errorf("Env.AgentsMD on a caller's context:\n%s", md)
-	}
-	if md := env.AgentsMD(ctx); !strings.Contains(md, "PERSONAL-RULE-ostrich") || !strings.Contains(md, "REPO-RULE-otter") {
-		t.Errorf("Env.AgentsMD on the person's context:\n%s", md)
 	}
 }

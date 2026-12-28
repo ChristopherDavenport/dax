@@ -178,7 +178,7 @@ func newSessionsCmd(p program) *cobra.Command {
 	var root string
 	cmd := &cobra.Command{
 		Use:   "sessions",
-		Short: "list, verify, export, import, repair and collect the recorded sessions",
+		Short: "list, verify, trace, export, import, repair and collect the recorded sessions, and show what the shadow judges said of them",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -216,10 +216,33 @@ func newSessionsCmd(p program) *cobra.Command {
 
 	verify := &cobra.Command{
 		Use:   "verify <id>",
-		Short: "verify the request hashes of a session",
+		Short: "verify the request hashes of a session, its compactions' too",
 		Args:  oneArg("the session's ID"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runVerify(cmd.Context(), root, args[0])
+			return runVerify(cmd.Context(), cmd.OutOrStdout(), root, args[0])
+		},
+	}
+
+	trace := &cobra.Command{
+		Use:   "trace <id> [entry]",
+		Short: "follow a session's last answer, or an entry, back to every agent and session whose words it was made from",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return fmt.Errorf("%s: give the session's ID", commandName(cmd))
+			}
+			return argsAtMost(2)(cmd, args)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runTrace(cmd.Context(), cmd.OutOrStdout(), root, args[0], strings.Join(args[1:], ""))
+		},
+	}
+
+	shadowCmd := &cobra.Command{
+		Use:   "shadow [id]",
+		Short: "show what the shadow judges said of a session's calls, or list the sessions they judged",
+		Args:  argsAtMost(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runShadow(cmd.Context(), cmd.OutOrStdout(), root, strings.Join(args, ""))
 		},
 	}
 
@@ -272,20 +295,29 @@ func newSessionsCmd(p program) *cobra.Command {
 		},
 	}
 
+	var dry bool
 	gc := &cobra.Command{
 		Use:       "gc pack|sweep",
 		Short:     "pack the store's loose objects (pack), or repack and drop what no session needs (sweep)",
 		ValidArgs: []string{"pack", "sweep"},
 		Args:      cobra.MatchAll(oneArg("pack or sweep"), cobra.OnlyValidArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if dry {
+				if args[0] != "sweep" {
+					return errors.New("--dry-run goes with gc sweep: a pack removes nothing")
+				}
+				return gcShadow(cmd.Context(), cmd.OutOrStdout(), root, true, true)
+			}
 			n, err := agent.GC(cmd.Context(), root, args[0] == "sweep", time.Hour)
 			if err == nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s: %d object(s)\n", args[0], n)
+				err = gcShadow(cmd.Context(), cmd.OutOrStdout(), root, args[0] == "sweep", false)
 			}
 			return err
 		},
 	}
-	cmd.AddCommand(list, verify, export, importCmd, repair, gc)
+	gc.Flags().BoolVar(&dry, "dry-run", false, "with sweep: say which shadow judgements of sessions that are gone it would remove, and do nothing; it says nothing of the objects a sweep drops")
+	cmd.AddCommand(list, verify, trace, shadowCmd, export, importCmd, repair, gc)
 	return cmd
 }
 
@@ -513,6 +545,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		LanguageServersMax: languageMax,
 		Checks:             checks.Local,
 		Workspaces:         spaces,
+		Shadow:             shadowOptions(settings, s.sessions, os.Stderr),
 		// What a workspace serves (checks, peers, services, language servers) is read
 		// when the session binds its tools: the claims are made for any executor.
 		ExecutorSession: settings.Box != nil || len(settings.Executor) > 0 || settings.ExecutorURL != "" || (settings.Workspace != nil && settings.Workspace.SSH != nil),
@@ -1466,23 +1499,33 @@ func pricing(path string) (client.Cost, error) {
 	return price.Hook(table), nil
 }
 
-func runVerify(ctx context.Context, root, id string) error {
-	n, failed, err := agent.Verify(ctx, root, id)
+func runVerify(ctx context.Context, w io.Writer, root, id string) error {
+	responses, compactions, err := agent.Verify(ctx, root, id)
 	if err != nil {
 		return err
 	}
-	// A response recorded with no request hash is one the recorder
-	// could not stand behind, not one that failed its check.
-	unhashed, bad := 0, 0
-	for _, f := range failed {
-		if errors.Is(f, agentsession.ErrNoHash) {
-			unhashed++
-			continue
+	// A request recorded with no hash is one the recorder could not stand
+	// behind, not one that failed its check.
+	count := func(v agent.Verified) (unhashed, bad int) {
+		for _, f := range v.Failed {
+			if errors.Is(f, agentsession.ErrNoHash) {
+				unhashed++
+				continue
+			}
+			fmt.Fprintln(w, f)
+			bad++
 		}
-		fmt.Println(f)
-		bad++
+		return unhashed, bad
 	}
-	fmt.Printf("%d response(s), %d failed, %d without a request hash\n", n, bad, unhashed)
+	unhashed, bad := count(responses)
+	line := fmt.Sprintf("%d response(s), %d failed, %d without a request hash", responses.Checked, bad, unhashed)
+	if compactions.Checked > 0 {
+		// A dax before the record held a summary's request wrote none.
+		unchecked, failed := count(compactions)
+		line += fmt.Sprintf("; %d compaction(s), %d failed, %d that cannot be checked", compactions.Checked, failed, unchecked)
+		bad += failed
+	}
+	fmt.Fprintln(w, line)
 	if unhashed > 0 {
 		causes, err := agent.Unhashed(ctx, root, id)
 		if err != nil {
@@ -1490,11 +1533,11 @@ func runVerify(ctx context.Context, root, id string) error {
 		}
 		told := 0
 		for _, c := range causes {
-			fmt.Printf("  %d unhashed from %s: %s\n", c.Responses, c.Entry, describeUnhashed(c))
+			fmt.Fprintf(w, "  %d unhashed from %s: %s\n", c.Responses, c.Entry, describeUnhashed(c))
 			told += c.Responses
 		}
 		if told < unhashed {
-			fmt.Printf("  %d unhashed with no cause recorded (a recorder before agentturn v0.0.15 wrote none)\n", unhashed-told)
+			fmt.Fprintf(w, "  %d unhashed with no cause recorded (a recorder before agentturn v0.0.15 wrote none)\n", unhashed-told)
 		}
 	}
 	if bad > 0 {

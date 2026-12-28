@@ -28,8 +28,23 @@ type backgroundThenEnd struct {
 	// ended, when set, is a file made once the answer that ends the first
 	// turn is written, which a command can wait for.
 	ended string
-	mu    sync.Mutex
-	saw   []string
+	// dir is where the command runs, for heldCommand's let.
+	dir string
+	mu  sync.Mutex
+	saw []string
+}
+
+// heldCommand is one whose command goes on until let is called, in the session
+// whose options in has made it the model of.
+func heldCommand(t *testing.T) (m *backgroundThenEnd, in func(*agent.Options), let func()) {
+	t.Helper()
+	m = &backgroundThenEnd{command: "while [ ! -e let ]; do sleep 0.05; done; echo DONE-P"}
+	in = func(o *agent.Options) { o.Streamer, m.dir = m, o.Dir }
+	return m, in, func() {
+		if err := os.WriteFile(filepath.Join(m.dir, "let"), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 func (m *backgroundThenEnd) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -80,6 +95,23 @@ func (m *backgroundThenEnd) CreateStream(_ context.Context, req openresponses.Re
 		return err
 	}
 	return os.WriteFile(m.ended, nil, 0o600)
+}
+
+// awaitTurnEnded waits until it has begun its command and ended its turn: its
+// second request.
+func (m *backgroundThenEnd) awaitTurnEnded(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(patience); ; time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		n := len(m.saw)
+		m.mu.Unlock()
+		if n >= 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent never ended its first turn")
+		}
+	}
 }
 
 func (m *backgroundThenEnd) sawLate() bool {

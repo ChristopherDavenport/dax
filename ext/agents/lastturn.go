@@ -20,30 +20,17 @@ const lastTurnSource = "dax.agents"
 const lastTurnNote = "This is your last turn: after it you get no more. Call no tool. " +
 	"Answer now with what you found or did, and say what is unfinished."
 
-// lastTurn is next, a sub-agent's BeforeTurn hook, followed on turn max
-// by the last-turn note. A max of 0 is no limit, and next alone.
-func lastTurn(max int, next func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)) func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error) {
-	if max <= 0 {
-		return next
-	}
-	return func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
-		var items openresponses.Items
-		if next != nil {
-			var err error
-			if items, err = next(ctx, info); err != nil {
-				return nil, err
-			}
-		}
-		if info.Turn != max {
-			return items, nil
+// lastTurn is the BeforeTurn hook of an agent whose run has max turns, which
+// tells it on the last. A max of 0 is no limit.
+func lastTurn(max int) func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error) {
+	return func(_ context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
+		if max <= 0 || info.Turn != max {
+			return nil, nil
 		}
 		note, err := agentturn.WithProvenance(openresponses.UserText(lastTurnNote), agentturn.Provenance{
 			Layers: []agentturn.Layer{{ID: "last-turn", Source: lastTurnSource}},
 			Trust:  &agentturn.Trust{},
 		})
-		if err != nil {
-			return nil, err
-		}
-		return append(items, note), nil
+		return openresponses.Items{note}, err
 	}
 }

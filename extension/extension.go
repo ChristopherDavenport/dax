@@ -159,14 +159,14 @@ type Extension struct {
 	// gone, not for one an option of the session leaves out, whose held
 	// call is still the person's to decide.
 	Retired []string
-	// SubagentTools are tools of the extension's that the sub-agents
-	// other extensions build may take too (Env.SubagentTools): control
-	// tools that only read, such as dax-memory's memory_search over the
-	// session's memory scopes, which a created peer is given beside
-	// Env.Tools. Each is one of the names in Owns, decided under that
-	// name's rules, and annotated read-only and not destructive. They are
-	// built over the session's Env before any extension's Kit runs.
-	SubagentTools func(Env) ([]agenttool.Tool, error)
+	// Agent is what the extension gives an agent the session makes
+	// (dax-a2a's agent_create), beside its Tools: opts are options of that
+	// agent's kit, as Kit's are of the main agent's (dax-memory's store), and
+	// own is what of them the agent has when whoever makes it says nothing
+	// else, dax-memory's scopes to read and its memory_search: its Tools and
+	// MemoryRead are read. A tool own names is one of Owns, and
+	// is decided under that name's rules. It is called once, after every Kit.
+	Agent func(Env) (opts []agentkit.Option, own agentkit.Definition, err error)
 	// PersonOnly names tools of the extension's (its Tools or names in
 	// Owns) that read or change what is the person's own beyond the
 	// workspace and this conversation: their memory, the skills the
@@ -330,17 +330,6 @@ type Extension struct {
 	// may be another program's words.
 	FrameEvent func(tool string, ev agenttool.EventOccurrence) (f FramedEvent, ok bool)
 
-	// TaskWords, when set, says in a few words what a task one of this
-	// extension's tools handed back is doing (a command, a sub-agent's
-	// work): the words of its line in the session's background note, which
-	// tells the model at the start of a run what it has running. It is
-	// made from the call's arguments alone, so it must be pure and needs
-	// nothing of where the tool ran. The session asks it only of a call of
-	// a tool of this extension, quotes what it returns on one line and cuts
-	// it; "", and an extension without one, show the arguments as compact
-	// JSON.
-	TaskWords func(tool string, args json.RawMessage) string
-
 	// EventConsent says that an allow by a rule this extension ships is
 	// the user's consent for the events of the tasks its tools start, so
 	// they may start a run of an idle agent, as those of a call a rule
@@ -392,8 +381,8 @@ type Extension struct {
 }
 
 // PolicyHooks are an extension's hooks in the policy engine's decision
-// of a call. Either may be nil. Each must decide a call the same way
-// however often it is asked, since the engine asks again for a
+// of a call. Any may be nil. Decide and Answer must decide a call the same
+// way however often they are asked, since the engine asks again for a
 // sibling of the call being decided.
 type PolicyHooks struct {
 	// Decide is folded into the policy's decision strictest-wins, deny
@@ -408,6 +397,12 @@ type PolicyHooks struct {
 	// rules, a deny, an ask a Decide hook raised, nor any call of an
 	// A2A caller's conversation, which is asked as before.
 	Answer func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// Observe is told of each verdict of the engine's once it is made, on
+	// the context of the decision (agentpolicy's WithObserver): a call's,
+	// the main agent's or a sub-agent's, with the rules that allowed it, and
+	// a grant's. It changes nothing, and must not wait, since the call does.
+	// With the policy off there are no verdicts and it is not called.
+	Observe func(context.Context, agentpolicy.Verdict)
 }
 
 // Run is a run of the person's main agent that ended, as AfterRun
@@ -554,6 +549,9 @@ type SharedTask struct {
 	// Call is the ID of the call that handed the task back, and Tool the
 	// name of its tool.
 	Call, Tool string
+	// Args are the call's arguments, for a task that does not say what it is
+	// about (agenttool.TaskAbout).
+	Args json.RawMessage
 	// Agent is the name of the agent that made the call (WithAgentName),
 	// "" for the conversation's own agent.
 	Agent string
@@ -561,6 +559,15 @@ type SharedTask struct {
 	Started time.Time
 	// Task is the task's handle.
 	Task agenttool.Task
+}
+
+// NamedTask is implemented by a task that the tools of the extension that made it
+// know by ids of their own, as dax-a2a's know an agent's. Names says them in a few
+// words, for the model, which task_output shows: what first told the model may be
+// folded away. What another chose in it is quoted. "" says there are none.
+type NamedTask interface {
+	agenttool.Task
+	Names() string
 }
 
 // agentNameKey carries the name of the agent whose run it is.
@@ -619,10 +626,19 @@ type Env interface {
 	// in extension order; ReadOnlyTools are those alone.
 	Tools() []agenttool.Tool
 	ReadOnlyTools() []agenttool.Tool
-	// SubagentTools are every extension's SubagentTools, in extension
-	// order, cut to their caps as Tools are: what a sub-agent may read
-	// of the session beyond the workspace, such as its memory.
-	SubagentTools() []agenttool.Tool
+	// AgentDefault is the definition of an agent the session makes when
+	// whoever makes it says nothing: every extension's Tools and what Agent
+	// adds to them, the AGENTS.md chain with the user's own AGENTS.md, and the
+	// memory to read. On an A2A caller's context (Caller) it has nothing that is
+	// the person's own.
+	AgentDefault(ctx context.Context) agentkit.Definition
+	// NewAgent builds the kit of an agent the session makes: what d names of
+	// what the session has, opts and tools beside it. d's Model is the model id
+	// it runs. An MCP server's tool among tools is had over the session's own
+	// connection to that server. The kit records into the session's record, each
+	// conversation begun with StartChild or ContinueChild on this kit, and it
+	// decides no call: give it a hook (ChildPolicy) that does.
+	NewAgent(ctx context.Context, d agentkit.Definition, tools []agenttool.Tool, opts ...agentkit.Option) (*agentkit.Kit, error)
 	// SearchScope confines a search of the session store, agentkit's
 	// conversation_search say (agentkit.SearchScope), to what the
 	// call's caller may read: for the person, this project's top-level
@@ -685,17 +701,18 @@ type Env interface {
 	// SystemPrompt gave it, since one in which that text was altered keeps
 	// it and has this one after it.
 	WithWorkspaces(prompt string, tools []string) string
-	// AgentsMD is the AGENTS.md chain as a request on ctx carries it:
-	// the main agent's prompt's, and on an A2A caller's context (Caller)
-	// the chain without the person's own files (~/.dax/AGENTS.md,
-	// agents_md_global), as the caller's requests carry it. Empty when
-	// AGENTS.md is off.
-	AgentsMD(ctx context.Context) string
 	// Model is the session's model, and Live the model name and the
 	// reasoning setting in force now, which /model and /think change
 	// while the session runs.
 	Model() openresponses.Streamer
 	Live() (model string, think bool)
+	// UnmeteredModel is Model, whose calls do not count towards the
+	// session's limits (max_tokens, max_cost) and are not refused once one is
+	// reached. It is for work beside the conversation that must not change it.
+	// Its calls are counted under name, the extension's own, which the person
+	// is shown with the session (/session, and as dax ends). It has no cap: an
+	// extension that uses it has one of its own.
+	UnmeteredModel(name string) openresponses.Streamer
 	// SubagentLive is the name of the sub-agent model in force now: the
 	// one the session started with (agent.Options.SubagentModel), a
 	// resumed session's recorded one, or what /model subagent last set.
@@ -724,20 +741,6 @@ type Env interface {
 	// a catalogue entry's say. An effort fitted to none asks for no
 	// summary.
 	Fit(ctx context.Context, model string, r openresponses.ReasoningConfig) openresponses.ReasoningConfig
-	// ChildBeforeTurn is the BeforeTurn hook a sub-agent's
-	// configuration takes: the AGENTS.md files below the start
-	// directory that the sub-agent's own work reaches, given as the main
-	// agent's are, each once, recorded as composed from its file. Nil
-	// when the session reads no AGENTS.md.
-	ChildBeforeTurn() func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
-	// ChildBeforeModelCall is the BeforeModelCall hook a sub-agent's
-	// configuration takes: on an A2A caller's context (Caller) its
-	// requests leave out what is the person's own, as the caller's own
-	// requests do (their AGENTS.md, the definitions of the PersonOnly
-	// tools); and a read's or the person's images are said, not shown,
-	// to a sub-agent model that does not take images, so the
-	// sub-agent's record holds what its model was sent.
-	ChildBeforeModelCall() func(context.Context, *openresponses.Request) error
 	// ChildPolicy is the BeforeToolCall hook of a sub-agent called name:
 	// the session's policy and every extension's BeforeToolCall, with a
 	// call the policy asks about put to the user from inside the run.

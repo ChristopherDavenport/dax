@@ -1448,7 +1448,7 @@ func TestADaxCallsAServedDax(t *testing.T) {
 	if !slices.ContainsFunc(caller.Tools(), func(o agentkit.ToolOrigin) bool { return o.Name == daxa2a.AgentSendTool }) {
 		t.Fatalf("the served dax is not offered: %v", caller.Tools())
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*patience)
 	defer cancel()
 	end, err := driveAnswered(t, ctx, caller, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
@@ -1515,7 +1515,7 @@ func TestADaxAnswersAServedDaxsEscalatedCall(t *testing.T) {
 				}
 				return agenttool.Answer{Action: agenttool.ActionDecline, Note: "not in my tree"}
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*patience)
 			defer cancel()
 			if _, err := driveAnswered(t, ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
@@ -1588,7 +1588,7 @@ func TestAnEscalatedCallWhoseQuestionIsPutAwayIsRefused(t *testing.T) {
 		asked = append(asked, q.Elicitation.Message)
 		return agenttool.Answer{Action: agenttool.ActionCancel}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*patience)
 	defer cancel()
 	if _, err := driveAnswered(t, ctx, caller, agent.Rules{Reply: reply}, openresponses.UserText("go")); err != nil {
 		t.Fatal(err)
@@ -1692,14 +1692,13 @@ func TestAnA2ATaskWaitsForTheTasksItsRunStarted(t *testing.T) {
 // the agent reads it before its next answer, and the task goes on to
 // its end. Before, the message was refused as the conversation's task
 // in flight.
-// Serial: the message has the 3 seconds of the command to arrive in, which load
-// could use up.
 func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
-	m := &backgroundThenEnd{command: "sleep 3; echo DONE-P"}
-	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = m }, nil, false)
+	t.Parallel()
+	m, in, let := heldCommand(t)
+	rig := startRig(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, in, nil, false)
 	s := serveA2A(t, rig, false, t.TempDir())
 	c := s.client(aliceToken)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*patience)
 	defer cancel()
 	res, err := c.SendMessage(ctx, &a2a.MessageSendParams{Message: say("c1", "go"), Config: &a2a.MessageSendConfig{Blocking: new(bool)}})
 	if err != nil {
@@ -1710,25 +1709,27 @@ func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 		t.Fatalf("the answer is a %T, want a task", res)
 	}
 	// The task is held once the agent has started its command and ended
-	// its turn: its second model request.
-	for {
-		m.mu.Lock()
-		n := len(m.saw)
-		m.mu.Unlock()
-		if n >= 2 {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("the agent never ended its first turn")
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	// its turn.
+	m.awaitTurnEnded(t)
 	steer := a2a.NewMessageForTask(a2a.MessageRoleUser, task, a2a.TextPart{Text: "also PINEAPPLE"})
 	steer.Metadata = map[string]any{fronta2a.MetaSteer: true}
 	if _, err := c.SendMessage(ctx, &a2a.MessageSendParams{Message: steer, Config: &a2a.MessageSendConfig{Blocking: new(bool)}}); err != nil {
 		t.Fatalf("a message naming the working task: %v", err)
 	}
+	// It is read while the command goes on: with the command's end beside it, no
+	// request would show that it had not waited for that.
+	for deadline := time.Now().Add(patience); ; time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		read := slices.Contains(m.saw, "also PINEAPPLE")
+		m.mu.Unlock()
+		if read {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent never read the message delivered into the task")
+		}
+	}
+	let()
 	for {
 		got, err := c.GetTask(ctx, &a2a.TaskQueryParams{ID: task.ID})
 		if err != nil {
@@ -1749,9 +1750,6 @@ func TestAMessageNamingAWorkingA2ATaskIsDeliveredIntoIt(t *testing.T) {
 	m.mu.Lock()
 	saw := slices.Clone(m.saw)
 	m.mu.Unlock()
-	if !slices.Contains(saw, "also PINEAPPLE") {
-		t.Errorf("the agent's requests ended on %q, want one on the message delivered into the task", saw)
-	}
 	if !m.sawLate() {
 		t.Errorf("the task ended without the command's late result: %q", saw)
 	}
@@ -1803,8 +1801,8 @@ func (callsBuilder) CreateStream(_ context.Context, req openresponses.Request, s
 // reaches it as an event, and its last answer as the call's late result, each
 // in a run of its own.
 func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
-	served := &backgroundThenEnd{command: "sleep 4; echo DONE-P"}
-	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
+	_, in, let := heldCommand(t)
+	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, in,
 		func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	caller, err := agent.New(t.Context(), agent.Options{
@@ -1819,14 +1817,11 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { caller.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*patience)
 	defer cancel()
 	end, err := agent.Drive(ctx, caller, agent.Rules{}, openresponses.UserText("go"))
 	if err != nil || end.Reason != agentturn.ReasonDone {
 		t.Fatalf("the caller's run: %v, %v", end, err)
-	}
-	if served.sawLate() {
-		t.Errorf("the caller's run ended after the served agent's background command did: its call waited for it")
 	}
 	var out string
 	for _, it := range end.Items {
@@ -1840,6 +1835,17 @@ func TestACallToAServedDaxMirrorsItsHeldTask(t *testing.T) {
 	if n := len(caller.Agent().Tasks()); n != 1 {
 		t.Fatalf("the caller holds %d tasks, want the call's", n)
 	}
+	// The caller's run is over, and the command goes on until it has been told of
+	// the answer so far.
+	for deadline := time.Now().Add(patience); ; time.Sleep(10 * time.Millisecond) {
+		if events, _, _ := fromAgent(caller); strings.Contains(events, "ending my turn") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the served agent's answer so far never reached the caller")
+		}
+	}
+	let()
 	if err := caller.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1895,8 +1901,8 @@ func TestAResumedSessionFindsAPeersHeldTaskAgain(t *testing.T) {
 }
 
 func resumeAPeersHeldTask(t *testing.T, ended bool) {
-	served := &backgroundThenEnd{command: "sleep 2; echo DONE-P"}
-	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, func(o *agent.Options) { o.Streamer = served },
+	served, in, let := heldCommand(t)
+	s := startServeFront(t, &steps{}, policy.Rules{Allow: []string{"bash"}}, in,
 		func(f *serveFront) { f.a2a, f.a2aDir = true, t.TempDir() })
 	t.Setenv("BUILDER_TOKEN", s.a2aToken())
 	o := agent.Options{
@@ -1911,7 +1917,7 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*patience)
 	defer cancel()
 	if end, err := agent.Drive(ctx, caller, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
 		caller.Close()
@@ -1927,15 +1933,14 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 		// part of its own.
 		task = strings.Split(held.ID(), "/")[1]
 	}
+	served.awaitTurnEnded(t)
 	// The peer's task is not the session's to end: the close leaves it
 	// working and its record open.
 	if err := caller.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if served.sawLate() {
-		t.Fatal("the served agent's command ended before the session was closed; the test resumed nothing")
-	}
 	if ended {
+		let()
 		c := (&a2aServed{t: t, url: s.url}).client(s.a2aToken())
 		for {
 			got, err := c.GetTask(ctx, &a2a.TaskQueryParams{ID: a2a.TaskID(task)})
@@ -1961,6 +1966,7 @@ func resumeAPeersHeldTask(t *testing.T, ended bool) {
 	if n := len(resumed.Agent().Tasks()); n != 1 && !ended {
 		t.Fatalf("the resumed session holds %d tasks, want the peer's found again", n)
 	}
+	let()
 	if err := resumed.Agent().WaitForTasks(ctx); err != nil {
 		t.Fatal(err)
 	}

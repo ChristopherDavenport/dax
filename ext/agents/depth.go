@@ -3,7 +3,8 @@ package agents
 import (
 	"context"
 	"fmt"
-	"slices"
+
+	"github.com/ChristopherDavenport/agentkit"
 )
 
 // depthKey carries how many levels of side units below the main agent's a
@@ -11,20 +12,20 @@ import (
 type depthKey struct{}
 
 // grantKey carries, on the context of a call that builds a created
-// peer's own peer, the names of the tools the creating conversation
-// holds: it hands on no more than it has. A call with none on its
+// peer's own peer, what the creating conversation has, an
+// agentkit.Definition: it hands on no more. A call with none on its
 // context is the main agent's, whose tools are its own.
 type grantKey struct{}
 
-// Holding is ctx as a call made by a conversation that holds only the
-// tools named, and whose runs are level side units below the main
-// agent's: what grant and the depth check (Deeper) read of it, in place
-// of anything ctx carries. dax-a2a puts it on every call that builds a
-// created peer's own peer, or counts its level, since those follow from
-// what the creating conversation holds and not from the call that
-// happens to build it: the send that builds a recorded peer again is one.
-func Holding(ctx context.Context, names []string, level int) context.Context {
-	return context.WithValue(context.WithValue(ctx, grantKey{}, slices.Clone(names)), depthKey{}, level)
+// Holding is ctx as a call made by a conversation that has only what maker
+// names, the definition of its agent as it was narrowed, and whose runs are
+// level side units below the main agent's: what Define and the depth check
+// (Deeper) read of it, in place of anything ctx carries. dax-a2a puts it on
+// every call that builds a created peer's own peer, or counts its level, since
+// those follow from what the creating conversation holds and not from the call
+// that happens to build it: the send that builds a recorded peer again is one.
+func Holding(ctx context.Context, maker agentkit.Definition, level int) context.Context {
+	return context.WithValue(context.WithValue(ctx, grantKey{}, maker), depthKey{}, level)
 }
 
 // Deeper refuses a call of name made by a conversation that may start no

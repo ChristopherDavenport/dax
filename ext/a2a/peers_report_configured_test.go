@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -354,7 +355,9 @@ func (m *busyMain) CreateStream(ctx context.Context, req openresponses.Request, 
 
 // More than the inbox holds, made while the agent is in one long request, the
 // task over at once: the inbox drops some and nobody says so, and the result
-// the model reads names every artifact and what shows it, which it does.
+// the model reads names every artifact and what shows it, which it does. The
+// loop has heard of one before the rest are made: until then a2a-mcp leaves no
+// text out of a result, and nothing is lost either way.
 func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
 	t.Parallel()
 	const pieces = 20
@@ -366,10 +369,22 @@ func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
 	s := agentsSession{model: model, remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter")}.open(t)
 	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
+	var heard atomic.Bool
+	s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if q, ok := ev.(*agentturn.Queued); ok {
+			if _, ok := agenttool.EventOf(q.Item); ok {
+				heard.Store(true)
+			}
+		}
+		return nil
+	})
 	go func() { _, _ = agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")) }()
 	eventually(t, "the long request", func() bool { model.mu.Lock(); defer model.mu.Unlock(); return model.saw != "" })
 	for n := range pieces {
 		r <- fmt.Sprintf("piece-%02d.", n)
+		if n == 0 {
+			eventually(t, "the first artifact", heard.Load)
+		}
 	}
 	finish()
 	eventually(t, "the task to end", func() bool { return len(s.Agent().Tasks()) == 0 })
@@ -384,7 +399,7 @@ func TestWhatABusyAgentIsNotToldIsNamedInTheResult(t *testing.T) {
 	saw := model.saw
 	model.mu.Unlock()
 	if n := strings.Count(saw, "piece-"); n >= pieces {
-		t.Fatalf("the model was told of all %d pieces: the inbox dropped none, and the test shows nothing", n)
+		t.Fatalf("the model was told %d pieces: the inbox dropped none, or the result has them all, and the test shows nothing", n)
 	}
 	named := map[string]bool{}
 	for _, m := range regexp.MustCompile(`artifact \\"([^"\\]+)\\": its text comes in an a2a\.artifact event; agent_read shows it\.`).FindAllStringSubmatch(saw, -1) {

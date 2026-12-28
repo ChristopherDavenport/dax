@@ -2,12 +2,14 @@ package dax
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,21 +100,71 @@ func runEndOf(t *testing.T, sess *agent.Session) *agentsession.RunEntry {
 	return end
 }
 
+// outlasted runs try, a run of -p on a session of its own that its --timeout is
+// to end, under a longer timeout each time until the run got as far as the test
+// needs before it was over: a slow machine takes longer to get there, and no
+// other pays for it.
+func outlasted(t *testing.T, try func(timeout time.Duration) (gotThere bool)) {
+	t.Helper()
+	for timeout := 250 * time.Millisecond; timeout <= patience; timeout *= 4 {
+		if try(timeout) {
+			return
+		}
+	}
+	t.Fatal("the run never got there within its --timeout")
+}
+
+// overPrint runs -p to its end, which its --timeout bounds.
+func overPrint(t *testing.T, f *printFront, sess *agent.Session) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f.run(t.Context(), sess, sess) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(f.info.Timeout + patience):
+		t.Fatal("--timeout did not end -p")
+		return nil
+	}
+}
+
+// told says whether sess has told of an event that is one.
+func told(sess *agent.Session, is func(agentturn.Event) bool) (yes *atomic.Bool) {
+	yes = new(atomic.Bool)
+	sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if is(ev) {
+			yes.Store(true)
+		}
+		return nil
+	})
+	return yes
+}
+
+// atWork says that a run is going, its first turn begun.
+func atWork(ev agentturn.Event) bool { _, ok := ev.(*agentturn.TurnStart); return ok }
+
 // --timeout ends the run aborted, its cause the timeout, on the record
 // and in the exit status; a run that finishes in time exits 0.
-// Serial: the run has to be going within the short timeout.
 func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
+	t.Parallel()
+	outlasted(t, func(timeout time.Duration) bool { return abortsWithItsCause(t, timeout) })
+
+	done, _ := sessionOver(t, &steps{})
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: time.Minute}, in: bufio.NewScanner(strings.NewReader(""))}
+	if err := f.run(t.Context(), done, done); err != nil {
+		t.Errorf("a run done in time: %v, want exit 0", err)
+	}
+}
+
+func abortsWithItsCause(t *testing.T, timeout time.Duration) (going bool) {
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
 	t.Cleanup(g.let)
 	sess, _ := sessionOver(t, g)
-	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: 200 * time.Millisecond}, in: bufio.NewScanner(strings.NewReader(""))}
-	done := make(chan error, 1)
-	go func() { done <- f.run(t.Context(), sess, sess) }()
-	var err error
-	select {
-	case err = <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("--timeout did not end the run")
+	started := told(sess, atWork)
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: timeout}, in: bufio.NewScanner(strings.NewReader(""))}
+	err := overPrint(t, f, sess)
+	if !started.Load() {
+		return false
 	}
 	var ended *runEnded
 	if !errors.As(err, &ended) || ended.status != exitAborted {
@@ -122,25 +174,43 @@ func TestPrintTimeoutAbortsTheRunWithItsCause(t *testing.T) {
 	if end := runEndOf(t, sess); end.Reason != agentsession.ReasonInterrupted || !strings.Contains(end.Ref, "timeout") {
 		t.Errorf("the record ends %q with %q, want aborted with the timeout", end.Reason, end.Ref)
 	}
-
-	done2, _ := sessionOver(t, &steps{})
-	f = &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: time.Minute}, in: bufio.NewScanner(strings.NewReader(""))}
-	if err := f.run(t.Context(), done2, done2); err != nil {
-		t.Errorf("a run done in time: %v, want exit 0", err)
-	}
+	return true
 }
 
 // --result writes the run's end and usage as JSON, matching the record,
 // and the run then exits 0 however it ended, for a harness that counts
 // any other status as its own failure.
-// Serial: the run has to be going within the short timeout.
 func TestPrintResultMatchesTheRecord(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "result.json")
+	outlasted(t, func(timeout time.Duration) bool { return resultMatches(t, path, timeout) })
+
+	finished, _ := sessionOver(t, &steps{})
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
+	if err := f.run(t.Context(), finished, finished); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	var got runResult
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Reason != string(agentturn.ReasonDone) || got.Exit != 0 || got.Usage.ModelCalls == 0 {
+		t.Errorf("result %s, want done, exit 0 and the model calls counted", data)
+	}
+}
+
+func resultMatches(t *testing.T, path string, timeout time.Duration) (going bool) {
 	g := &gated{steps: &steps{}, release: make(chan struct{})}
 	t.Cleanup(g.let)
 	sess, _ := sessionOver(t, g)
-	path := filepath.Join(t.TempDir(), "result.json")
-	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: 200 * time.Millisecond, Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
-	if err := f.run(t.Context(), sess, sess); err != nil {
+	started := told(sess, atWork)
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: timeout, Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
+	err := overPrint(t, f, sess)
+	if !started.Load() {
+		return false
+	}
+	if err != nil {
 		t.Fatalf("run with --result: %v, want exit 0", err)
 	}
 	var got runResult
@@ -156,20 +226,7 @@ func TestPrintResultMatchesTheRecord(t *testing.T) {
 	if got.Session != sess.ID() || got.Reason != string(agentturn.ReasonAborted) || end.Reason != agentsession.ReasonInterrupted || got.Error != end.Ref || got.Exit != exitAborted || !strings.Contains(got.Error, "timeout") {
 		t.Errorf("result %s, want session %s, aborted as the record's %s with %q, exit %d", data, sess.ID(), end.Reason, end.Ref, exitAborted)
 	}
-
-	finished, _ := sessionOver(t, &steps{})
-	f = &printFront{info: frontInfo{Name: "dax", Prompt: "go", Result: path}, in: bufio.NewScanner(strings.NewReader(""))}
-	if err := f.run(t.Context(), finished, finished); err != nil {
-		t.Fatal(err)
-	}
-	data, _ = os.ReadFile(path)
-	got = runResult{}
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Reason != string(agentturn.ReasonDone) || got.Exit != 0 || got.Usage.ModelCalls == 0 {
-		t.Errorf("result %s, want done, exit 0 and the model calls counted", data)
-	}
+	return true
 }
 
 // --timeout, --result, --trajectory and --snapshot are -p's.
@@ -249,21 +306,25 @@ func TestPrintNamesItsSessionAndWritesItsTrajectory(t *testing.T) {
 
 // --timeout bounds a run that waits on standard input for an answer: a
 // harness that leaves stdin open does not hang past the deadline (#138).
-// Serial: the run has to be going within the short timeout.
 func TestPrintTimeoutEndsAWaitOnStdin(t *testing.T) {
-	sess, _ := sessionOver(t, &steps{parent: [][2]string{{"bash", `{"command":"touch ASKED"}`}}})
-	pr, pw := io.Pipe()
-	t.Cleanup(func() { pw.Close() })
-	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: 300 * time.Millisecond}, in: bufio.NewScanner(pr)}
-	done := make(chan error, 1)
-	go func() { done <- f.run(t.Context(), sess, sess) }()
-	select {
-	case err := <-done:
+	t.Parallel()
+	outlasted(t, func(timeout time.Duration) bool {
+		sess, _ := sessionOver(t, &steps{parent: [][2]string{{"bash", `{"command":"touch ASKED"}`}}})
+		pr, pw := io.Pipe()
+		t.Cleanup(func() { pw.Close() })
+		asks := told(sess, func(ev agentturn.Event) bool {
+			end, ok := ev.(*agentturn.RunEnd)
+			return ok && end.Reason == agentturn.ReasonInputRequired
+		})
+		f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: timeout}, in: bufio.NewScanner(pr)}
+		err := overPrint(t, f, sess)
+		if !asks.Load() {
+			return false
+		}
 		var ended *runEnded
 		if !errors.As(err, &ended) || ended.status != exitAborted {
 			t.Errorf("run: %v, want aborted", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("--timeout did not end a run waiting on standard input")
-	}
+		return true
+	})
 }

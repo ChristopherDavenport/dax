@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -42,11 +43,11 @@ import (
 
 // loopNote is what a loop that is not the main conversation's is given
 // by the run of its conversation (peer.record, or the call of a caller's
-// conversation): for a created peer's conversation the names of the
-// tools the peer was given and the level its runs are at, which are what
+// conversation): for a created peer's conversation what the peer was given
+// and the level its runs are at, which are what
 // it may hand on; and the recorder and session its records go to.
 type loopNote struct {
-	held []string
+	has agentkit.Definition
 	// holder is what the peer of the loop holds of the made workspaces.
 	holder *extension.Holder
 	level  int
@@ -350,8 +351,9 @@ func (c *peerSet) holding(ctx context.Context) context.Context {
 	}
 	n := c.noteOf()
 	// What it was given of a workspace is in both.
-	made := slices.DeleteFunc(n.holder.Tools(), func(t string) bool { return slices.Contains(n.held, t) })
-	return agents.Holding(ctx, slices.Concat(n.held, made), n.level)
+	made := slices.DeleteFunc(n.holder.Tools(), func(t string) bool { return slices.Contains(n.has.Tools, t) })
+	n.has.Tools = slices.Concat(n.has.Tools, made)
+	return agents.Holding(ctx, n.has, n.level)
 }
 
 // where is the recorder and the session the loop's records go to: the
@@ -415,15 +417,20 @@ func (h *hub) endLoop(ctx context.Context, key string) {
 	for _, c := range ended {
 		c.loopEnd()
 	}
+	wctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
 	if len(ended) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
-		if err := closeExecutors(ctx, ended); err != nil {
+		if err := closeExecutors(wctx, ended); err != nil {
 			h.env.Log("agents made here: those parked for an answer had not ended %v after their loop did: %v", closeWait, err)
 		}
-		cancel()
 	}
 	// One whose message was being sent as the first were cancelled.
 	h.cancelUnder(ctx, key)
+	h.settleUnder(wctx, key)
+	// What those below had given on is nobody's to be told.
+	h.endMu.Lock()
+	maps.DeleteFunc(h.given, func(loop string, _ []givenOn) bool { return strings.HasPrefix(loop, key+"/") })
+	h.endMu.Unlock()
 	// Their tasks cancelled, the loops' ways to the agents close.
 	for _, c := range ended {
 		c.closeAgents()
@@ -437,12 +444,33 @@ func (h *hub) cancelUnder(ctx context.Context, key string) {
 	var owners []string
 	for _, m := range h.mirrored() {
 		if m.loop == key || strings.HasPrefix(m.loop, key+"/") {
-			_ = m.task.Cancel(ctx)
+			select {
+			case <-m.task.Done():
+			default:
+				h.outlived(m, m.task.Cancel(ctx) == nil)
+			}
 			owners = append(owners, m.owner)
 		}
 	}
 	for ctx.Err() == nil && h.ended() == nil && h.waiting(owners) {
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// settleUnder waits until the tasks of the loops under key at agents dax made have
+// ended, or ctx has. A task whose way to its agent closes first is no longer
+// followed, and the record of the agent that gave the work never says that it
+// ended. One at a configured agent goes on there, whose end is not recorded.
+func (h *hub) settleUnder(ctx context.Context, key string) {
+	for _, m := range h.mirrored() {
+		if m.kept || m.loop != key && !strings.HasPrefix(m.loop, key+"/") {
+			continue
+		}
+		select {
+		case <-m.task.Done():
+		case <-ctx.Done():
+			h.env.Log("agent %s: the task %s had not ended %v after it was cancelled: the record of the agent that gave it has no end of it", m.agent, m.task.ID(), closeWait)
+		}
 	}
 }
 
@@ -456,16 +484,18 @@ func (h *hub) waiting(owners []string) bool {
 
 // landed runs when the task of p's conversation contextID, t, ended: a task
 // cancelled ends the loop the conversation was, with the peers it
-// created. The session's close ends every loop itself, and waits for t.
-func (p *peer) landed(contextID string, t agenttool.Task) {
+// created. It is what is then said of the work the conversation had given on
+// (tellGiven). The session's close ends every loop itself, and waits for t.
+func (p *peer) landed(contextID string, t agenttool.Task) string {
 	if t == nil || p.c.hub.ended() != nil {
-		return
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
 		p.c.endLoop(ctx, p.c.ownerOf(contextID))
 	}
+	return p.c.tellGiven(p.c.ownerOf(contextID))
 }
 
 // loopTool is a tool as the loop a call of it is made in runs it.

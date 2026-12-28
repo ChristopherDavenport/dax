@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -14,16 +15,16 @@ type toolHook = func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDe
 
 // policyHooks are the extensions' PolicyHooks, built over env, in the
 // extensions' order: the Decide hooks, folded with the policy's
-// verdict strictest-wins, and the Answer hooks, which may lift the
-// policy's own ask.
-func policyHooks(exts []extension.Extension, env extension.Env) (decide, answer []toolHook, err error) {
+// verdict strictest-wins, the Answer hooks, which may lift the
+// policy's own ask, and the Observe ones as the engine's options.
+func policyHooks(exts []extension.Extension, env extension.Env) (decide, answer []toolHook, observe []agentpolicy.Option, err error) {
 	for _, e := range exts {
 		if e.PolicyHooks == nil {
 			continue
 		}
 		h, err := e.PolicyHooks(env)
 		if err != nil {
-			return nil, nil, fmt.Errorf("extension %s: policy hooks: %w", e.Name, err)
+			return nil, nil, nil, fmt.Errorf("extension %s: policy hooks: %w", e.Name, err)
 		}
 		if h.Decide != nil {
 			decide = append(decide, h.Decide)
@@ -31,8 +32,11 @@ func policyHooks(exts []extension.Extension, env extension.Env) (decide, answer 
 		if h.Answer != nil {
 			answer = append(answer, h.Answer)
 		}
+		if h.Observe != nil {
+			observe = append(observe, agentpolicy.WithObserver(h.Observe))
+		}
 	}
-	return decide, answer, nil
+	return decide, answer, observe, nil
 }
 
 // notForCallers are the answering hooks hs, each answering nothing for

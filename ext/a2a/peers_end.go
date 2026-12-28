@@ -11,6 +11,7 @@ package a2a
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
@@ -53,6 +55,16 @@ type ending struct {
 	// counts, by loop, the messages being sent that have none yet (room).
 	mirrors map[*mirror]struct{}
 	sending map[string]int
+	// given is, by loop, the work it had given agents that was still going when its
+	// own task ended, until whoever waits for that task is told (tellGiven).
+	given map[string][]givenOn
+}
+
+// givenOn is work a made agent had given the agent called agent, by the id of its task,
+// and whether it was cancelled as the giver's own task ended.
+type givenOn struct {
+	agent, id string
+	cut       bool
 }
 
 // mirror is one task of a loop's that mirrors one at an agent.
@@ -77,6 +89,8 @@ type mirror struct {
 	link  *agentLink
 	inbox agenttool.EventSink
 	told  int
+	// cut says the task was cancelled as its loop's own ended (outlived).
+	cut bool
 }
 
 // errClosed is what a call gets once the session is closing.
@@ -195,6 +209,106 @@ func (c *hub) mirrored() []*mirror {
 		out = append(out, m)
 	}
 	return out
+}
+
+// endsWith says whether k, still going as the task of the agent that has it ends, is
+// to end too (front/a2a's WithEndedTasks): only work at an agent dax made, whose
+// answer nobody will read. An agent the user configured is not ours to stop because
+// the one that gave it work failed; what a cancel stops there is endLoop's. The
+// task is looked up and its id not read, since a made agent may have made one by the
+// name of a configured one it does not reach. One not found has just ended. The
+// session's close ends itself what ends with it.
+func (c *hub) endsWith(k agentturn.KeptTask) bool {
+	if k.Tool != AgentSendTool || c.ended() != nil {
+		return false
+	}
+	for _, m := range c.mirrored() {
+		if m.task.ID() == k.TaskID {
+			c.outlived(m, !m.kept)
+			return !m.kept
+		}
+	}
+	return true
+}
+
+// endedWithAgent is why a task ended that an agent dax made had going as its own task
+// ended.
+const endedWithAgent = "the task of the agent that began it ended"
+
+// endedWith is record, a made agent's agentturn.Config.ToolRecorder, but that a task
+// cancelled as the agent's own task ended is recorded as that. front/a2a closes the
+// tasks of an agent whose task ends as agentturn closes a session's, whose reason then
+// says that the session closed. While the session does close, it is so.
+func (c *hub) endedWith(record agenttool.RecordFunc) agenttool.RecordFunc {
+	if record == nil {
+		return nil
+	}
+	closed := string(agenttool.TaskCancelled) + ": " + agentturn.CancelReasonSessionClosed
+	return func(ctx context.Context, rec *agenttool.Record) error {
+		var b agenttool.Background
+		if rec == nil || rec.NS != agenttool.BackgroundNS || json.Unmarshal(rec.Data, &b) != nil ||
+			b.Phase != agenttool.BackgroundEnded || b.Kind != agenttool.BackgroundKindTask || b.Reason != closed || c.ended() != nil {
+			return record(ctx, rec)
+		}
+		b.Reason = string(agenttool.TaskCancelled) + ": " + endedWithAgent
+		said, err := agenttool.RecordOf(b)
+		if err != nil {
+			return err
+		}
+		return record(ctx, said)
+	}
+}
+
+// outlived notes that the work m was still going when the task of the agent that gave it
+// ended, and whether it was cancelled then: noted once, but for work left going that is
+// cancelled later.
+func (c *hub) outlived(m *mirror, cut bool) {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	if m.cut {
+		return
+	}
+	m.cut = cut
+	id, of := m.task.ID(), c.given[m.loop]
+	if i := slices.IndexFunc(of, func(g givenOn) bool { return g.id == id }); i >= 0 {
+		of[i].cut = cut
+		return
+	}
+	if c.given == nil {
+		c.given = map[string][]givenOn{}
+	}
+	c.given[m.loop] = append(of, givenOn{agent: m.agent, id: id, cut: cut})
+}
+
+// tellGiven is what is said of the work that the agent whose conversations are the loops
+// had given on and that was still going when its own task ended, "" for none. It is
+// said once.
+func (c *hub) tellGiven(loops ...string) string {
+	var of []givenOn
+	c.endMu.Lock()
+	for _, loop := range loops {
+		of = append(of, c.given[loop]...)
+		delete(c.given, loop)
+	}
+	c.endMu.Unlock()
+	names := func(cut bool) string {
+		var out []string
+		for _, g := range of {
+			if g.cut == cut && !slices.Contains(out, g.agent) {
+				out = append(out, g.agent)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, ", ")
+	}
+	var says []string
+	if n := names(true); n != "" {
+		says = append(says, "The work it had given "+n+" was cancelled with it.")
+	}
+	if n := names(false); n != "" {
+		says = append(says, "The work it had given "+n+" goes on there, and nobody is told of its end.")
+	}
+	return strings.Join(says, " ")
 }
 
 // close is the session's close hook. The session has closed its agent's
@@ -333,10 +447,6 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if !p.serves(contextID) {
 		return nil, nil, errNotServed
 	}
-	kit := p.c.env.Kit()
-	if kit == nil {
-		return nil, nil, errors.New("the session is not built")
-	}
 	if err := p.c.ended(); err != nil {
 		return nil, nil, err
 	}
@@ -368,28 +478,40 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// A nested loop's peer is a child of the creating peer's session,
 	// which the call that sent the message names and the request does not.
 	ctx = p.originOf(ctx, contextID)
-	cctx, err := kit.ContinueChild(ctx, contextID)
+	cctx, err := p.kit.ContinueChild(ctx, contextID)
 	if errors.Is(err, session.ErrNoSpawn) {
-		cctx, err = kit.StartChild(ctx, contextID)
+		cctx, err = p.kit.StartChild(ctx, contextID)
 	}
 	detach := func() {}
 	switch {
 	case errors.Is(err, agentkit.ErrNoChildRecorder):
-		cctx = ctx
+		// Recorded nowhere, the kit would take all the peer's conversations for
+		// one, with one fold.
+		cctx = agentpolicy.ContextWithGrantScope(ctx, owner)
 	case err != nil:
 		release()
 		return nil, nil, err
 	default:
-		detach = kit.AttachChild(a)
+		detach = p.kit.AttachChild(a)
 	}
 	// The run is cut when the loop that created the peer ends (loopCtx),
 	// which the session's close ends too.
 	// What the conversation's own peer tools go by (loopNote).
-	note := loopNote{held: p.given, holder: p.holder, level: p.level, events: p.events, handed: p.def.Handed, workspace: p.def.Workspace}
+	note := loopNote{has: p.has, holder: p.holder, level: p.level, events: p.events, handed: p.def.Handed, workspace: p.def.Workspace}
 	if err == nil {
 		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
 	}
 	p.c.note(owner, note)
+	if heard := p.store.take(contextID); len(heard) > 0 {
+		// The agent runs nothing yet, so it is not refused.
+		_ = a.SetPersonMessages(heard)
+	}
+	p.mu.Lock()
+	p.scopes[contextID] = context.WithoutCancel(cctx)
+	p.mu.Unlock()
+	if p.def.Workdir != "" {
+		cctx = extension.WithWorkdir(cctx, p.def.Workdir)
+	}
 	// The tasks its calls hand back go on the session's list under its
 	// name (extension.Env.SharedTasks).
 	rctx, cancel := context.WithCancel(extension.WithHolder(extension.WithAgentName(extension.WithOwner(cctx, owner), p.name), p.holder))
@@ -400,6 +522,9 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	// caller's, whatever context the run was served on.
 	if o := p.c.originCtx(owner); o != nil {
 		rctx = p.c.env.CarryCaller(o, rctx)
+	}
+	if note.rec != nil {
+		rctx = fronta2a.ContextWithEntries(rctx, note.rec)
 	}
 	// A watching peer's new task watches, on the run's context, whose
 	// values the runs an event starts have.

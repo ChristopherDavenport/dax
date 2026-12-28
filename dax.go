@@ -53,6 +53,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/ext/plan"
+	"github.com/ChristopherDavenport/dax/ext/shadow"
 	"github.com/ChristopherDavenport/dax/ext/skills"
 	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/ext/toolsearch"
@@ -215,6 +216,9 @@ type choice struct {
 	ExecutorSession bool
 	// Checks, when set, has dax-check build the check set in process, in place.
 	Checks *boxcheck.Local
+	// Shadow, when set, has dax-shadow judge the session's calls; its
+	// Extensions are filled here.
+	Shadow *shadow.Options
 	// Workspaces, when set, has dax-workspaces over it: a --box session's, or one on
 	// this machine whose config turns workspaces on.
 	Workspaces *boxWorkspaces
@@ -247,7 +251,19 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if len(c.Hooks.PreToolUse) > 0 || len(c.Hooks.PostToolUse) > 0 {
 		defaults = append(defaults, hooks.New(c.Hooks))
 	}
-	return p.extensions(defaults)
+	exts, err := p.extensions(defaults)
+	if err == nil && c.Shadow != nil {
+		// Last, since it reads what the others allow, the program's among them.
+		o := *c.Shadow
+		o.Extensions = exts
+		for _, e := range exts {
+			if e.Name == a2a.Name {
+				o.Delegation = e.Owns
+			}
+		}
+		exts = append(slices.Clone(exts), shadow.New(o))
+	}
+	return exts, err
 }
 
 // hasExtension reports whether exts holds the one called name.

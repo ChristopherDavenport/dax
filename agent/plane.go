@@ -604,6 +604,9 @@ type Info struct {
 	// Tools with Deferred set and not here is listed to the model by
 	// name alone.
 	Loaded []string `json:",omitempty"`
+	// Beside is what extensions spent on the session's model past its limits,
+	// which no count of the conversation holds.
+	Beside []Spend `json:",omitempty"`
 	// Policy is the policy in force, nil for a session with none.
 	Policy *PolicyInfo
 }
@@ -612,7 +615,7 @@ var _ Controls = (*Session)(nil)
 
 // Info implements Controls.
 func (s *Session) Info() Info {
-	return Info{ID: s.ID(), Recorded: s.recorded, Name: s.Name(), Path: s.Path(), Tools: s.Tools(), Omitted: s.Omitted(), AgentsMDBudget: s.agentsMDBudget, AgentsMDProject: s.agentsMDProject, Workspace: s.ws.Descriptor(), MCP: s.mcpServers(), Loaded: s.loadedTools(), Policy: s.policyInfo()}
+	return Info{ID: s.ID(), Recorded: s.recorded, Name: s.Name(), Path: s.Path(), Tools: s.Tools(), Omitted: s.Omitted(), AgentsMDBudget: s.agentsMDBudget, AgentsMDProject: s.agentsMDProject, Workspace: s.ws.Descriptor(), MCP: s.mcpServers(), Loaded: s.loadedTools(), Beside: s.spending.spent(), Policy: s.policyInfo()}
 }
 
 // Rules are an autonomous controller's answers: what Drive says to each

@@ -461,7 +461,7 @@ type closeArgs struct {
 func (t *table) tools() []agenttool.Tool {
 	// run makes a task of what may take long.
 	run := func(ctx context.Context, doing string, fn agenttool.TaskFunc) (agenttool.Result, error) {
-		return agenttool.RunAsTaskFunc(ctx, fn, func(k agenttool.Task) agenttool.Result {
+		return agenttool.RunAsTaskFunc(agenttool.ContextWithTaskAbout(ctx, doing), fn, func(k agenttool.Task) agenttool.Result {
 			return agenttool.Text(fmt.Sprintf("%s is running as task %s. Its result comes to you by itself.", doing, k.ID()))
 		})
 	}

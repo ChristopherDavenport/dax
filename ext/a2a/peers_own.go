@@ -13,6 +13,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 
@@ -20,41 +21,26 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
-// withOwnTasks is cfg with the task tools over a registry of the peer's
-// own, fed by the peer's calls, and with agent_send, which every peer has:
-// one not given it reaches sender alone (senderOnly). A tool of the same
-// name in the peer's grant, the session's, is replaced. holds are the names
-// of the peer's tools.
+// madeTools are the tools that come with being a peer that was given those
+// named holds: the task tools over a registry of the peer's own, fed by its
+// calls through the hook, and agent_send, which every peer has: one not given it
+// reaches sender alone (senderOnly).
 //
 // One registry a peer, where a conversation would be more exact: the
 // peer's conversations are one agent's configuration and each message
 // builds its agent from it (front/a2a), so two conversations of one
 // peer list each other's tasks as the peer's own.
-func withOwnTasks(cfg agentturn.Config, env extension.Env, holds []string) agentturn.Config {
+func madeTools(env extension.Env, holds []string) ([]agenttool.Tool, agentkit.Option) {
 	own, after := tasks.ForAgent(env, holds)
 	if send, ok := env.Tool(AgentSendTool); ok && !slices.Contains(holds, AgentSendTool) {
 		own = append(own, send)
 	}
-	mine := func(given []agenttool.Tool) []agenttool.Tool {
-		out := make([]agenttool.Tool, 0, len(given)+len(own))
-		for _, t := range given {
-			if !slices.ContainsFunc(own, func(o agenttool.Tool) bool { return o.Name() == t.Name() }) {
-				out = append(out, t)
-			}
-		}
-		return append(out, own...)
-	}
-	if provider := cfg.ToolProvider; provider != nil {
-		cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool { return mine(provider(ctx)) }
-	} else {
-		cfg.Tools = mine(cfg.Tools)
-	}
-	cfg.AfterToolCall = agentturn.ChainAfterToolCall(cfg.AfterToolCall, after)
-	return cfg
+	return own, agentkit.WithAfterToolCall(after)
 }
 
 // withMade is cfg with the tools of the workspaces the peer makes, from the turn after
-// each is made: those holder notes that cfg's own lack.
+// each is made: those holder notes that cfg's own lack. Their names are not known
+// when the peer's kit is built.
 func withMade(cfg agentturn.Config, env extension.Env, holder *extension.Holder) agentturn.Config {
 	before := cfg
 	cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool {

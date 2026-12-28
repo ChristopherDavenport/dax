@@ -29,7 +29,6 @@ import (
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
-	"github.com/ChristopherDavenport/agentsmd"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
@@ -269,15 +268,18 @@ type peer struct {
 	// gen is the peer's generation, and def the definition it was built from.
 	gen int
 	def Definition
-	// entry is the peer as an agent of its loop's set, and cfg and exec the
-	// configuration and executor it is served by.
+	// entry is the peer as an agent of its loop's set, kit what its agents are
+	// built from, one for all its conversations, and exec the executor it is
+	// served by.
 	entry *entry
-	cfg   agentturn.Config
+	kit   *agentkit.Kit
 	exec  *fronta2a.Executor
-	// given are the names of the tools a created peer was given, holder what it holds
+	store *recordedConversations
+	// has is what the peer was given, narrowed to what its creator has: its Tools
+	// are those it is offered. holder is what it holds
 	// of the made workspaces, and level the sub-agent calls its runs are below the
 	// main agent's: what a conversation of it may hand on (loopNote).
-	given  []string
+	has    agentkit.Definition
 	holder *extension.Holder
 	level  int
 	// events are the event types that wake a created peer: those of its
@@ -296,12 +298,17 @@ type peer struct {
 	contexts []string
 	tasks    map[string]string
 	working  int
+	// from is the agent_send call sending into each context now (sending).
+	from map[string]string
 	// unopened is what the latest task of a conversation could not watch,
 	// and why, and cursors are the conversations' own, so an event between
 	// two tasks of one is read by the next; both by context ID
 	// (peers_watch.go).
 	unopened map[string]string
 	cursors  map[string]*agentturn.MemoryCursors
+	// scopes are the contexts its conversations ran under, by context ID, for
+	// what each was granted to end with the peer (finishClose).
+	scopes map[string]context.Context
 	// stop ends every run of the peer when it is closed (agent_close); endRuns
 	// cancels it.
 	stop    context.Context
@@ -427,13 +434,12 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		}
 		return nil
 	}
-	kit, err := c.open(ctx)
-	if err != nil {
+	if err = c.open(ctx); err != nil {
 		return agenttool.Result{}, err
 	}
 	var handed []Definition
 	if err = refused(); err == nil {
-		handed, err = c.originals(ctx, kit, a.Name, a.Peers)
+		handed, err = c.originals(ctx, a.Name, a.Peers)
 	}
 	c.mu.Unlock()
 	if err != nil {
@@ -455,7 +461,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		}
 	}
 	def.Handed = handed
-	cfg, err := c.configOf(ctx, def)
+	made, err := c.define(ctx, def, "")
 	if err != nil {
 		return agenttool.Result{}, err
 	}
@@ -470,7 +476,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 		return agenttool.Result{}, err
 	}
 	def.Generation = c.closed[a.Name]
-	p, err := c.serveDefined(ctx, kit, def, cfg)
+	p, err := c.serveDefined(ctx, def, made)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
@@ -478,7 +484,7 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	// the peer can be sent to, so a peer that answers is one a resume
 	// finds. A session that records nothing has the peer for this
 	// process alone.
-	def.ResolvedModel = p.cfg.ModelName
+	def.ResolvedModel = p.has.Model
 	if rec, _ := c.where(); rec != nil {
 		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, def); err != nil {
 			return agenttool.Result{}, fmt.Errorf("recording the agent %s: %w", a.Name, err)
@@ -494,7 +500,10 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	c.peers[a.Name] = p
 	delete(c.lost, a.Name)
 	out := fmt.Sprintf("Created the agent %s on %s with the tools %s. It also has %s, %s and %s for its own background work. It has run nothing: send it a message with %s.",
-		a.Name, p.cfg.ModelName, strings.Join(p.given, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool, AgentSendTool)
+		a.Name, p.has.Model, strings.Join(p.has.Tools, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool, AgentSendTool)
+	if missing := p.missing(made.Tools); len(def.Tools) > 0 && len(missing) > 0 {
+		out += fmt.Sprintf(" It does not have %s, which is not there now.", strings.Join(missing, ", "))
+	}
 	if len(p.events) > 0 {
 		out += fmt.Sprintf(" It will watch %s from the first message you send it, and what it answers to an event reaches you as a report.", strings.Join(p.events, ", "))
 	}
@@ -506,17 +515,16 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 
 // open locks c.mu with the loop's record read (restore), for the caller to
 // unlock; on an error it is not locked.
-func (c *peerSet) open(ctx context.Context) (*agentkit.Kit, error) {
-	kit := c.env.Kit()
-	if kit == nil {
-		return nil, errors.New("the session is not built")
+func (c *peerSet) open(ctx context.Context) error {
+	if c.env.Kit() == nil {
+		return errors.New("the session is not built")
 	}
 	c.mu.Lock()
-	if err := c.restore(ctx); err != nil {
+	err := c.restore(ctx)
+	if err != nil {
 		c.mu.Unlock()
-		return nil, err
 	}
-	return kit, nil
+	return err
 }
 
 // restore reads, once a process, the definitions the path to the
@@ -594,7 +602,7 @@ func (c *peerSet) restore(ctx context.Context) error {
 // session's): that is kept in lost, as a peer that cannot be connected
 // is. A peer the loop was given (handed) is built here too. nil and "" for
 // no peer of the name. The caller holds c.mu.
-func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*peer, string) {
+func (c *peerSet) ensure(ctx context.Context, name string) (*peer, string) {
 	if p := c.peers[name]; p != nil {
 		return p, ""
 	}
@@ -620,11 +628,11 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 	var p *peer
 	var err error
 	if d.given {
-		p, err = c.instance(ctx, kit, d)
+		p, err = c.instance(ctx, d)
 	} else {
 		delete(c.defs, name)
 		// Its tools are the names the record gave it, resolved again.
-		p, err = c.establish(extension.Restoring(ctx), kit, d)
+		p, err = c.establish(extension.Restoring(ctx), d)
 	}
 	if err != nil && d.given {
 		// Not kept: the loop can neither close it nor make it again, so the
@@ -637,8 +645,8 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 		c.env.Log("agent %s: not built again from its definition: %v", name, err)
 		return nil, c.lost[name]
 	}
-	if p.cfg.ModelName != d.ResolvedModel {
-		c.env.Log("agent %s: created on model %s, goes on with %s", name, d.ResolvedModel, p.cfg.ModelName)
+	if p.has.Model != d.ResolvedModel {
+		c.env.Log("agent %s: created on model %s, goes on with %s", name, d.ResolvedModel, p.has.Model)
 	}
 	c.peers[name] = p
 	return p, ""
@@ -647,8 +655,8 @@ func (c *peerSet) ensure(ctx context.Context, kit *agentkit.Kit, name string) (*
 // establish builds and serves the peer d defines, and runs nothing:
 // restore's work for a definition on the record, and agent_create's in its
 // two halves. ctx is the context of the call that makes it, which says
-// whose call it is (agents.Options.PeerConfig).
-func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
+// whose call it is (agents.Options.Define).
+func (c *peerSet) establish(ctx context.Context, d Definition) (*peer, error) {
 	var lost []string
 	d.Tools = slices.DeleteFunc(slices.Clone(d.Tools), func(n string) bool {
 		made := slices.Contains(d.Made, strings.TrimSpace(n))
@@ -663,14 +671,15 @@ func (c *peerSet) establish(ctx context.Context, kit *agentkit.Kit, d Definition
 	for _, h := range handed {
 		d.Handed = append(d.Handed, c.handOn(ctx, h))
 	}
-	cfg, err := c.configOf(ctx, d)
+	note := ""
+	if lost != nil {
+		note = "\n\nYou no longer have " + strings.Join(lost, ", ") + ", of a workspace made before."
+	}
+	made, err := c.define(ctx, d, note)
 	if err != nil {
 		return nil, err
 	}
-	if lost != nil {
-		cfg.Instructions += "\n\nYou no longer have " + strings.Join(lost, ", ") + ", of a workspace made before."
-	}
-	return c.serveDefined(ctx, kit, d, cfg)
+	return c.serveDefined(ctx, d, made)
 }
 
 // nestedWho is who works in a workspace, as its close says it, when an agent that
@@ -679,12 +688,12 @@ const nestedWho = "an agent made by another agent"
 
 // instance builds and serves the loop's own peer of d, which it was given:
 // as agent_create builds one, its workspace occupied.
-func (c *peerSet) instance(ctx context.Context, kit *agentkit.Kit, d Definition) (*peer, error) {
-	cfg, err := c.configOf(ctx, d)
+func (c *peerSet) instance(ctx context.Context, d Definition) (*peer, error) {
+	made, err := c.define(ctx, d, "")
 	if err != nil {
 		return nil, err
 	}
-	p, err := c.serveDefined(ctx, kit, d, cfg)
+	p, err := c.serveDefined(ctx, d, made)
 	if err != nil {
 		return nil, err
 	}
@@ -730,20 +739,20 @@ func (p *peer) workspaceGone() string {
 	return "its workspace " + p.def.Workspace + " has ended or is being closed"
 }
 
-// configOf is the configuration of the peer d defines. What the loop may
-// give the peer is the loop's, whichever call ctx is of (holding); a
-// definition naming a tool the loop does not hold is refused. Resolving a
+// define is what the peer d defines is and has, never more than the loop has,
+// whichever call ctx is of (holding); a definition naming a tool the loop does
+// not hold is refused. note ends its prompt. Resolving a
 // tool may start a server, so agent_create calls this without c.mu.
 //
 // A peer the loop was given has its original's grant, not the loop's, at the
 // loop's level, and holds a workspace's tools as the original did. A peer
 // that is given agents has the tools that reach them, and is told of them.
-func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config, error) {
+func (c *peerSet) define(ctx context.Context, d Definition, note string) (agents.Made, error) {
 	var held context.Context
 	if d.given {
 		holder := &extension.Holder{}
 		holder.Add(d.Made...)
-		held = extension.WithHolder(agents.Holding(ctx, d.Tools, c.noteOf().level), holder)
+		held = extension.WithHolder(agents.Holding(ctx, agents.Having(c.env.AgentDefault(ctx), d.Tools), c.noteOf().level), holder)
 	} else {
 		held = c.holding(ctx)
 	}
@@ -751,89 +760,65 @@ func (c *peerSet) configOf(ctx context.Context, d Definition) (agentturn.Config,
 	if len(d.Handed) > 0 {
 		reach = agentTools()
 	}
-	cfg, err := c.sub.PeerConfig(held, c.env, agents.PeerSpec{
+	return c.sub.Define(held, c.env, agents.PeerSpec{
 		Name: d.Name, Description: d.Description, Instructions: d.Instructions, Model: d.Model, Tools: d.Tools, Beside: reach, Workdir: d.Workdir, Workspace: d.Workspace,
+		// Every peer is told of sender.
+		Note: senderNote + handedNote(d.Handed) + note,
 	})
-	if err != nil {
-		return cfg, err
-	}
-	// Every peer is told of sender.
-	cfg.Instructions += senderNote + handedNote(d.Handed)
-	return cfg, nil
 }
 
-// serveDefined serves cfg, the configuration of the peer d defines
-// (configOf), behind front/a2a. The conversations the path records of its
+// serveDefined builds the kit of the peer d defines, made (define), and serves
+// its agents behind front/a2a. The conversations the path records of its
 // generation are its own to go on with, also those of one that could not be built
 // again and was made anew. The caller holds c.mu.
-func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definition, cfg agentturn.Config) (*peer, error) {
+func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Made) (*peer, error) {
 	p := &peer{c: c, name: d.Name, gen: d.Generation, def: d, level: 1, holder: c.noteOf().holder.Under(),
-		contexts: d.contexts(c.spawned), tasks: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}}
+		contexts: d.contexts(c.spawned), tasks: map[string]string{}, from: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}, scopes: map[string]context.Context{}}
 	p.stop, p.endRuns = context.WithCancel(context.Background())
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
 	}
 	p.events = c.wakes(d)
-	// The tools the peer is given, before what serving adds of its own.
-	p.given = toolNames(cfg.ResolveTools(ctx))
-	for _, n := range p.given {
+	own, after := madeTools(c.env, made.Tools)
+	var err error
+	if p.kit, err = made.Build(ctx, c.env, own, after); err != nil {
+		return nil, err
+	}
+	cfg := p.kit.Config()
+	// The tools the peer was given, without what comes with being one.
+	offered := toolNames(cfg.ResolveTools(ctx))
+	p.has = made.Definition
+	p.has.Tools = slices.DeleteFunc(slices.Clone(made.Tools), func(n string) bool { return !slices.Contains(offered, n) })
+	for _, n := range p.has.Tools {
 		if _, made := c.env.Workspaces().Tool(n); made {
 			p.holder.Add(n)
 		}
 	}
-	p.holder.Session = slices.ContainsFunc(c.env.Tools(), func(t agenttool.Tool) bool { return slices.Contains(p.given, t.Name()) })
-	var err error
-	// The kit's parts after the peer's own prompt: the memory block and
-	// the AGENTS.md chain, rendered for each request and recorded as
-	// parts.
-	if cfg, err = kit.ChildConfig(cfg, agentkit.PartMemory, agentsmd.PartID); err != nil {
-		return nil, err
-	}
-	// The served run has nothing of the caller's context, so what a
-	// run finds there is put in its configuration: where a tool's records
-	// go (the recorder writes each in the session of the run on the
-	// context, the conversation's).
+	p.holder.Session = slices.ContainsFunc(c.env.Tools(), func(t agenttool.Tool) bool { return slices.Contains(p.has.Tools, t.Name()) })
+	// What depends on who serves the peer, which no kit knows.
 	//
 	// A call the peer's policy asks about is not put to anyone from
 	// here: it is escalated to the caller over A2A, as an agent elsewhere
 	// escalates one (front/a2a's WithEscalation), and comes to the loop's
 	// approve (agents.go). The ToolElicitor is for a permission a call of the
 	// peer's puts up itself (its own agent_send, which relays the asks of the
-	// agents it sends to), which goes to the call that sent it its message
-	// (peers_loops.go, asking).
-	//
-	// The peer has tasks of its own, as the session's agent has them: a
-	// call of the peer's may leave work running, front/a2a holds the A2A
-	// task for it (hold), and its end is framed for the peer's model as
-	// the session's are. RedeliverLate stays nil: the recorder's
-	// Redeliver writes into the ROOT session whatever context it is
+	// agents it sends to), or a held task of its, which goes to the call that
+	// sent it its message (peers_loops.go, asking).
+	cfg.ToolElicitor, cfg.AskTaskQuestions = c.asking, cfg.Tasks
+	// The recorder's Redeliver writes into the ROOT session whatever context it is
 	// given, and the one late result it would queue for a peer (a task
 	// ended without a run) is never produced here, since front/a2a keeps
 	// an aborted run's tasks and closes them with the A2A task.
-	main := kit.Config()
-	cfg.ToolRecorder, cfg.ToolElicitor, cfg.RedeliverLate = main.ToolRecorder, c.asking, nil
-	cfg.Tasks, cfg.FrameLateResult = main.Tasks, main.FrameLateResult
-	// A permission a held task of the peer's asks is asked as one a call
-	// of its puts up is.
-	cfg.AskTaskQuestions = main.Tasks
-	// With tasks of its own come the tools that list, read and cancel
-	// them, and what else runs of the tools it holds (peers_own.go).
-	cfg = withMade(withOwnTasks(cfg, c.env, p.given), c.env, p.holder)
-	// What an agent the peer sends to says while its task works arrives as an
-	// event on the call's inbox, and wakes this peer as one wakes the main agent.
-	cfg.Events, cfg.FrameEvent = main.Events, main.FrameEvent
-	// A late output or an event of the peer's own is offered in its
-	// frame, and the presentation the adapter reports is handed back by
-	// the recorder of the conversation the request is for: the kit's
-	// hook finds it on the run's context (kit.StartChild put it there),
-	// as it does the session's own.
-	cfg.PresentRequest = main.PresentRequest
+	cfg.RedeliverLate = nil
 	// The consent is from the verdicts of the peer's own calls
-	// (Env.ChildPolicy), not the main agent's observer.
+	// (Env.ChildPolicy): what an agent it sends to says while its task works
+	// wakes this peer as one wakes the main agent.
 	cfg.Consent = peerConsent(c.env.ChildConsent())
-	p.cfg = cfg
+	cfg.ToolRecorder = c.endedWith(cfg.ToolRecorder)
+	cfg = withMade(cfg, c.env, p.holder)
 	// The session says who decided an approval (WithChosenBy), and the peer and
 	// its tasks end with the session.
+	p.store = &recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, p: p}
 	p.exec = fronta2a.New(cfg, fronta2a.WithRecorderFor(p.record),
 		// A message to a conversation whose task is working is delivered
 		// into the task when it names it, as dax serve's would be.
@@ -842,7 +827,11 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 		fronta2a.WithHoldForWatches(),
 		// A conversation is read from its child session when nothing in
 		// memory holds it, which is the case after a resume.
-		fronta2a.WithConversationStore(&recordedConversations{MemoryStore: &fronta2a.MemoryStore{}, p: p}),
+		fronta2a.WithConversationStore(p.store),
+		// What the peer gave agents dax made ends with its task, however that
+		// ends; a command it left running does not, nor work at an agent the user
+		// configured.
+		fronta2a.WithEndedTasks(c.endsWith),
 		// Escalation needs a principal for each request. The handler is
 		// reachable from this process alone, through the client below,
 		// so every request is the session's: no scheme, no token.
@@ -851,11 +840,14 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 		// agentturn.Ask on this side: it may say who decided, so a
 		// person's answer is recorded as a person's.
 		fronta2a.WithChosenBy(func(_ context.Context, principal string) bool { return principal == sessionPrincipal }),
+		// Both sides are recorded in the one store, so each says where its
+		// words are written there (origin, and record's entries).
+		fronta2a.WithOrigins(func(_ context.Context, principal string) bool { return principal == sessionPrincipal }),
 		fronta2a.WithEscalation())
 	// Of one it was given, a peer is not told what it was established with.
 	detail := ""
 	if !d.given {
-		detail = fmt.Sprintf("model %s; tools %s", cfg.ModelName, strings.Join(toolNames(cfg.ResolveTools(ctx)), ", "))
+		detail = fmt.Sprintf("model %s; tools %s", p.has.Model, strings.Join(toolNames(cfg.ResolveTools(ctx)), ", "))
 		for _, of := range [][2]string{{"working directory ", d.Workdir}, {"may talk to ", handedNames(d.Handed)}, {wokenBy, strings.Join(p.events, ", ")}} {
 			if of[1] != "" {
 				detail += "; " + of[0] + of[1]
@@ -866,6 +858,15 @@ func (c *peerSet) serveDefined(ctx context.Context, kit *agentkit.Kit, d Definit
 		return nil, fmt.Errorf("serving %s: %w", d.Name, err)
 	}
 	return p, nil
+}
+
+// missing are the tools named that the peer's kit does not have: one of a server
+// that is gone, or that the server no longer lists.
+func (p *peer) missing(named []string) []string {
+	has := p.kit.Tools()
+	return slices.DeleteFunc(slices.Clone(named), func(n string) bool {
+		return slices.ContainsFunc(has, func(t agentkit.ToolOrigin) bool { return t.Name == n })
+	})
 }
 
 // peerConsent is the consent a created peer's agent decides its calls'
@@ -900,6 +901,10 @@ type recordedConversations struct {
 
 	mu   sync.Mutex
 	read map[string]bool
+	// heard are, of the conversations read from the record, the messages the
+	// peer's caller wrote, for the first agent to go on with one (record): a fold
+	// keeps them word for word.
+	heard map[string]agentturn.PersonMessages
 }
 
 // errNotServed is what a peer says of a context that is not one of its own: no
@@ -931,15 +936,15 @@ func (s *recordedConversations) Load(ctx context.Context, contextID string) (age
 	if done {
 		return nil, nil
 	}
-	t, err = s.recorded(ctx, contextID)
+	t, heard, err := s.recorded(ctx, contextID)
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	if s.read == nil {
-		s.read = map[string]bool{}
+		s.read, s.heard = map[string]bool{}, map[string]agentturn.PersonMessages{}
 	}
-	s.read[contextID] = true
+	s.read[contextID], s.heard[contextID] = true, heard
 	s.mu.Unlock()
 	if len(t) == 0 {
 		return nil, nil
@@ -948,6 +953,15 @@ func (s *recordedConversations) Load(ctx context.Context, contextID string) (age
 		return nil, err
 	}
 	return t, nil
+}
+
+// take is what the record says the peer's caller wrote in the conversation
+// contextID, once: the executor knows it from its agent after that.
+func (s *recordedConversations) take(contextID string) agentturn.PersonMessages {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer delete(s.heard, contextID)
+	return s.heard[contextID]
 }
 
 // Owner is the MemoryStore's, and for a conversation it names no owner
@@ -974,22 +988,23 @@ func (s *recordedConversations) Owner(ctx context.Context, key string) (string, 
 }
 
 // recorded is the transcript at the leaf of the child session of the
-// conversation contextID, which is its spawn ID: nil when the session
+// conversation contextID, which is its spawn ID, and those of its messages the
+// peer's caller wrote: nil when the session
 // records nothing, the main session's path holds no link of that spawn
 // ID (a conversation of a branch the session left), or the child has no
 // session yet.
-func (s *recordedConversations) recorded(ctx context.Context, contextID string) (agentturn.Transcript, error) {
+func (s *recordedConversations) recorded(ctx context.Context, contextID string) (agentturn.Transcript, agentturn.PersonMessages, error) {
 	rec, sid := s.p.c.where()
 	if rec == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ctx = context.WithoutCancel(ctx)
 	main, err := rec.Store().Open(ctx, sid)
 	if errors.Is(err, agentsession.ErrNoSession) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	linked := false
 	for _, e := range main.Path(main.Leaf()) {
@@ -998,18 +1013,18 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 		}
 	}
 	if !linked {
-		return nil, nil
+		return nil, nil, nil
 	}
 	child, err := rec.Store().Open(ctx, agentsession.SpawnedSessionID(sid, contextID))
 	if errors.Is(err, agentsession.ErrNoSession) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	items, err := session.Transcript(child, rec.ReadOptions()...)
+	items, _, heard, err := session.TranscriptMarks(child, rec.ReadOptions()...)
 	if err != nil {
-		return nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
+		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
 	// A call cut with its run has no output on the record and none will come: a created
 	// peer has no call its caller answers, and what it asked was held in memory alone. It
@@ -1021,10 +1036,10 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 			answered[o.CallID] = true
 		}
 	}
-	return slices.DeleteFunc(items, func(item openresponses.Item) bool {
+	return slices.DeleteFunc(agentturn.Transcript(items), func(item openresponses.Item) bool {
 		c, ok := item.(*openresponses.FunctionCall)
 		return ok && !answered[c.CallID]
-	}), nil
+	}), heard, nil
 }
 
 // errClosing is what a message to a peer that is being closed gets.

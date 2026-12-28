@@ -302,9 +302,8 @@ func TestABackgroundChildsAnswerWakesAnIdleSession(t *testing.T) {
 
 // A child that ends while the parent's run is going joins that run:
 // one run, and the parent's next request holds the answer.
-// Serial: the child's answer has 50 ms to reach the parent's run before it goes
-// on, which under load it might not.
 func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
+	t.Parallel()
 	m := &bgModels{
 		parentCalls: sideCalls("find it"),
 		parentGate:  make(chan struct{}),
@@ -312,19 +311,25 @@ func TestABackgroundChildThatEndsMidRunJoinsIt(t *testing.T) {
 	}
 	_, s := bgSession(t, m)
 	var starts atomic.Int32
+	var came atomic.Bool
 	s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-		if _, ok := ev.(*agentturn.RunStart); ok {
+		switch ev := ev.(type) {
+		case *agentturn.RunStart:
 			starts.Add(1)
+		case *agentturn.Queued:
+			if _, late := agentsession.LateOf(ev.Item); late {
+				came.Store(true)
+			}
 		}
 		return nil
 	})
 	done := make(chan error, 1)
 	go func() { _, err := run(context.Background(), s, "go"); done <- err }()
-	// The parent is held after the call's output, so its run is going
-	// when the child's answer comes.
+	// The parent is held after the call's output, so its run is going when the
+	// child's answer comes, which is some time after the child ends: its record
+	// is written, and the end of its task is asked for (ext/a2a's taskPoll).
 	waitFor(t, "the parent held", func() bool { return m.gated.Load() })
-	waitFor(t, "the child to end", func() bool { _, ended := m.childrenLive(); return ended == 1 })
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, "the child's answer", came.Load)
 	close(m.parentGate)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -396,10 +401,11 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 		// RFC 0002 draft 0.4 (the user's decision): an abort of the run
 		// cancels the tasks its calls started.
 		{"aborted", true, func(t *testing.T, m *bgModels, s *agent.Session) {
+			id := startedTask(t, s)
 			s.Abort()
 			waitFor(t, "the task cancelled", func() bool {
-				l, _ := callOf(t, s, "tasks", `{}`)
-				return strings.Contains(l, ") cancelled")
+				l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
+				return strings.Contains(l, "  cancelled")
 			})
 		}, "cancelled: aborted"},
 		// The session's close cancels the task, waits for the peer's run,
@@ -474,11 +480,12 @@ func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 	go func() { _, _ = run(context.Background(), s, "go") }()
 	waitFor(t, "the parent held", func() bool { return m.gated.Load() })
 	waitFor(t, "the child to be working", func() bool { live, _ := m.childrenLive(); return live == 1 })
+	id := startedTask(t, s)
 	s.Abort()
 	waitFor(t, "the run to end", func() bool { return idle(s) })
 	waitFor(t, "the task cancelled", func() bool {
-		l, _ := callOf(t, s, "tasks", `{}`)
-		return strings.Contains(l, ") cancelled")
+		l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
+		return strings.Contains(l, "  cancelled")
 	})
 	if m.parentSaw("cancelled (aborted)") {
 		t.Fatal("the cancellation started a run of its own")
@@ -487,4 +494,77 @@ func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the next run to take the cancellation", func() bool { return m.parentSaw("cancelled (aborted)") })
+}
+
+// A person may continue from an entry before a late result, or before its call.
+// Work still running is listed there and its result comes there; the result of
+// work that ended before went to the branch left, and nothing promises it again.
+func TestTasksAfterTheConversationGoesOnFromEarlier(t *testing.T) {
+	t.Parallel()
+	const lacks = "1 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours."
+	for _, tc := range []struct {
+		name            string
+		uncalled, ended bool // the call is not in the branch; the result came before the move
+	}{
+		{"after the call, its result delivered", false, true},
+		{"before the call, its result delivered", true, true},
+		{"after the call, still running", false, false},
+		{"before the call, still running", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			m := &bgModels{childGate: make(chan struct{}), childAnswer: "the answer"}
+			release := sync.OnceFunc(func() { close(m.childGate) })
+			defer release()
+			_, s := bgSession(t, m)
+			prompt := func(text string, calls [][2]string) string {
+				m.mu.Lock()
+				m.parentCalls = calls
+				m.mu.Unlock()
+				if _, err := run(ctx, s, text); err != nil {
+					t.Fatal(err)
+				}
+				return s.Kit.Session().Leaf()
+			}
+			came := func() bool { return m.parentSaw("the answer") && idle(s) }
+			list := func() string {
+				l, err := callOf(t, s, "tasks", `{}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return l
+			}
+			to := prompt("hello", nil)
+			if at := prompt("go", sideCalls("find it")); !tc.uncalled {
+				to = at
+			}
+			id := startedTask(t, s)
+			if tc.ended {
+				release()
+				waitFor(t, "the answer", came)
+			}
+			if err := s.ContinueFrom(ctx, to); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ended {
+				if l := list(); !strings.HasPrefix(l, "1 running\n") || !strings.Contains(l, `"worker: find it"`) {
+					t.Errorf("tasks = %q, want the work that runs", l)
+				}
+			}
+			prompt("what now", nil)
+			if !tc.ended {
+				release()
+				waitFor(t, "the answer on the new branch", came)
+			} else if m.parentSaw("the answer") {
+				t.Error("the result came again: the list may promise it")
+			}
+			if l := list(); !strings.HasPrefix(l, "nothing is running\n"+lacks) {
+				t.Errorf("tasks = %q", l)
+			}
+			if out, err := callOf(t, s, "task_output", `{"id":"`+id+`"}`); err != nil || !strings.HasSuffix(out, "its result is the call's late result, delivered once, by itself]") {
+				t.Errorf("task_output = %q, %v", out, err)
+			}
+		})
+	}
 }

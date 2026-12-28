@@ -12,10 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -122,7 +125,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if _, ok := c.configured(a.Name); ok {
 		return agenttool.Result{}, fmt.Errorf("the agent %s is one the user configured: only one you made can be closed", a.Name)
 	}
-	if _, err := c.open(ctx); err != nil {
+	if err := c.open(ctx); err != nil {
 		return agenttool.Result{}, err
 	}
 	p := c.peers[a.Name]
@@ -164,7 +167,7 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 		return refuse(fmt.Errorf("%sthe agent %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
 	}
 	p.cutRuns()
-	c.finishClose(ctx, p)
+	gave := c.finishClose(ctx, p)
 	c.mu.Lock()
 	delete(c.closingNames, a.Name)
 	c.mu.Unlock()
@@ -174,6 +177,9 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	}
 	if working {
 		out += " Its running work was cancelled; what it answers from now on is discarded."
+	}
+	if gave != "" {
+		out += " " + gave
 	}
 	if note := c.leftNote(ctx, a.Name); note != "" {
 		out += " " + note
@@ -212,7 +218,7 @@ func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 	holds := func(tool string) bool { _, ok := c.env.Tool(tool); return ok }
 	if nestedKey(c.key) {
 		n := c.noteOf()
-		held := slices.Concat(n.held, n.holder.Tools())
+		held := slices.Concat(n.has.Tools, n.holder.Tools())
 		holds = func(tool string) bool { return slices.Contains(held, tool) }
 	}
 	return slices.ContainsFunc(c.env.SharedTasks(ctx, holds), func(t extension.SharedTask) bool {
@@ -315,8 +321,9 @@ func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
 
 // finishClose ends what is left of a peer that is out of the set, whose work is over:
 // its place among the loop's agents, its executor, the
-// loops its conversations were, and its record, which says it was closed.
-func (c *peerSet) finishClose(ctx context.Context, p *peer) {
+// loops its conversations were, and its record, which says it was closed. It is what
+// is said of the work it had left going at agents the user configured, which ends now.
+func (c *peerSet) finishClose(ctx context.Context, p *peer) string {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer cancel()
 	c.agentsMu.Lock()
@@ -327,15 +334,41 @@ func (c *peerSet) finishClose(ctx context.Context, p *peer) {
 	p.mu.Lock()
 	contexts := slices.Clone(p.contexts)
 	p.mu.Unlock()
-	for _, id := range contexts {
-		c.endLoop(wctx, c.ownerOf(id))
+	owners := make([]string, len(contexts))
+	for i, id := range contexts {
+		owners[i] = c.ownerOf(id)
+		c.endLoop(wctx, owners[i])
 	}
 	ectx, end := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 	defer end()
 	if err := p.exec.Close(ectx); err != nil {
 		c.env.Log("agent %s: ending it after it was closed: %v", p.name, err)
 	}
+	p.endScopes()
 	c.recordClosed(ctx, p.name)
+	return c.tellGiven(owners...)
+}
+
+// endScopes ends what each conversation of the peer was granted, and its folds,
+// and lets go of its kit.
+func (p *peer) endScopes() {
+	p.mu.Lock()
+	scopes := maps.Clone(p.scopes)
+	p.mu.Unlock()
+	for id, ctx := range scopes {
+		scope := p.kit.GrantScope(ctx)
+		_, err := p.kit.RevokeSkillGrants(ctx)
+		if e := p.c.env.Kit().Engine(); e != nil {
+			e.RevokeScope(agentpolicy.ContextWithGrantScope(ctx, scope))
+		}
+		if cerr := p.kit.ClearCompactionBudgetFor(scope); !errors.Is(cerr, agentkit.ErrNoCompaction) {
+			err = errors.Join(err, cerr)
+		}
+		if err != nil {
+			p.c.env.Log("agent %s: ending what its context %s was granted: %v", p.name, id, err)
+		}
+	}
+	_ = p.kit.Close()
 }
 
 // recordClosed notes that the peer name is closed: the next of the name is of the next

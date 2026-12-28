@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -110,6 +111,77 @@ func ownOmitted(omitted []agentsmd.Omitted, personal []string) bool {
 		}
 	}
 	return false
+}
+
+// mdChain is the AGENTS.md files a prompt holds as they were read: the options
+// that read them again, within budget, and those of the files below the start
+// directory (nested); which are the person's own; what was left out; and the
+// project's bound where one holds.
+type mdChain struct {
+	opts, nested agentsmd.Options
+	files        []agentsmd.File
+	personal     []string
+	refused      []agentkit.Omission
+	project      int64
+}
+
+// chain reads the chain of a session under o over ws, the user's own
+// AGENTS.md and the files global first.
+//
+// It is read through the workspace, screened first so that a file that is a
+// link out of it is left out and reported rather than failing the session.
+// With an executor it is the executor's workspace, read through it, and no
+// directory of this machine is the workspace's, whatever its descriptor says
+// (an executor of kind local may be on another host), so no file above it is
+// read from here.
+func (o Options) chain(ws workspace.Workspace, global []string) (c mdChain, err error) {
+	dir := o.Dir
+	if o.reached().connected {
+		dir = ""
+	}
+	c.opts, c.personal, c.refused = agentsMDOptions(ws, dir, o.ownAgentsMD(), global, agentsMDBudget(o.AgentsMDBudget))
+	res, err := agentsmd.Chain(agentsMDPath, c.opts)
+	if err != nil {
+		return c, fmt.Errorf("AGENTS.md: %w", err)
+	}
+	c.nested = c.opts
+	// The project's bound is on its own files: what the user's own took is
+	// theirs, and the rest is held to the project's bound. A file of the
+	// user's own left out leaves out every file after it, so the project's
+	// bound has nothing left to bound.
+	if p := o.AgentsMDProjectBudget; p > 0 && !ownOmitted(res.Omitted, c.personal) {
+		c.nested.Budget = min(c.opts.Budget, p)
+		if b := ownBytes(res.Files, c.personal) + p; b < c.opts.Budget {
+			c.opts.Budget, c.project = b, p
+			if res, err = agentsmd.Chain(agentsMDPath, c.opts); err != nil {
+				return c, fmt.Errorf("AGENTS.md: %w", err)
+			}
+		}
+	}
+	c.files = res.Files
+	return c, nil
+}
+
+// asRead is the chain as options that read the workspace's file as it was read
+// and not again, for an agent made when the workspace may not answer.
+func (c mdChain) asRead() []agentkit.Option {
+	read := fstest.MapFS{}
+	for _, f := range c.files {
+		if !slices.Contains(c.opts.Extra, f.Path) {
+			read[f.Path] = &fstest.MapFile{Data: []byte(f.Content)}
+		}
+	}
+	c.opts.FS = read
+	project := slices.DeleteFunc(slices.Clone(c.opts.Extra), func(f string) bool { return mine(c.personal, f) })
+	return []agentkit.Option{agentkit.WithAgentsMD(agentsMDPath, c.opts), agentkit.WithProjectAgentsMD(project...)}
+}
+
+// ownAgentsMD is the directory of the user's own AGENTS.md, "" for none.
+func (o Options) ownAgentsMD() string {
+	if o.NoUserAgentsMD {
+		return ""
+	}
+	return o.UserDir
 }
 
 // agentsMDOptions are the options the chain is read with, within

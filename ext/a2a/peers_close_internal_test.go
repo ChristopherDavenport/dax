@@ -6,11 +6,16 @@ package a2a
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/openresponses/echo"
+
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 )
@@ -104,5 +109,19 @@ func TestCloseWaitsForARunToEndAndPutsAPeerBack(t *testing.T) {
 	c.mu.Unlock()
 	if !back || being || p.closing.Load() || p.stopCtx().Err() != nil {
 		t.Errorf("put back: in the set %v, closing name %v, closing %v, stop %v", back, being, p.closing.Load(), p.stopCtx().Err())
+	}
+}
+
+// A tool an agent was named and its kit does not have is told to whoever made it.
+func TestAToolThatIsNotThereIsMissing(t *testing.T) {
+	t.Parallel()
+	read := agenttool.New("read", "a tool", func(context.Context, agenttool.NoArgs) (string, error) { return "", nil })
+	kit, err := agentkit.New(t.Context(), agentkit.WithModel(&echo.Adapter{}, "echo"), agentkit.WithTools(read),
+		agentkit.WithDefinition(agentkit.Definition{Tools: []string{"read", "mcp__docs__gone"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (&peer{kit: kit}).missing([]string{"read", "mcp__docs__gone"}); !slices.Equal(got, []string{"mcp__docs__gone"}) {
+		t.Errorf("missing %q", got)
 	}
 }

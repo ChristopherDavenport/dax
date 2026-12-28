@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -367,62 +366,71 @@ func (m ordered) CreateStream(ctx context.Context, req openresponses.Request, si
 var opened = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
 
 // -p asks about a peer's call after the run that sent the message ended too,
-// and what the person types answers it; with --timeout over, it ends.
-// Serial: the peer goes on 50 ms after the run ended, by when -p has to be
-// waiting, and -p stops after 3 seconds.
+// and what the person types answers it; with nobody answering, --timeout ends -p
+// where it waits, with the end of its own run, which was over, and the call does
+// not run.
 func TestPrintAsksAfterItsRunEnded(t *testing.T) {
-	for _, answers := range []bool{true, false} {
-		t.Run(fmt.Sprintf("answered %v", answers), func(t *testing.T) {
-			ctx := context.Background()
-			m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
-				parent: askPeer("write the file"),
-				child:  [][2]string{{"write", `{"path":"ASKED","content":"x"}`}},
-			}}
-			sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
-			var ended sync.Once
-			var late atomic.Bool
-			pr, pw := io.Pipe()
-			defer pw.Close()
-			defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-				switch ev.(type) {
-				case *agentturn.RunEnd:
-					// The run is over, and Drive has returned, before the peer goes on.
-					ended.Do(func() {
-						go func() {
-							for sess.State().Running {
-								time.Sleep(time.Millisecond)
-							}
-							time.Sleep(50 * time.Millisecond)
-							close(m.peer)
-						}()
-					})
-				case *agentturn.Question:
-					late.Store(!sess.State().Running)
-					if answers {
-						go io.WriteString(pw, "y\n")
-					}
-				}
-				return nil
-			})()
-			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go"}, in: bufio.NewScanner(pr)}
-			if !answers {
-				f.info.Timeout = 3 * time.Second
+	t.Parallel()
+	t.Run("answered true", func(t *testing.T) {
+		if asked, err := asksAfterItsRun(t, true, 0); !asked || err != nil {
+			t.Errorf("asked %v, and -p ended %v", asked, err)
+		}
+	})
+	t.Run("answered false", func(t *testing.T) {
+		outlasted(t, func(timeout time.Duration) bool {
+			asked, err := asksAfterItsRun(t, false, timeout)
+			if asked && err != nil {
+				t.Errorf("-p ended %v, want its run's end, done", err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- f.run(ctx, sess, sess) }()
-			select {
-			case <-done:
-			case <-time.After(patience):
-				t.Fatal("-p did not end")
-			}
-			if !late.Load() {
-				t.Error("the question was not asked after the run")
-			}
-			if _, err := os.Stat(filepath.Join(dir, "ASKED")); (err == nil) != answers {
-				t.Errorf("the call ran: %v, want %v", err == nil, answers)
-			}
+			return asked
 		})
+	})
+}
+
+// asksAfterItsRun is whether -p asked about a peer's call before it ended, and how
+// it ended: the question is held until -p's own run is over.
+func asksAfterItsRun(t *testing.T, answers bool, timeout time.Duration) (asked bool, err error) {
+	ctx := t.Context()
+	m := ordered{main: opened, peer: make(chan struct{}), steps: &steps{
+		parent: askPeer("write the file"),
+		child:  [][2]string{{"write", `{"path":"ASKED","content":"x"}`}},
+	}}
+	sess, dir := printSession(t, ctx, m.steps, asPrint, func(o *agent.Options) { o.Streamer = m })
+	var ended sync.Once
+	var question, early atomic.Bool
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		switch ev.(type) {
+		case *agentturn.RunEnd:
+			// The run is over, and Drive has returned, before the peer goes on.
+			ended.Do(func() {
+				go func() {
+					for sess.State().Running {
+						time.Sleep(time.Millisecond)
+					}
+					time.Sleep(50 * time.Millisecond)
+					close(m.peer)
+				}()
+			})
+		case *agentturn.Question:
+			early.Store(sess.State().Running)
+			question.Store(true)
+			if answers {
+				go io.WriteString(pw, "y\n")
+			}
+		}
+		return nil
+	})()
+	f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: timeout}, in: bufio.NewScanner(pr)}
+	err = overPrint(t, f, sess)
+	if early.Load() {
+		t.Error("the question was asked while the run went")
 	}
+	if _, serr := os.Stat(filepath.Join(dir, "ASKED")); question.Load() && (serr == nil) != answers {
+		t.Errorf("the call ran: %v, want %v", serr == nil, answers)
+	}
+	return question.Load(), err
 }
 
 // A line answers what it was typed under: while -p asks about a call of the
@@ -540,53 +548,103 @@ func waitIn(t *testing.T, w *syncBuf, sub string) {
 	}
 }
 
-// A line typed before a question was shown does not answer it: a steer
-// such as "yes, also fix the tests" typed while a sub-agent's call was
-// being asked about must not approve a call nobody saw. It goes on as a
-// message, and the question waits for a line typed after it. The REPL
-// is kept busy (a !sleep) while the question arrives and the line is
-// typed, so both are waiting when it looks.
-// Serial: the line has half a second to answer the question wrongly, which
-// under load it might not reach.
+// A line typed before a question was there to read is no answer to it: a yes
+// meant for something else must not approve a call nobody saw. It goes on as a
+// message, and the question waits for a line typed after it. The line comes
+// while the REPL is busy, with a ! command, as the question arrives; or while it
+// writes the question.
 func TestALineTypedBeforeAQuestionDoesNotAnswerIt(t *testing.T) {
-	ctx := context.Background()
-	m := &steps{
-		parent: askPeer("write the file"),
-		child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
-	}
-	sess, dir := printSession(t, ctx, m)
-	pr, pw := io.Pipe()
-	out := &syncBuf{}
-	f := &replFront{info: frontInfo{Name: "dax"}, in: bufio.NewScanner(pr), out: out}
-	done := make(chan error, 1)
-	go func() { done <- f.Run(ctx, sess) }()
-	waitIn(t, out, "> ")
-	// Subscribed after the REPL, so it has taken the question in (not
-	// shown it) when the line is typed.
-	var busy, typed sync.Once
-	defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-		switch e := ev.(type) {
-		case *agentturn.ToolStart:
-			if e.Name == daxa2a.AgentSendTool {
-				busy.Do(func() { go pw.Write([]byte("!sleep 1\n")) })
+	t.Parallel()
+	const early = "yes, also fix the tests\n"
+	for name, busy := range map[string]bool{"while the REPL is busy": true, "while the question is written": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			sess, dir := printSession(t, ctx, &steps{
+				parent: askPeer("write the file"),
+				child:  [][2]string{{"write", `{"path":"NEVER","content":"x"}`}},
+			})
+			pr, pw := io.Pipe()
+			out := &syncBuf{}
+			f := &replFront{info: frontInfo{Name: "dax"}, in: bufio.NewScanner(pr), out: out}
+			_, read := f.readLines()
+			// typed has the line read before it returns.
+			typed := func() {
+				was := read.Load()
+				_, _ = pw.Write([]byte(early))
+				comesTrue(t, "the line to be read", func() bool { return read.Load() > was })
 			}
-		case *agentturn.Question:
-			typed.Do(func() { go pw.Write([]byte("yes, also fix the tests\n")) })
+			began, gate := filepath.Join(dir, "began"), filepath.Join(dir, "gate")
+			if !busy {
+				f.out = &onceWriting{Writer: out, text: "? allow write", then: typed}
+			}
+			done := make(chan error, 1)
+			go func() { done <- f.Run(ctx, sess) }()
+			waitIn(t, out, "> ")
+			// Subscribed after the REPL, which has taken an event in, and not acted
+			// on it, when this is given it.
+			var once, asked sync.Once
+			defer sess.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+				switch e := ev.(type) {
+				case *agentturn.ToolStart:
+					if busy && e.Name == daxa2a.AgentSendTool {
+						once.Do(func() {
+							_, _ = pw.Write([]byte("!touch began; while [ ! -e gate ]; do sleep 0.02; done\n"))
+							comesTrue(t, "the command", func() bool { _, err := os.Stat(began); return err == nil })
+						})
+					}
+				case *agentturn.Question:
+					if busy {
+						asked.Do(func() {
+							typed()
+							if err := os.WriteFile(gate, nil, 0o600); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+				}
+				return nil
+			})()
+			_, _ = pw.Write([]byte("go\n"))
+			waitIn(t, out, "[typed before the question: ")
+			waitIn(t, out, "? allow write")
+			pw.Close()
+			select {
+			case <-done:
+			case <-time.After(patience):
+				t.Fatal("the REPL did not end")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "NEVER")); err == nil {
+				t.Fatalf("a line typed before the question approved the call:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// comesTrue waits for ok, on any goroutine.
+func comesTrue(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(patience); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Errorf("waited too long for %s", what)
+			return
 		}
-		return nil
-	})()
-	pw.Write([]byte("go\n"))
-	waitIn(t, out, "? allow write")
-	time.Sleep(500 * time.Millisecond)
-	pw.Close()
-	select {
-	case <-done:
-	case <-time.After(patience):
-		t.Fatal("the REPL did not end")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "NEVER")); err == nil {
-		t.Fatalf("a line typed before the question approved the call:\n%s", out.String())
+}
+
+// onceWriting runs then, once, before it writes what holds text.
+type onceWriting struct {
+	io.Writer
+	text string
+	then func()
+	once sync.Once
+}
+
+func (w *onceWriting) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), w.text) {
+		w.once.Do(w.then)
 	}
+	return w.Writer.Write(b)
 }
 
 // What the person types at the REPL is recorded as their words (format

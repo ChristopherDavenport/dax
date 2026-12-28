@@ -79,7 +79,7 @@ func TestReopenKeepsWhatThePersonChanged(t *testing.T) {
 		t.Errorf("the new session holds the old conversation:\n%s", rec)
 	}
 	// The old session's record is whole, and still its own.
-	if _, failed, err := Verify(ctx, o.Root, old); err != nil || len(failed) != 0 {
+	if _, failed, err := verifyAll(ctx, o.Root, old); err != nil || len(failed) != 0 {
 		t.Errorf("old session: failed %v, err %v", failed, err)
 	}
 }

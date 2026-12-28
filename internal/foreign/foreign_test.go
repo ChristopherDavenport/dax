@@ -60,3 +60,25 @@ func TestQuoteAndCut(t *testing.T) {
 		}
 	}
 }
+
+func TestShort(t *testing.T) {
+	long := strings.Repeat("a", 10_000)
+	for _, tt := range []struct {
+		name, id string
+		ids      []string
+		want     string
+	}{
+		{"the end", "scout/01a2/O5ZAZ5TV", nil, "O5ZAZ5TV"},
+		{"a short one", "t1", []string{"t1", "t2"}, "t1"},
+		{"a clash", "one-12345678", []string{"one-12345678", "two-12345678"}, "e-12345678"},
+		{"in letters", "éééééééééé", nil, "éééééééé"},
+		{"the end of another", "12345678", []string{"x12345678", "12345678"}, "12345678"},
+		{"no end to it", long, []string{long, "x" + long}, long[:mostRunes]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Short(tt.id, tt.ids); got != tt.want {
+				t.Errorf("Short(%.20q) = %q, want %q", tt.id, got, tt.want)
+			}
+		})
+	}
+}

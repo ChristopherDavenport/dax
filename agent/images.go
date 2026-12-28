@@ -73,10 +73,10 @@ func (s *Session) beforeModelCall(ctx context.Context, req *openresponses.Reques
 	return nil
 }
 
-// textOnly is inner with the same images said in what reaches it
-// without a BeforeModelCall: a fold's summary request and a server's
-// compaction, neither of which is a request the session records. A
-// request the hook has seen holds none of them, so it goes as it is.
+// textOnly is inner with the same images said in what reaches it without a
+// BeforeModelCall, such as a request an extension makes of the session's model.
+// A request a hook has seen holds none of them, a fold's too (foldInput), so it
+// goes as it is.
 func textOnly(takes func(context.Context, string) bool, inner openresponses.Streamer) openresponses.Streamer {
 	if inner == nil {
 		return nil
@@ -130,33 +130,56 @@ func textOnlyInput(ctx context.Context, takes func(context.Context, string) bool
 	if !found || takes != nil && takes(ctx, model) {
 		return in
 	}
-	var out openresponses.Items
-	for i, it := range in {
-		var said openresponses.Item
+	return sayInput(in, model, func(it openresponses.Item) bool {
 		switch it := it.(type) {
 		case *openresponses.Message:
-			if it.Role == openresponses.RoleUser && hasImage(it.Content) {
+			return it.Role == openresponses.RoleUser
+		case *openresponses.FunctionCallOutput:
+			return reads[it.CallID]
+		}
+		return false
+	})
+}
+
+// foldInput is in, what a fold asks a summary of, with every image said when
+// model takes none, any tool's too: the record says of a summary's request that
+// all its images were replaced, or none. It is called where the fold makes the
+// request, so what is recorded is what is sent.
+func foldInput(takes func(context.Context, string) bool, model string, in openresponses.Items) openresponses.Items {
+	held := slices.ContainsFunc(in, func(it openresponses.Item) bool {
+		switch it := it.(type) {
+		case *openresponses.Message:
+			return hasImage(it.Content)
+		case *openresponses.FunctionCallOutput:
+			return hasImage(it.Output.Parts)
+		}
+		return false
+	})
+	if !held || takes != nil && takes(context.Background(), model) {
+		return in
+	}
+	return sayInput(in, model, func(openresponses.Item) bool { return true })
+}
+
+// sayInput is in with the images of the items that of names said, not shown to
+// model. The items changed are copies.
+func sayInput(in openresponses.Items, model string, of func(openresponses.Item) bool) openresponses.Items {
+	out := slices.Clone(in)
+	for i, it := range in {
+		switch it := it.(type) {
+		case *openresponses.Message:
+			if hasImage(it.Content) && of(it) {
 				m := *it
 				m.Content = sayImages(it.Content, model)
-				said = &m
+				out[i] = &m
 			}
 		case *openresponses.FunctionCallOutput:
-			if reads[it.CallID] && hasImage(it.Output.Parts) {
+			if hasImage(it.Output.Parts) && of(it) {
 				o := *it
 				o.Output.Parts = sayImages(it.Output.Parts, model)
-				said = &o
+				out[i] = &o
 			}
 		}
-		if said == nil {
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(in)
-		}
-		out[i] = said
-	}
-	if out == nil {
-		return in
 	}
 	return out
 }

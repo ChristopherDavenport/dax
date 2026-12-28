@@ -241,7 +241,7 @@ func TestATaskOfALetGoCallerIsCancelled(t *testing.T) {
 		select {
 		case <-task.done:
 			return true
-		case <-time.After(5 * time.Second):
+		case <-time.After(patience):
 			return false
 		}
 	}

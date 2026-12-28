@@ -64,7 +64,7 @@ func (c *peerSet) listed(ctx context.Context) (there []*entry, more []string, er
 		}
 		there = append(there, e)
 	}
-	if _, err := c.open(ctx); err != nil {
+	if err := c.open(ctx); err != nil {
 		return nil, nil, err
 	}
 	defer c.mu.Unlock()
@@ -91,7 +91,7 @@ func (c *peerSet) listed(ctx context.Context) (there []*entry, more []string, er
 		more = append(more, c.lost[name])
 	}
 	// For a loop that may create a peer and holds types to give it.
-	if types := c.eventTypes(); len(types) > 0 && c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().held, CreateTool)) {
+	if types := c.eventTypes(); len(types) > 0 && c.creates && (!nestedKey(c.key) || slices.Contains(c.noteOf().has.Tools, CreateTool)) {
 		more = append(more, "Event types you may give an agent: "+strings.Join(types, ", "))
 	}
 	return there, more, nil

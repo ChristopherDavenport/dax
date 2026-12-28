@@ -74,9 +74,6 @@ type assembly struct {
 	// extensions that set EventConsent.
 	frames     map[string]eventFramer
 	consenting []string
-	// words are the extensions' TaskWords, by the name of each of their
-	// tools.
-	words map[string]func(string, json.RawMessage) string
 }
 
 // eventFramer is extension.Extension.FrameEvent.
@@ -154,7 +151,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{bound: map[string]bool{}, told: told, set: set, frames: map[string]eventFramer{}, words: map[string]func(string, json.RawMessage) string{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{bound: map[string]bool{}, told: told, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
 	claimed := map[string]string{} // lower-case name -> the extension that has it
 	claim := func(ext, name, what string) error {
@@ -266,11 +263,6 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		if e.FrameEvent != nil {
 			for n := range own {
 				a.frames[n] = e.FrameEvent
-			}
-		}
-		if e.TaskWords != nil {
-			for n := range own {
-				a.words[n] = e.TaskWords
 			}
 		}
 		if e.EventConsent {
@@ -472,46 +464,16 @@ func (a *assembly) hook() func(context.Context, agentturn.ToolCallInfo) (*agentt
 
 // env is the session as the extensions' kit options see it.
 type sessionEnv struct {
-	s        *Session
-	a        *assembly
-	te       extension.ToolEnv
-	agentsMD string
-	eng      *atomic.Pointer[agentpolicy.Engine]
-	// sub are the extensions' SubagentTools, built before their kit
-	// options (buildSubagentTools).
-	sub []agenttool.Tool
-}
-
-// buildSubagentTools builds every extension's SubagentTools over e,
-// and checks each: one of the names its extension owns, given once,
-// and annotated read-only and not destructive, since a sub-agent is
-// given it beside the tools that only look.
-func (e *sessionEnv) buildSubagentTools(exts []extension.Extension) error {
-	seen := map[string]bool{}
-	for _, x := range exts {
-		if x.SubagentTools == nil {
-			continue
-		}
-		ts, err := x.SubagentTools(e)
-		if err != nil {
-			return fmt.Errorf("extension %s: %w", x.Name, err)
-		}
-		for _, t := range ts {
-			name := t.Name()
-			an := agenttool.AnnotationsOf(t)
-			switch {
-			case !slices.Contains(x.Owns, name):
-				return fmt.Errorf("extension %s: sub-agent tool %q is not one of the names it owns", x.Name, name)
-			case seen[name]:
-				return fmt.Errorf("extension %s: sub-agent tool %q is given twice", x.Name, name)
-			case !an.ReadOnly || an.Destructive:
-				return fmt.Errorf("extension %s: sub-agent tool %q is not annotated read-only", x.Name, name)
-			}
-			seen[name] = true
-			e.sub = append(e.sub, t)
-		}
-	}
-	return nil
+	s   *Session
+	a   *assembly
+	te  extension.ToolEnv
+	eng *atomic.Pointer[agentpolicy.Engine]
+	// unmetered is the session's model past its limits (UnmeteredModel).
+	unmetered openresponses.Streamer
+	// agentOpts and agentOwn are what the extensions give an agent the
+	// session makes (extension.Extension.Agent, forAgents).
+	agentOpts []agentkit.Option
+	agentOwn  agentkit.Definition
 }
 
 var _ extension.Env = (*sessionEnv)(nil)
@@ -533,7 +495,6 @@ func (e *sessionEnv) Dir() string                     { return e.s.opts.Dir }
 func (e *sessionEnv) UserDir() string                 { return e.s.opts.UserDir }
 func (e *sessionEnv) Tools() []agenttool.Tool         { return e.capped(e.a.tools) }
 func (e *sessionEnv) ReadOnlyTools() []agenttool.Tool { return e.capped(e.a.readOnly) }
-func (e *sessionEnv) SubagentTools() []agenttool.Tool { return e.capped(e.sub) }
 
 func (e *sessionEnv) ReloadSkills() { e.s.skillsStale.Store(true) }
 
@@ -602,14 +563,6 @@ func (e *sessionEnv) StartTool(ctx context.Context, name string) (agenttool.Tool
 // Kit implements extension.Env: nil until open has built it.
 func (e *sessionEnv) Kit() *agentkit.Kit { return e.s.Kit }
 
-func (e *sessionEnv) ChildBeforeTurn() func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error) {
-	return e.s.nestedMD
-}
-
-func (e *sessionEnv) ChildBeforeModelCall() func(context.Context, *openresponses.Request) error {
-	return e.s.beforeModelCall
-}
-
 func (e *sessionEnv) SearchScope(ctx context.Context, q *agentsession.Query) error {
 	return e.s.SearchScope(ctx, q)
 }
@@ -628,7 +581,10 @@ func (e *sessionEnv) CarryCaller(from, to context.Context) context.Context {
 	}
 	return to
 }
-func (e *sessionEnv) Model() openresponses.Streamer        { return e.s.opts.Streamer }
+func (e *sessionEnv) Model() openresponses.Streamer { return e.s.opts.Streamer }
+func (e *sessionEnv) UnmeteredModel(name string) openresponses.Streamer {
+	return besideModel{inner: e.unmetered, name: name, tally: &e.s.spending}
+}
 func (e *sessionEnv) Omit(o agentkit.Omission)             { e.s.refused = append(e.s.refused, o) }
 func (e *sessionEnv) Log(format string, args ...any)       { e.s.opts.log("%s", logText(format, args...)) }
 func (e *sessionEnv) SystemPrompt(except ...string) string { return e.s.systemPrompt(except...) }
@@ -670,16 +626,6 @@ func (e *sessionEnv) Rules() []extension.Rule {
 	}
 	layer("saved", path, policy.Rules{Allow: saved})
 	return out
-}
-
-// AgentsMD implements extension.Env: on an A2A caller's context, the
-// chain without the person's own files, as the caller's requests carry
-// it (caller.go).
-func (e *sessionEnv) AgentsMD(ctx context.Context) string {
-	if _, peer := callerOf(ctx); peer {
-		return e.s.callerMD.caller
-	}
-	return e.agentsMD
 }
 
 func (e *sessionEnv) SubagentModel() openresponses.Streamer {
@@ -737,7 +683,7 @@ func (e *sessionEnv) ChildPolicy(name string) func(context.Context, agentturn.To
 	if e.s.opts.Policy == nil {
 		return nil
 	}
-	return e.s.childPolicy(name, e.eng, e.a.hook(), e.a.set)
+	return e.s.childPolicy(name, e.eng, e.a.set)
 }
 
 // systemPrompt is the main agent's part of the system prompt: dax's

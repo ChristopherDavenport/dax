@@ -10,7 +10,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
 // notesIn are the background notes in a request's input as mainReqs
@@ -52,6 +51,7 @@ func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
 	sess := procSession(t, model, false)
 	ctx, _ := startPeerWork(t, sess, model)
 	id := one(t, sess.Agent().Tasks()).ID()
+	id = id[len(id)-8:]
 	model.add("background", `{"action":"start","command":"`+own+`"}`)
 	for _, say := range []string{"start yours", "what now"} {
 		if end, err := agent.Drive(ctx, sess, accepting(t), openresponses.UserText(say)); err != nil || end.Reason != agentturn.ReasonDone {
@@ -68,14 +68,14 @@ func TestTheMainAgentIsNotToldAPeersProcessIsItsOwn(t *testing.T) {
 		if strings.Count(n, peers) != 1 || !strings.Contains(lineWith(n, peers), "(started by the agent builder)") {
 			t.Errorf("note %d does not name the agent's command once, as the agent's: %q", i, n)
 		}
-		if line := lineWith(n, id); !strings.HasPrefix(line, "- "+daxa2a.AgentSendTool+" ") || strings.Contains(line, "started by") {
+		if line := lineWith(n, id); !strings.HasPrefix(line, "- "+id+` "builder: `) || strings.Contains(line, "started by") {
 			t.Errorf("note %d does not name the main agent's own task: %q", i, n)
 		}
 	}
 	if strings.Contains(notes[0], own) {
 		t.Errorf("the first note holds the main agent's command before it was started: %q", notes[0])
 	}
-	if !strings.Contains(notes[1], "- background ") || !strings.Contains(notes[1], own) {
+	if !strings.Contains(notes[1], ` "`+own+`" since `) {
 		t.Errorf("the second note does not list the main agent's own process: %q", notes[1])
 	}
 }

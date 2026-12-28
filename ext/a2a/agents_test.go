@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -430,9 +429,7 @@ func TestThePolicyOfAnAgentsCall(t *testing.T) {
 // the model, by agents and by a call of it.
 func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 	t.Parallel()
-	up := serve(t, echoing{})
-	down := httptest.NewServer(http.NotFoundHandler())
-	down.Close()
+	up, gone := serve(t, echoing{}), unanswered(t)
 	log := &logged{}
 	s := agentsSession{
 		model: &chaining{calls: [][2]string{
@@ -441,7 +438,7 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 			{daxa2a.AgentReadTool, `{"agent":"gone","task":"t"}`},
 			{daxa2a.CloseTool, `{"name":"painter"}`},
 		}},
-		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "gone", URL: down.URL}},
+		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "gone", URL: gone}},
 		rules:   allowed("painter", "gone"), log: log,
 	}.open(t)
 	var asked []string
@@ -460,7 +457,7 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 		if !strings.Contains(got[i], want) {
 			t.Errorf("output %d = %q, want %q in it", i, got[i], want)
 		}
-		if strings.Contains(got[i], down.URL) {
+		if strings.Contains(got[i], gone) {
 			t.Errorf("output %d holds the URL: %q", i, got[i])
 		}
 	}
@@ -833,9 +830,8 @@ func TestAnAgentsTaskIsCancelledByTaskCancel(t *testing.T) {
 		<-task.Done()
 	}
 	eventually(t, "the cancel", func() bool { return up.count("tasks/cancel") == 1 })
-	if err := s.Agent().WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Its late result starts a run of its own, maybe only now.
+	rest(t, s)
 	// The place is free: another message is taken.
 	model.calls = append(model.calls, [2]string{daxa2a.AgentSendTool, `{"agent":"painter","input":"two"}`})
 	end, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("again"))

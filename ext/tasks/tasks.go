@@ -6,8 +6,8 @@
 // None waits for one: a model waits by ending its turn, which the
 // task's end starts again (workspace-mcp's tools/taskguide).
 //
-// An agent's tools show the tasks its own calls handed back, and after
-// them what runs in the workspace that another agent started with a tool
+// An agent's tools show the tasks its own calls handed back, and what runs in
+// the workspace that another agent started with a tool
 // this one holds, from the session's list (extension.Env.SharedTasks): a
 // command a peer left running, say. Such a task says whose it is.
 //
@@ -26,6 +26,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -36,6 +37,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -43,6 +45,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/dax/toolrender"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
@@ -69,6 +72,10 @@ const (
 	show = 16 << 10
 	// cancelWait is how long task_cancel waits to see the task end.
 	cancelWait = 5 * time.Second
+	// endedShown is how many ended tasks a list shows of those whose result the
+	// reader does not get, and how many tasks an id that fits several is said to
+	// fit.
+	endedShown = 5
 	// lineMost is the most of a task's message its line shows.
 	lineMost = 120
 )
@@ -76,7 +83,7 @@ const (
 // endedNote is what task_output says of a task that has ended, in place of
 // output: what a task prints is read while it runs and let go at its end,
 // and its end, however it came, is the call's late result.
-const endedNote = "[this task has ended; its output is no longer read here: its result is the call's late result, which comes by itself if you do not have it yet]"
+const endedNote = "[this task has ended; its output is no longer read here: its result is the call's late result, delivered once, by itself]"
 
 // endedOtherNote is endedNote of another agent's task, whose late result
 // the reader does not get.
@@ -111,7 +118,8 @@ func New() extension.Extension {
 		},
 		// task_wait, which waited for a task until v0.0.69, is still
 		// the harness's in the records that hold its calls.
-		Origins: extension.Harness(append(slices.Clone(names), retiredWait)...),
+		Origins:   extension.Harness(append(slices.Clone(names), retiredWait)...),
+		Renderers: func(string) toolview.Renderers { return toolrender.Tasks() },
 	}
 }
 
@@ -121,8 +129,8 @@ func New() extension.Extension {
 // created peer of dax-a2a). holds are the names of the tools that agent
 // holds. The tools list, read and cancel the tasks that agent's calls
 // handed back, which the hook must see: put the tools in the agent's
-// configuration and chain the hook into its AfterToolCall. After them
-// come the tasks on env's list (extension.Env.SharedTasks) of the tools
+// configuration and chain the hook into its AfterToolCall. With them are
+// the tasks on env's list (extension.Env.SharedTasks) of the tools
 // it holds, which other agents started; env reads who the agent is from
 // the context of each call of these tools (extension.WithAgentName).
 // The shipped rule that allows the three names (New) decides them for
@@ -144,6 +152,8 @@ type registry struct {
 	mu   sync.Mutex
 	all  []*entry
 	byID map[string]*entry
+	// gone counts, by caller, the ended tasks dropped from all (trim).
+	gone map[string]int
 	// others are the tasks of the session's list that are not in all, as
 	// the reading agent knows them.
 	others map[otherKey]*entry
@@ -156,8 +166,10 @@ type otherKey struct{ caller, id string }
 // entry is one task, as the tools know it.
 type entry struct {
 	id, call, tool string
-	started        time.Time
-	task           agenttool.Task
+	// args are the call's, for a task that does not say what it is about.
+	args    json.RawMessage
+	started time.Time
+	task    agenttool.Task
 	// read is the output offset the reading agent has read to, under the
 	// registry's mu.
 	read int64
@@ -189,19 +201,19 @@ func (r *registry) after(ctx context.Context, info agentturn.ToolResultInfo) (*a
 	if info.Err != nil || info.Result.Task == nil {
 		return nil, nil
 	}
-	call, tool := "", "?"
+	call, tool, args := "", "?", json.RawMessage(nil)
 	if info.Call != nil {
-		call, tool = info.Call.CallID, info.Call.Name
+		call, tool, args = info.Call.CallID, info.Call.Name, json.RawMessage(info.Call.Arguments)
 	}
 	if info.Tool != nil {
 		tool = info.Tool.Name()
 	}
-	r.add(r.caller(ctx), call, tool, info.Result.Task)
+	r.add(r.caller(ctx), call, tool, args, info.Result.Task)
 	return nil, nil
 }
 
-// add keeps t, handed back by the call call of tool, of caller's.
-func (r *registry) add(caller, call, tool string, t agenttool.Task) {
+// add keeps t, handed back by the call call of tool with args, of caller's.
+func (r *registry) add(caller, call, tool string, args json.RawMessage, t agenttool.Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byID == nil {
@@ -210,7 +222,7 @@ func (r *registry) add(caller, call, tool string, t agenttool.Task) {
 	if _, ok := r.byID[t.ID()]; ok {
 		return
 	}
-	e := &entry{id: t.ID(), call: call, tool: tool, started: time.Now(), task: t, caller: caller}
+	e := &entry{id: t.ID(), call: call, tool: tool, args: args, started: time.Now(), task: t, caller: caller}
 	r.all = append(r.all, e)
 	r.byID[e.id] = e
 	r.trim(caller)
@@ -235,6 +247,10 @@ func (r *registry) drop(most int, of func(*entry) bool) {
 	for ; ended > most; ended-- {
 		i := slices.IndexFunc(r.all, of)
 		delete(r.byID, r.all[i].id)
+		if r.gone == nil {
+			r.gone = map[string]int{}
+		}
+		r.gone[r.all[i].caller]++
 		r.all = slices.Delete(r.all, i, i+1)
 	}
 }
@@ -282,7 +298,7 @@ func (r *registry) view(ctx context.Context) []*entry {
 		// Another handle of the task, one taken up again say, is the one
 		// read from now on, from where the reader had got to.
 		if e == nil || !sameTask(e.task, s.Task) {
-			n := &entry{id: id, call: s.Call, tool: s.Tool, started: s.Started, task: s.Task, caller: caller}
+			n := &entry{id: id, call: s.Call, tool: s.Tool, args: s.Args, started: s.Started, task: s.Task, caller: caller}
 			if e != nil {
 				n.read = e.read
 			}
@@ -322,27 +338,33 @@ func sameTask(a, b agenttool.Task) bool {
 }
 
 // find is the task id names, of those the agent on ctx sees: by its whole
-// id, by a unique prefix of at least 6 characters, or by the ID of the call
-// that started it; as it is or quoted, as foreign.ID writes one, which cuts
-// a very long one to a prefix of it. Where two agents' tasks match, the
-// reader's own is taken.
+// id, by the end of it a list shows (foreign.Short), by a unique beginning or
+// end of at least 6 characters, or by the ID of the call that started it; as it
+// is or quoted, as foreign.ID writes one. A part of an id that fits two tasks
+// names neither, whosever they are; of two agents' calls of one ID, the reader's
+// own is taken.
 func (r *registry) find(ctx context.Context, id string) (*entry, error) {
 	id = strings.TrimSpace(id)
 	if u, err := strconv.Unquote(id); err == nil && strings.HasPrefix(id, `"`) {
 		id = u
 	}
-	var hits []*entry
+	var own, calls, hits []*entry
 	for _, e := range r.view(ctx) {
-		if e.id == id {
+		switch {
+		case e.id == id:
 			return e, nil
-		}
-		if e.call == id || (len(id) >= 6 && strings.HasPrefix(e.id, id)) {
+		case e.call == id && !e.other:
+			own = append(own, e)
+		case e.call == id:
+			calls = append(calls, e)
+		case len(id) >= 6 && (strings.HasPrefix(e.id, id) || strings.HasSuffix(e.id, id)):
 			hits = append(hits, e)
 		}
 	}
-	if len(hits) > 1 {
-		if own := slices.DeleteFunc(slices.Clone(hits), func(e *entry) bool { return e.other }); len(own) == 1 {
-			hits = own
+	for _, by := range [][]*entry{own, calls} {
+		if len(by) > 0 {
+			hits = by
+			break
 		}
 	}
 	switch len(hits) {
@@ -351,34 +373,70 @@ func (r *registry) find(ctx context.Context, id string) (*entry, error) {
 	case 1:
 		return hits[0], nil
 	}
-	return nil, fmt.Errorf("task %q is ambiguous; give more of its id, or the id of its call", id)
+	var fit []string
+	for _, e := range hits[:min(len(hits), endedShown)] {
+		fit = append(fit, strings.TrimSpace(foreign.ID(e.id)+" "+foreign.Work(e.task, e.tool, e.args)+" "+e.by))
+	}
+	return nil, fmt.Errorf("%q fits %d tasks: %s; give the whole id", id, len(hits), strings.Join(fit, "; "))
 }
 
-// line is e's state in one line. The task's ID, status and message, an
-// agent's name and an error reading it are the text of whoever runs the
-// task: quoted where not plain (package foreign).
-func (e *entry) line(ctx context.Context) string {
-	return e.lineOf(e.task.State(ctx))
+// line is e in one line: the short id, how long it runs, what it is about, and
+// where it is. All that is another's text, the task's ID, what it is about, its
+// status and message, an agent's name and an error reading it, is quoted where
+// not plain (package foreign).
+func (r *registry) line(ctx context.Context, e *entry) string {
+	st, err := e.task.State(ctx)
+	return e.line(r.ids(ctx), st, err)
 }
 
-// lineOf is line for a state already read, or the error reading it.
-func (e *entry) lineOf(st agenttool.TaskState, err error) string {
-	head := fmt.Sprintf("[%s] %s (call %s)", foreign.ID(e.id), foreign.ID(e.tool), foreign.ID(e.call))
+// ids are the IDs of the tasks the agent on ctx sees, among which each has its
+// short one.
+func (r *registry) ids(ctx context.Context) []string {
+	return idsOf(r.view(ctx))
+}
+
+func idsOf(tasks []*entry) []string {
+	ids := make([]string, len(tasks))
+	for i, e := range tasks {
+		ids[i] = e.id
+	}
+	return ids
+}
+
+// line is registry.line for a state already read, or the error reading it.
+func (e *entry) line(ids []string, st agenttool.TaskState, err error) string {
+	parts := []string{foreign.ID(foreign.Short(e.id, ids))}
+	if err == nil && !st.Status.Terminal() && !e.started.IsZero() {
+		parts = append(parts, fmt.Sprintf("%4s", since(e.started)))
+	}
+	parts = append(parts, foreign.Work(e.task, e.tool, e.args))
+	switch msg := oneLine(st.Message); {
+	case err != nil:
+		parts = append(parts, "state unreadable: "+strconv.Quote(oneLine(err.Error())))
+	default:
+		if st.Status != agenttool.TaskWorking {
+			parts = append(parts, foreign.Status(st.Status))
+		}
+		if msg != "" && msg != string(st.Status) {
+			parts = append(parts, strconv.Quote(msg))
+		}
+	}
 	if e.by != "" {
-		head += " " + e.by
+		parts = append(parts, e.by)
 	}
-	if err != nil {
-		return head + ": state unreadable: " + strconv.Quote(oneLine(err.Error()))
+	return strings.Join(parts, "  ")
+}
+
+// since is how long ago t was, to the minute after the first.
+func since(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
-	state := foreign.Status(st.Status)
-	if !st.Status.Terminal() && !e.started.IsZero() {
-		state += " for " + time.Since(e.started).Round(time.Second).String()
-	}
-	msg := ""
-	if m := oneLine(st.Message); m != "" {
-		msg = ": " + strconv.Quote(m)
-	}
-	return head + " " + state + msg
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // listArgs are the tasks tool's arguments: none.
@@ -419,7 +477,7 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 		return "", err
 	}
 	if e.ended() {
-		return e.line(ctx) + "\n[already ended; nothing to cancel]", nil
+		return r.line(ctx, e) + "\n[already ended; nothing to cancel]", nil
 	}
 	// The cancel outlives the call, which an abort may end.
 	if err := e.task.Cancel(agenttool.ContextWithCancelReason(context.WithoutCancel(ctx), CancelReason)); err != nil {
@@ -434,24 +492,73 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 	defer t.Stop()
 	select {
 	case <-e.task.Done():
-		return e.line(ctx) + "\n" + done, nil
+		return r.line(ctx, e) + "\n" + done, nil
 	case <-t.C:
-		return e.line(ctx) + "\n" + asked, nil
+		return r.line(ctx, e) + "\n" + asked, nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
 }
 
-// list is every task's line, the agent's own first, each group oldest
-// first.
+// list is what runs, the longest waited for first; the latest of those that ended
+// with nobody to tell the reader, other agents' and its own that the session no
+// longer follows (detachedNote); and how many more of its own ended, whose results
+// come by themselves, once each: to the conversation as it is then, which the person
+// may since have continued from an earlier entry, or to another of a made agent's.
 func (r *registry) list(ctx context.Context) string {
 	all := r.view(ctx)
 	if len(all) == 0 {
 		return "no tasks"
 	}
-	lines := make([]string, len(all))
-	for i, e := range all {
-		lines[i] = e.line(ctx)
+	slices.SortStableFunc(all, func(a, b *entry) int {
+		if a.started.IsZero() != b.started.IsZero() {
+			if a.started.IsZero() {
+				return 1
+			}
+			return -1
+		}
+		return a.started.Compare(b.started)
+	})
+	type end struct {
+		line string
+		at   time.Time
+	}
+	ids := idsOf(all)
+	var running []string
+	var untold []end
+	r.mu.Lock()
+	mine := r.gone[r.caller(ctx)]
+	r.mu.Unlock()
+	for _, e := range all {
+		over := e.ended()
+		st, err := e.task.State(ctx)
+		if over && !e.other && !errors.Is(st.Err, agenttool.ErrTaskDetached) {
+			mine++
+			continue
+		}
+		line := "  " + e.line(ids, st, err)
+		if over {
+			untold = append(untold, end{line, st.Updated})
+			continue
+		}
+		running = append(running, line)
+	}
+	lines := []string{"nothing is running"}
+	if len(running) > 0 {
+		lines = append([]string{fmt.Sprintf("%d running", len(running))}, running...)
+	}
+	if len(untold) > 0 {
+		slices.SortStableFunc(untold, func(a, b end) int { return b.at.Compare(a.at) })
+		lines = append(lines, "ended or out of reach, with no result coming to you, the latest first")
+		for _, t := range untold[:min(len(untold), endedShown)] {
+			lines = append(lines, t.line)
+		}
+		if older := len(untold) - endedShown; older > 0 {
+			lines = append(lines, fmt.Sprintf("  and %d older", older))
+		}
+	}
+	if mine > 0 {
+		lines = append(lines, fmt.Sprintf("%d of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours. %s says how one of the latest ended, given the id of the call that started it, if you still have it.", mine, taskguide.OutputTool))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -467,7 +574,12 @@ func (r *registry) output(ctx context.Context, e *entry) string {
 		ended = endedOtherNote
 	}
 	st, err := e.task.State(ctx)
-	head := e.lineOf(st, err)
+	head := e.line(r.ids(ctx), st, err)
+	if n, ok := e.task.(extension.NamedTask); ok {
+		if names := n.Names(); names != "" {
+			head += "  (" + names + ")"
+		}
+	}
 	switch {
 	case err != nil:
 		return head
@@ -490,7 +602,7 @@ func (r *registry) output(ctx context.Context, e *entry) string {
 	if len(text) == 0 && next > since {
 		// No bytes of what was written since: the task ended as it was
 		// read, and its output was let go. Its line says so by now.
-		return e.line(ctx) + "\n" + ended
+		return r.line(ctx, e) + "\n" + ended
 	}
 	dropped := next - int64(len(text)) - since
 	if len(text) > show {

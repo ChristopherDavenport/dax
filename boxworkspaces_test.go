@@ -23,6 +23,8 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
@@ -74,7 +76,9 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 	} else {
 		m.sent = sent
 	}
-	step, task := 0, ""
+	// The calls answered since the prompt, by ID: a call's late result is another
+	// output of a call that was answered already.
+	step, task, seen := 0, "", map[string]bool{}
 	input := req.Input
 	if child {
 		input = answeredInput(req)
@@ -92,7 +96,10 @@ func (m *prompted) CreateStream(ctx context.Context, req openresponses.Request, 
 				step = 0
 			}
 		case *openresponses.FunctionCallOutput:
-			step++
+			if !seen[v.CallID] {
+				seen[v.CallID] = true
+				step++
+			}
 			if found := startedTask.FindStringSubmatch(v.Output.Text); found != nil {
 				task = found[1]
 			}
@@ -528,7 +535,7 @@ func TestPlanModeChangesNothing(t *testing.T) {
 	}
 }
 
-// A peer handed a workspace's tool loses it when the workspace closes, and no workspace
+// A peer handed a workspace's tool has it no longer once the workspace closes, and no workspace
 // of the name is made again to give it another.
 func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	t.Parallel()
@@ -546,7 +553,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	}
 	r.model.child = [][2]string{bashCall("w", "touch peer-came-back && ls")}
 	r.run(t, send)
-	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "closed") {
+	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, `unknown tool "mcp__w__bash"`) {
 		t.Errorf("after the close the peer's call answered %q", saw)
 	}
 }
@@ -559,7 +566,8 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	t.Parallel()
 	r := newSpacesRig(t, false, nil)
 	r.create(t, `{"name":"w"}`)
-	r.model.child = [][2]string{bashCall("w", "sleep 8; echo peer-was-here")}
+	let := filepath.Join(t.TempDir(), "let")
+	r.model.child = [][2]string{bashCall("w", "while [ ! -e "+let+" ]; do sleep 0.05; done; echo peer-was-here")}
 	create := func(args string) [2]string {
 		return [2]string{"agent_create", `{"name":"p","description":"d",` + args + `}`}
 	}
@@ -573,7 +581,7 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 	}
 	out := r.run(t, create(`"workspace":"w","tools":["ls"]`),
 		[2]string{"agent_send", `{"agent":"p","input":"go"}`},
-		[2]string{"workspace_close", `{"name":"w"}`})
+		[2]string{"workspace_close", `{"name":"w"}`}, touch(let))
 	if got := strings.Join(out, "\n"); !strings.Contains(got, "w is not closed: working in it: p") {
 		t.Errorf("a close while the peer works: %q", got)
 	}
@@ -789,6 +797,44 @@ func TestOpeningAPlace(t *testing.T) {
 	}
 	if opened != 1 || m.places["dead"].state != workspace.StateResting {
 		t.Errorf("opened %d times; the dead place is %s", opened, m.places["dead"].state)
+	}
+}
+
+// Why the box refuses is in the record beside its answer, which the link's client
+// must take: closing a workspace goes on by it.
+func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
+	connected := func() *boxplace.Lifecycle {
+		link, err := b.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := mcpclient.Connect(ctx, link.Transport, append(link.Options, mcpclient.WithPrefix("mcp__w"))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return link.Bind(ctx, c).(boxPlace).Lifecycle
+	}
+	own, copied := connected(), connected()
+	made, _, err := own.Make(ctx, workspace.ModeClone, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := copied.Derive(ctx, made.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copied.Return(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Drop(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Drop(ctx, child.ID); connect.Reason(err) != wsbox.ReasonGone {
+		t.Errorf("a place dropped twice: reason %q of %v, want %q", connect.Reason(err), err, wsbox.ReasonGone)
 	}
 }
 

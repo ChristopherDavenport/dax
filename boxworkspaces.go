@@ -17,6 +17,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/handshake"
+	"github.com/ChristopherDavenport/workspace-mcp/maker"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -98,7 +99,8 @@ func (b *boxWorkspaces) Open(ctx context.Context) (workspaces.Link, error) {
 	})
 	asks := mcpclient.WithClientOptions(mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{
 		Experimental: handshake.WithAsked(nil, handshake.Asked{Sets: boxAskedSets, MaxReadBytes: b.maxRead})}})
-	return workspaces.Link{Transport: transport, Options: []mcpclient.Option{asks}, Bind: b.bind}, nil
+	// Why the box refuses is in the record beside its answer (boxplace.Lifecycle).
+	return workspaces.Link{Transport: transport, Options: []mcpclient.Option{asks, mcpclient.WithRecords(maker.RecordNS)}, Bind: b.bind}, nil
 }
 
 // bind is r's place. A server made here is swept through the first.

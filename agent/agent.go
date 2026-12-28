@@ -38,7 +38,6 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/agentskill"
-	"github.com/ChristopherDavenport/agentsmd"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
@@ -735,6 +734,9 @@ type Session struct {
 	// beside are the servers workspaces, by name, each with its
 	// descriptor and the MCP servers it offered, connected at open.
 	beside []ServersBeside
+	// spending is what the extensions' own model calls took past the
+	// session's limits (beside.go).
+	spending besideTally
 	// reserved are the names no other server may take: the offered
 	// servers' final names, a box's units' among them, and those a
 	// resumed session recorded.
@@ -765,15 +767,13 @@ type Session struct {
 	// taskCalls is what the background note says of the calls that
 	// handed back the main agent's open tasks, by call ID, and told the
 	// set the last note told (taskKey), empty for none; both under
-	// noteMu. words are the extensions' TaskWords, by tool name, set at
-	// start.
+	// noteMu.
 	noteMu    sync.Mutex
 	taskCalls map[string]taskCall
 	// shared is the one list of the tasks of workspace tools, whichever
 	// agent's call made them (shared.go).
 	shared sharedList
 	told   string
-	words  map[string]func(string, json.RawMessage) string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -817,6 +817,8 @@ type Session struct {
 	// held are the tools of each deferred server, by server and by
 	// name, as the kit last listed them (hold); serversMu guards them.
 	held map[string]map[string]agenttool.Tool
+	// agentsMD is the AGENTS.md chain of the agents the session makes.
+	agentsMD []agentkit.Option
 	// nestedMD gives the model the AGENTS.md files below the start
 	// that the work reaches (nestedmd.go), main agent and sub-agents
 	// alike; nil with AGENTS.md off.
@@ -1123,12 +1125,12 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		// A resumed session goes on from what its record says it spent.
 		m.seed(ctx, r, resume, o.Model)
 	}
+	unmetered := o.Streamer
 	o.Streamer, o.SubagentStreamer = m.wrap(o.Streamer), m.wrap(o.SubagentStreamer)
 	// A read's and the person's images reach only a model that takes
 	// them, each request judged by the model it names: the session's
-	// requests in its BeforeModelCall, so the record holds what was
-	// sent; a fold's summary and a server's compaction, which no hook
-	// sees, here (images.go).
+	// requests in its BeforeModelCall and a fold's where it is made, so
+	// the record holds what was sent, and any other here (images.go).
 	o.Streamer, o.SubagentStreamer = textOnly(o.TakesImages, o.Streamer), textOnly(o.TakesImages, o.SubagentStreamer)
 	s := &Session{opts: o, base: base, store: store, own: own, ws: ws, ownWS: ownWS, files: tool.NewFiles(ws), ready: make(chan struct{})}
 	s.place = sessionPlace(ctx, o, ws)
@@ -1204,63 +1206,35 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.grantRules = a.grantRules
 	s.personOnly = a.personOnly
 
-	// agentsText is the AGENTS.md part as the kit renders it, for a
-	// sub-agent whose configuration is fixed before the kit is built.
-	// The kit has no instruction budget, under which it renders the
-	// chain whole, so the same options give the same text.
 	var kopts []agentkit.Option
-	agentsText := ""
 	if o.AgentsMD {
-		// The chain is read through the workspace, screened first so
-		// that a file that is a link out of it is left out and
-		// reported rather than failing the session (trust.go). With
-		// an executor it is the executor's workspace, read through it,
-		// and no directory of this machine is the workspace's,
-		// whatever its descriptor says (an executor of kind local may
-		// be on another host), so no file above it is read from here.
-		dir := o.Dir
-		if o.reached().connected {
-			dir = ""
-		}
-		userDir := o.UserDir
-		if o.NoUserAgentsMD {
-			userDir = ""
-		}
-		mdOpts, personal, refused := agentsMDOptions(ws, dir, userDir, o.AgentsMDGlobal, agentsMDBudget(o.AgentsMDBudget))
-		s.refused = append(s.refused, refused...)
-		res, err := agentsmd.Chain(agentsMDPath, mdOpts)
+		md, err := o.chain(ws, o.AgentsMDGlobal)
+		s.refused = append(s.refused, md.refused...)
 		if err != nil {
-			return nil, fmt.Errorf("AGENTS.md: %w", err)
+			return nil, err
 		}
-		// The project's bound is on its own files: what the user's own
-		// took is theirs, and the rest is held to the project's bound.
-		// A file of the user's own left out leaves out every file after
-		// it, so the project's bound has nothing left to bound.
-		nestedOpts := mdOpts
-		if p := o.AgentsMDProjectBudget; p > 0 && !ownOmitted(res.Omitted, personal) {
-			nestedOpts.Budget = min(mdOpts.Budget, p)
-			if b := ownBytes(res.Files, personal) + p; b < mdOpts.Budget {
-				mdOpts.Budget = b
-				s.agentsMDProject = p
-				if res, err = agentsmd.Chain(agentsMDPath, mdOpts); err != nil {
-					return nil, fmt.Errorf("AGENTS.md: %w", err)
-				}
+		s.agentsMDBudget, s.agentsMDProject = md.opts.Budget, md.project
+		kopts = append(kopts, agentkit.WithAgentsMD(agentsMDPath, md.opts))
+		// The person's own files are not an A2A caller's (caller.go).
+		s.callerMD = newCallerMD(md.files, md.personal)
+		// An agent the session makes reads, of the person's own files, the one
+		// of every agent of theirs, and not those named for the main agent.
+		made := md
+		if len(o.AgentsMDGlobal) > 0 {
+			if made, err = o.chain(ws, nil); err != nil {
+				return nil, err
 			}
 		}
-		s.agentsMDBudget = mdOpts.Budget
-		kopts = append(kopts, agentkit.WithAgentsMD(agentsMDPath, mdOpts))
-		agentsText = agentsmd.Render(res.Files)
-		// The person's own files are not an A2A caller's (caller.go).
-		s.callerMD = newCallerMD(res.Files, personal)
+		s.agentsMD = made.asRead()
 		// The files below the start directory reach the model as the
 		// work reaches their directories (nestedmd.go).
 		var start []string
-		for _, f := range res.Files {
+		for _, f := range md.files {
 			start = append(start, f.Path)
 		}
-		// One hook for the main agent and its sub-agents (ChildBeforeTurn),
-		// which shares what it read of each bash line.
-		s.nestedMD = nestedAgentsMD(s.files, nestedOpts, start, tool.BashSubjects(s.files, o.MaxReadBytes))
+		// One hook for the main agent and those it makes (NewAgent), which
+		// shares what it read of each bash line.
+		s.nestedMD = nestedAgentsMD(s.files, md.nested, start, tool.BashSubjects(s.files, o.MaxReadBytes))
 		kopts = append(kopts, agentkit.WithBeforeTurn(s.nestedMD))
 	}
 	kopts = append(kopts, agentkit.WithTools(a.allTools()...))
@@ -1272,8 +1246,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// Every tool's result is cut to its cap, an MCP server's and a
 	// child agent's among them, in every placement (outputcap.go).
 	// A read's image is shown only to a model that takes images (images.go).
-	xenv := &sessionEnv{s: s, a: a, te: te, agentsMD: agentsText, eng: &engine}
-	s.frames, s.words = a.frames, a.words
+	xenv := &sessionEnv{s: s, a: a, te: te, eng: &engine, unmetered: unmetered}
+	s.frames = a.frames
 	// The agent takes tasks (agenttool RFC 0002, experimental): a tool
 	// may answer at once and go on as a task, whose end comes back as
 	// the call's late result. An abort cancels the run's tasks.
@@ -1356,11 +1330,8 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// a container of its own, among them (workspaces.go).
 	s.spaces = newWorkspaces(o, ws, s.place, beside, boxUnits(ctx, o, offered))
 	s.spaces.bindTools(a, o.Extensions)
-	if err := xenv.buildSubagentTools(o.Extensions); err != nil {
-		return nil, err
-	}
 	// The extensions' hooks in the policy's decision (policyhooks.go).
-	decide, answer, err := policyHooks(o.Extensions, xenv)
+	decide, answer, observe, err := policyHooks(o.Extensions, xenv)
 	if err != nil {
 		return nil, err
 	}
@@ -1390,10 +1361,13 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		}
 		kopts = append(kopts, eo...)
 	}
+	if err := xenv.forAgents(o.Extensions); err != nil {
+		return nil, err
+	}
 	// Last, so it sees each result as the other hooks leave it: what the
 	// session keeps of the tasks calls hand back (keepTaskCall). A caller's
 	// and an eval's agent are built from this configuration and run it too,
-	// and sub-agents take it with ChildAfterToolCall.
+	// and the agents the session makes take it with ChildAfterToolCall.
 	kopts = append(kopts, agentkit.WithAfterToolCall(s.keepTaskCall))
 
 	kopts = append(kopts,
@@ -1487,11 +1461,13 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			// retiredRefusal is here, not ahead of the engine, so that the
 			// batch hold reads a sibling of a removed tool as refused and
 			// holds no call for a question nobody is asked; a child's
-			// calls pass it too (childPolicy's Would).
+			// calls pass it too (childPolicy).
 			agentpolicy.WithHooks(s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
 			agentpolicy.WithHooks(decide...),
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
+			agentpolicy.WithObserver(s.childVerdicts),
 		}
+		hooks = append(hooks, observe...)
 		kopts = append(kopts, agentkit.WithPolicy(p, a.matchers, hooks...))
 		if h := a.hook(); h != nil {
 			kopts = append(kopts, agentkit.WithBeforeToolCall(h))
@@ -1569,51 +1545,20 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	s.spaces.build(s.servers)
 	kopts = append(kopts, agentkit.WithInstructions(s.systemPrompt()))
 	if o.Compact > 0 || compactsByWindow(o) {
-		fold := agentkit.WithFoldObserver(func(_ context.Context, f compact.Fold) {
-			switch {
-			case errors.Is(f.Err, compact.ErrSummaryTooLarge), errors.Is(f.Err, compact.ErrSummaryIncomplete), errors.Is(f.Err, compact.ErrSummaryNoText):
-				// The fold is given up and the transcript sent whole;
-				// compaction does not ask about this prefix again until
-				// it has grown.
-				o.log("[not compacted: %v; %d tokens sent unfolded]", f.Err, f.TokensBefore)
-			case f.Err != nil:
-				o.log("[compaction failed after %d call(s): %v]", f.Attempts, f.Err)
-			case f.Summary != nil && f.Forced:
-				o.log("[compacted on request: %d item(s) folded, %d tokens before]", f.Split, f.TokensBefore)
-			case f.Summary != nil:
-				o.log("[compacted: %d item(s) folded, %d tokens before]", f.Split, f.TokensBefore)
-			}
-		})
-		if o.CompactServer {
-			// A budget of 0 sized by the window builds no compaction on
-			// a provider without the endpoint, as before.
-			// The budget then stays 0 through a switch, which says why
-			// (window.go).
-			if c, ok := model.(compact.Compactor); ok {
-				s.serverCompaction = true
-				kopts = append(kopts, agentkit.WithCompactor(c, o.Compact, compact.WithPin(s.tasks.pin)), fold)
-			} else if o.Compact > 0 {
-				return nil, errors.New("--compact-server: this provider has no compaction endpoint")
-			} else {
-				s.noCompaction()
-			}
-		} else {
-			// The kit asks the summary under the agent's reasoning, which
-			// under --think is effort low. qwen3.5 then spends most of
-			// the summary's output cap reasoning: of three folds of one
-			// transcript, two were asked twice, the summaries were 106
-			// to 649 bytes against 858 to 1,313 at effort none, and they
-			// took 3.4 times as long. So the summary stays at none.
-			// Fitted to the model the summary is asked of, which may be
-			// one that always reasons.
-			none := compact.WithRequest(func(r *openresponses.Request) {
-				r.Reasoning = o.fit(context.Background(), r.Model, openresponses.ReasoningConfig{Effort: openresponses.ReasoningEffortNone})
-			})
-			// The person's own messages are kept through every fold
-			// (agentturn's compact default), and an autonomous run's
-			// task beside them (tasks), each recorded in the compaction
-			// entry.
-			kopts = append(kopts, agentkit.WithCompaction(o.Compact, none, compact.WithPin(s.tasks.pin)), fold)
+		// The person's own messages are kept through every fold
+		// (agentturn's compact default), and an autonomous run's task beside
+		// them (tasks), each recorded in the compaction entry.
+		switch fold, ok := o.folding(model, o.Compact, "", compact.WithPin(s.tasks.pin)); {
+		case ok:
+			s.serverCompaction = o.CompactServer
+			kopts = append(kopts, fold...)
+		case o.Compact > 0:
+			return nil, errors.New("--compact-server: this provider has no compaction endpoint")
+		default:
+			// A budget of 0 sized by the window builds no compaction on a
+			// provider without the endpoint, and stays 0 through a switch,
+			// which says why (window.go).
+			s.noCompaction()
 		}
 	}
 	switch {
@@ -1623,9 +1568,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 		kopts = append(kopts, agentkit.WithRecorder(o.Recorder))
 	case store != nil:
 		if resume != "" {
-			kopts = append(kopts, agentkit.WithResumedSession(store, resume, s.envOption()))
+			kopts = append(kopts, agentkit.WithResumedSession(store, resume, s.recorderOptions()...))
 		} else {
-			kopts = append(kopts, agentkit.WithSession(store, s.header(), s.envOption()))
+			kopts = append(kopts, agentkit.WithSession(store, s.header(), s.recorderOptions()...))
 		}
 	}
 
@@ -1750,6 +1695,26 @@ func newHeader(o Options, root string, extra map[string]json.RawMessage) agentse
 		Harness: &agentsession.Harness{Name: o.Name, Version: o.Version},
 		Extra:   extra,
 	}
+}
+
+// recorderOptions are what every recorder the session opens is given, its
+// own and each A2A caller's conversation's (OpenPeer).
+func (s *Session) recorderOptions() []session.Option {
+	return []session.Option{s.envOption(), linkedTools(s.opts.Extensions)}
+}
+
+// linkedTools has a recorder take the word of the tools the extensions own
+// for which agent a call reached, and write it as a link of the call. Those
+// run in this process and are of no server: their names are claimed (build),
+// and what an MCP server or the workspace serves goes by another. An
+// evaluation's recorder has it too (SessionOptionsOf), and it is the one
+// place that says so.
+func linkedTools(exts []extension.Extension) session.Option {
+	var names []string
+	for _, e := range exts {
+		names = append(names, e.Owns...)
+	}
+	return session.WithCalleeTools(names...)
 }
 
 // envOption is the environment entry the recorder asks for once per
@@ -2665,35 +2630,47 @@ func (s *Session) closeHost() {
 // a session a running dax holds can be listed, verified and projected.
 func readOnly(root string) (*cas.Store, error) { return cas.Open(root, cas.WithReadOnly()) }
 
-// Verify rebuilds every model call recorded in a session and checks it
-// against the stored request hash, then holds the path to the leaf to
-// RFC 0001's records rules. It returns the number of responses checked
-// and what failed.
-func Verify(ctx context.Context, root, id string) (int, []error, error) {
+// Verified is how many requests of a kind a session records, and what failed of
+// them: agentsession.ErrNoHash for one that is recorded without what it would be
+// checked against, which is no mismatch.
+type Verified struct {
+	Checked int
+	Failed  []error
+}
+
+// Verify rebuilds every model call recorded in a session, and the request each
+// compaction's summary was written to, and checks each against the stored
+// request hash, then holds the path to the leaf to RFC 0001's records rules,
+// whose failures are among the responses'.
+func Verify(ctx context.Context, root, id string) (responses, compactions Verified, err error) {
 	store, err := readOnly(root)
 	if err != nil {
-		return 0, nil, err
+		return responses, compactions, err
 	}
 	defer store.Close()
 	sess, err := store.Open(ctx, id)
 	if err != nil {
-		return 0, nil, err
+		return responses, compactions, err
 	}
-	n := 0
-	var failed []error
 	for _, e := range sess.Entries() {
-		if _, ok := e.(*agentsession.ResponseEntry); !ok {
+		var of *Verified
+		switch e.(type) {
+		case *agentsession.ResponseEntry:
+			of = &responses
+		case *agentsession.CompactionEntry:
+			of = &compactions
+		default:
 			continue
 		}
-		n++
+		of.Checked++
 		if err := sess.Verify(e.Base().ID); err != nil {
-			failed = append(failed, err)
+			of.Failed = append(of.Failed, err)
 		}
 	}
 	if err := sess.VerifyRecords(sess.Leaf()); err != nil {
-		failed = append(failed, err)
+		responses.Failed = append(responses.Failed, err)
 	}
-	return n, failed, nil
+	return responses, compactions, nil
 }
 
 // UnhashedCause is a reason the recorder wrote for leaving requests
@@ -3276,154 +3253,80 @@ func splitCommand(command string) ([]string, error) {
 	return fields, nil
 }
 
-// childPolicy decides a call of a sub-agent called name under the
-// parent's policy and the extensions' BeforeToolCall hooks (hook, nil
-// for none), folded deny over ask over allow: a block blocks it, an
-// allow lets it run (with the arguments a hook rewrote, a bash line
-// dax-coding stamped say), and a call either asks about is put to the
-// user, and runs rewritten too if they approve. With no one to ask, it
-// is refused. A policy that is off governs nothing, the child included.
+// childPolicy decides a call of a sub-agent called name by the session's
+// engine (agentpolicy's Engine.Decide), the extensions' hooks and the batch
+// hold in it as for the main agent's calls: under the sub-agent's own grant
+// scope and, but for an A2A caller's, whose conversation is not the
+// session's, under what the main conversation was granted, which answers
+// only an ask for want of a rule. With the policy off it decides nothing.
 //
 // The facts of the sub-agent's model response are held in set for the
-// decisions about its calls (connect.Set.PinBatch), so a call's
-// verdict, the hooks' rewrite and the decision about that rewrite come
-// from one reading of the response. The batch is let go before a
-// question, so a person's slow answer holds no reading open; the next
-// call of the response is read in a batch of its own.
-func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], hook func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error), set *connect.Set) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+// decisions about its calls (connect.Set.PinBatch) and let go before a
+// question, so a person's slow answer holds no reading open; the next call of
+// the response is read in a batch of its own.
+func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engine], set *connect.Set) toolHook {
 	return func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 		e := eng.Load()
 		if e == nil {
 			return nil, nil
 		}
 		// A sub-agent's own grants for the session, which a new message
-		// of the person's may have ended, are in force again.
+		// of the person's may have ended, are in force again: read before
+		// the session's are put beside them.
 		s.ownGrantsHeld(ctx)
-		bctx, done := set.PinBatch(ctx, info)
-		defer done() // a no-op after the done below, which comes before the question
-		v, err := e.Would(bctx, info)
+		var v agentpolicy.Verdict
+		bctx, done := set.PinBatch(context.WithValue(ctx, childVerdict{}, &v), info)
+		defer done()
+		_, peer := ctx.Value(peerKey{}).(string)
+		if !peer && s.Kit != nil {
+			bctx = agentpolicy.ContextWithInheritedScope(bctx, s.Kit.GrantScope(context.Background()))
+		}
+		d, err := e.Decide(bctx, info)
 		if err != nil {
 			return &agentturn.ToolDecision{Action: agentturn.Block, Reason: "the policy could not decide this call: " + err.Error()}, nil
 		}
-		v = s.sessionGrantFor(bctx, e, info, v)
-		s.recordVerdict(ctx, v)
-		s.childObserve(ctx, v)
-		var h *agentturn.ToolDecision
-		if hook != nil {
-			h, err = hook(bctx, info)
+		if d.Action != agentturn.Defer || d.Held {
+			return d, nil
 		}
-		done()
-		if err != nil {
-			return &agentturn.ToolDecision{Action: agentturn.Block, Reason: "a hook could not decide this call: " + err.Error()}, nil
+		// Asked for want of a rule: "yes, always" may be offered for it
+		// (QuestionOffer), granted to the conversation, or to the sub-agent
+		// alone when it keeps its grants (never to the conversation for want of
+		// a scope of its own). Never for an A2A caller's sub-agent, though an
+		// escalation asks the person, nor for a hook's ask, which no grant
+		// answers.
+		set.Release(bctx)
+		if a := (askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}); !peer && v.Rule == nil && !v.Hooked {
+			if extension.OwnGrants(ctx) {
+				a.scope = agentpolicy.GrantScopeFromContext(ctx)
+			}
+			if a.scope != "" || !extension.OwnGrants(ctx) {
+				s.childAsked.add(info.Call.CallID, a)
+			}
 		}
-		switch {
-		case v.Action == agentturn.Block:
-			return &agentturn.ToolDecision{Action: agentturn.Block, Reason: v.Reason, By: agentpolicy.ByPolicy}, nil
-		case h != nil && h.Action == agentturn.Block:
-			return h, nil
-		case v.Action == agentturn.Defer || h != nil && h.Action == agentturn.Defer:
-			why, subject := v.Reason, v.Subject
-			if v.Action != agentturn.Defer {
-				why, subject = h.Reason, ""
-			}
-			// Where the call acts, as this sub-agent sees it, goes before
-			// the reason; only here is the sub-agent's place on ctx.
-			asks := childAsks(name, inWorkspace(s.actsIn(info.Call.Name), why))
-			if s.spaces != nil {
-				s.spaces.remember(info.Call.CallID, asks)
-			}
-			var args json.RawMessage
-			if h != nil {
-				args = h.Args
-			}
-			set.Release(bctx)
-			if _, peer := ctx.Value(peerKey{}).(string); !peer && v.Action == agentturn.Defer && v.Rule == nil && (h == nil || h.Action != agentturn.Defer) {
-				// Asked for want of a rule: "yes, always" may be
-				// offered for it (QuestionOffer), granted to the
-				// conversation, or to the sub-agent alone when it
-				// keeps its grants (never to the conversation for
-				// want of a scope of its own). Never for an A2A
-				// caller's sub-agent, whose conversation is not the
-				// session's, though an escalation asks the person.
-				a := askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}
-				if extension.OwnGrants(ctx) {
-					a.scope = agentpolicy.GrantScopeFromContext(ctx)
-				}
-				if a.scope != "" || !extension.OwnGrants(ctx) {
-					s.childAsked.add(info.Call.CallID, a)
-				}
-			}
-			// The deferral stands, and whoever runs the sub-agent puts
-			// it (a created peer's task, dax-memory's pass with
-			// agentturn.Ask): the question the fronts show is this
-			// reason (elicit), and with nobody to ask the sub-agent
-			// ends input-required.
-			// A decline is told in dax's words, as a person's refusal
-			// of the main agent's call is (Refusal), and what the
-			// answerer said follows them (agentturn.Ask, #304).
-			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: asks, Subject: subject, Args: args, By: agentpolicy.ByPolicy,
-				DeclineText: childDeclined(why)}, nil
-		}
-		// The verdict is returned rather than left implicit, so the
-		// sub-agent's session records a decision for each call, as the
-		// main agent's does through the engine's observer.
-		d := &agentturn.ToolDecision{Action: agentturn.Allow, Reason: v.Reason, By: agentpolicy.ByPolicy}
-		if h != nil && h.Args != nil {
-			d.Args = h.Args
+		// The deferral stands, and whoever runs the sub-agent puts it (a made
+		// agent's task, dax-memory's pass with agentturn.Ask): the question the
+		// fronts show is this reason, where the call acts, as this sub-agent
+		// sees it, before the policy's. A decline is told in dax's words, as a
+		// person's refusal of the main agent's call is (Refusal).
+		d.DeclineText = childDeclined(d.Reason)
+		d.Reason = childAsks(name, inWorkspace(s.actsIn(info.Call.Name), d.Reason))
+		if s.spaces != nil {
+			s.spaces.remember(info.Call.CallID, d.Reason)
 		}
 		return d, nil
 	}
 }
 
-// sessionGrantFor is v, a child's verdict under its own grant scope, or
-// the verdict under its session's scope when a grant in force there
-// allows the call: a child, a sub-agent, inherits what the
-// main conversation was granted, the person's grant for the session
-// ("a", policy.SourceSession) and the tools of a skill the main agent
-// read, for as long as the main conversation holds it. It applies only
-// where v asks for want of a rule, or is dontAsk's refusal of such a
-// call, so no ask or deny rule is passed over; and a rule that allows
-// under the session's scope where none did under the child's is a
-// granted set's, the rules of the policy itself being the same in both.
-// What a child is granted of its own stays its own. It never applies to
-// an A2A caller's sub-agent, whose conversation is not the session's.
-func (s *Session) sessionGrantFor(ctx context.Context, e *agentpolicy.Engine, info agentturn.ToolCallInfo, v agentpolicy.Verdict) agentpolicy.Verdict {
-	if _, peer := ctx.Value(peerKey{}).(string); peer || s.Kit == nil {
-		return v
-	}
-	asks := v.Action == agentturn.Defer && v.Rule == nil
-	refused := v.Action == agentturn.Block && (v.Reason == policy.DontAskNote || v.Reason == policy.PlanNote)
-	if !asks && !refused {
-		return v
-	}
-	scope := s.Kit.GrantScope(context.Background())
-	if scope == agentpolicy.GrantScopeFromContext(ctx) {
-		return v
-	}
-	g, err := e.Would(agentpolicy.ContextWithGrantScope(ctx, scope), info)
-	if err != nil || g.Action != agentturn.Allow || g.Rule == nil {
-		return v
-	}
-	return g
-}
+// childVerdict is the context key of where childPolicy is handed its verdict.
+type childVerdict struct{}
 
-// recordVerdict writes a sub-agent's verdict to its run's session under
-// agentpolicy.VerdictNS, as the kit does for each of the main agent's
-// engine verdicts: the rule, the reason and the part of the call it was
-// about (its Subject) are on the record beside the call's decision,
-// which keeps the policy's reason as it gave it. The engine's Would
-// observes nothing, so the hook writes it. A write that fails is lost,
-// as an observer's is.
-func (s *Session) recordVerdict(ctx context.Context, v agentpolicy.Verdict) {
-	rec := agentkit.RecorderFromContext(ctx)
-	if rec == nil {
-		rec = s.Kit.Recorder()
+// childVerdicts is the engine's observer of the sub-agents' calls: childPolicy
+// has the verdict, a nested call's too, and childConsent what allowed it.
+func (s *Session) childVerdicts(ctx context.Context, v agentpolicy.Verdict) {
+	if out, ok := ctx.Value(childVerdict{}).(*agentpolicy.Verdict); ok {
+		*out = v
+		s.childObserve(ctx, v)
 	}
-	if rec == nil {
-		return
-	}
-	ns, data := v.Record()
-	_, _ = rec.Annotate(ctx, ns, json.RawMessage(data))
 }
 
 // childAsks is the question a sub-agent's deferred call puts, as the

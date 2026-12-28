@@ -56,7 +56,7 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	if len(model.looking) == 0 || len(model.working) == 0 {
 		t.Fatalf("the investigation asked %d times, the other peer %d", len(model.looking), len(model.working))
 	}
-	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,memory_search,tasks,task_output,task_cancel,agent_send" {
+	if got := requestTools(model.looking[0]); got != "read,glob,grep,ls,bash,tasks,task_output,task_cancel,agent_send,memory_search" {
 		t.Errorf("the investigation's tools %s", got)
 	}
 	for name, req := range map[string]string{"the investigation": model.looking[0].Instructions, "the other peer": model.working[0].Instructions} {
@@ -105,5 +105,31 @@ func TestTheSubagentsReadTheSessionsMemory(t *testing.T) {
 	}
 	if children != 2 {
 		t.Errorf("%d child sessions, want the investigation's and the other peer's", children)
+	}
+}
+
+// An agent given one of the tools that write the memory has that one, over the
+// session's scopes, and is asked about its write as the main agent is.
+func TestAnAgentGivenAMemoryWriterHasThatOne(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	model := &briefed{parent: scripted{calls: peerCalls("keeper", "keep it", map[string]any{"tools": []string{"read", "memory_save"}})}}
+	o := options(t, model)
+	o.Extensions = []extension.Extension{coding.New(0), daxa2a.New(daxa2a.Options{Subagent: agents.Options{Model: "echo"}}), memory.New(filepath.Join(o.UserDir, "memory"))}
+	s, err := agent.New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := prompt(ctx, s, "go", nil); err != nil {
+		t.Fatal(err)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if len(model.childReqs) == 0 {
+		t.Fatal("the agent was asked nothing")
+	}
+	if got := requestTools(model.childReqs[0]); got != "read,tasks,task_output,task_cancel,agent_send,memory_save" {
+		t.Errorf("the agent's tools are %s", got)
 	}
 }

@@ -258,6 +258,12 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	// On standard error, so standard output stays the answer.
+	defer func() {
+		if l := strings.TrimSpace(besideLines(ctl.Info())); l != "" {
+			fmt.Fprintln(stderr, l)
+		}
+	}()
 	if info.Recorded {
 		// On standard error, so standard output stays the run's, and
 		// before the run, so a run killed at its deadline still said
@@ -437,8 +443,8 @@ type waiting struct {
 	// ask is the question's elicitation, which says whether it asks
 	// for text.
 	ask agenttool.Elicitation
-	// shown is how many lines had been read when the question was last
-	// shown: only a line read after it answers it.
+	// shown is how many lines had been read once the question was last
+	// shown: only a line read after that answers it.
 	shown uint64
 	// offer is the grant dax offers with a permission, or with a
 	// sub-agent's asked call's question (asked is that question).
@@ -467,6 +473,13 @@ func (f *replFront) Run(ctx context.Context, sess *agent.Session) error {
 		answering()
 		var to *movedTo
 		if !errors.As(err, &to) {
+			if l := strings.TrimSpace(besideLines(sess.Info())); l != "" {
+				w := f.out
+				if w == nil {
+					w = os.Stdout
+				}
+				fmt.Fprintln(w, l)
+			}
 			return err
 		}
 		f.info.moved(sess, to.sess)
@@ -574,8 +587,10 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 	}
 	next := func() {
 		if len(asks) > 0 {
-			asks[0].shown = read.Load()
 			fmt.Fprint(w, asks[0].q)
+			// Counted after it is there to read: a line that comes while it
+			// is written was typed by somebody who had not seen it.
+			asks[0].shown = read.Load()
 		}
 	}
 	start := func(run func() (*agentturn.RunEnd, error)) {
