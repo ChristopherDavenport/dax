@@ -3378,7 +3378,7 @@ func (o Options) localOptions() []workspace.LocalOption {
 	if len(o.FollowLinks) > 0 {
 		opts = append(opts, workspace.WithFollowLinks(o.FollowLinks...))
 	}
-	return append(opts, ReadRootOptions(o.Dir, o.ReadRoots, o.FollowLinks, o.log)...)
+	return append(opts, ReadRootOptions(o.Dir, o.ReadRoots, o.log)...)
 }
 
 // Secrets are the variables every child of a session loses whatever

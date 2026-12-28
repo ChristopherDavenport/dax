@@ -12,7 +12,7 @@ import (
 
 // ReadRootOptions keeps the roots a workspace.Local can serve and
 // leaves out, with one note each, a missing one and one that overlaps
-// the workspace or a follow dir, so NewLocal does not fail on them.
+// the workspace, so NewLocal does not fail on them. A follow dir is kept.
 func TestReadRootOptionsLeavesOutWhatCannotBeServed(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -25,23 +25,23 @@ func TestReadRootOptionsLeavesOutWhatCannotBeServed(t *testing.T) {
 	var notes []string
 	log := func(format string, args ...any) { notes = append(notes, format) }
 	roots := []string{mod, filepath.Join(base, "missing"), filepath.Join(proj, "vendor"), base, follow}
-	opts := ReadRootOptions(proj, roots, []string{follow}, log)
-	if len(notes) != 4 {
-		t.Errorf("notes = %q, want 4 (missing, inside, above, follow)", notes)
+	opts := ReadRootOptions(proj, roots, log)
+	if len(notes) != 3 {
+		t.Errorf("notes = %q, want 3 (missing, inside, above)", notes)
 	}
-	local, err := workspace.NewLocal(proj, nil, opts...)
+	local, err := workspace.NewLocal(proj, nil, append(opts, workspace.WithFollowLinks(follow))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer local.Close()
-	if got := workspace.ReadRootsOf(local); !slices.Equal(got, []string{mod}) {
-		t.Errorf("read roots = %q, want %q", got, mod)
+	if got := workspace.ReadRootsOf(local); !slices.Equal(got, []string{mod, follow}) {
+		t.Errorf("read roots = %q, want %q", got, []string{mod, follow})
 	}
-	if ReadRootOptions(proj, nil, nil, log) != nil {
+	if ReadRootOptions(proj, nil, log) != nil {
 		t.Error("no roots gave options")
 	}
 	notes = nil
-	if ReadRootOptions(proj, []string{filepath.Join(base, "missing")}, nil, log) != nil || !strings.Contains(strings.Join(notes, ""), "not an existing directory") {
+	if ReadRootOptions(proj, []string{filepath.Join(base, "missing")}, log) != nil || !strings.Contains(strings.Join(notes, ""), "not an existing directory") {
 		t.Errorf("a missing root alone: notes %q", notes)
 	}
 }

@@ -777,7 +777,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			dialed = append(dialed, a)
 		}
 	} else {
-		localOpts := append(followLinks(settings.FollowLinks), agent.ReadRootOptions(dir, settings.ReadRoots, settings.FollowLinks, func(format string, args ...any) {
+		localOpts := append(followLinks(settings.FollowLinks), agent.ReadRootOptions(dir, settings.ReadRoots, func(format string, args ...any) {
 			fmt.Printf(format+"\n", args...)
 		})...)
 		local, err := workspace.NewLocal(dir, toolsEnv(settings, m.KeyEnv, secrets...), localOpts...)

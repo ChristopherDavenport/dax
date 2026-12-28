@@ -1152,8 +1152,8 @@ names the file and the field.
 | `workspaces` | offer `workspace_create` in a session on this machine: the model may then make isolated copies in containers, by your box host config (`~/.config/dax/box-host.json`, as for `box`), once you allow each one. Default `false`; a `--box` session offers it either way, and a project's file may not set it |
 | `skills_dirs` | more skill directories, after `.dax/skills` and `~/.dax/skills`; one that does not exist is an error |
 | `agents_md_global` | your own instruction files for every session, whatever the repository holds, such as an `AGENTS.md` in a directory above your checkouts: read on this machine after `~/.dax/AGENTS.md` and before the repository's `AGENTS.md` chain, in order; a missing one is skipped; a relative path is relative to the file that names it. They are the main agent's: an agent it makes reads `~/.dax/AGENTS.md` and the repository's chain, not these |
-| `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
-| `allowed` | what the tools may reach beyond the project without asking. Its one kind of entry today is `read_roots`: directories outside the project, each absolute or under `~/` (not `/` or your home itself), that `read`, `grep`, `glob` and `ls` may read by absolute path and nothing may write, such as the Go module cache: `{"allowed": {"read_roots": ["~/go/pkg/mod"]}}`. A directory that does not exist is left out as the session starts, with a one-line note. Your config alone sets it; the last file that names `read_roots` replaces the list, `[]` clearing it. A served workspace (`--workspace`, `--box`, an executor at a URL) offers its own roots, which are used instead. See [Read roots](#read-roots) |
+| `follow_links` | directories outside the project, each absolute or under `~/`, that a symbolic link inside the project may lead into and be followed by the file tools, as though what it leads to were in the project: `read`, `write`, `edit`, `ls`, `glob` and `grep` act through it, a search from above the link enters it, language servers and checks of the projects behind it are found (see [A session over several clones](#a-session-over-several-clones)), and the policy decides a call on the path's name in the project, so your rules for the project apply and nothing asks just for going through such a link. A link anywhere else out stays refused, and a call whose path goes through one asks. A directory that does not exist is an error as the session starts. Your config alone sets it (it widens what the tools reach); the last file that names it replaces the list, `[]` clearing it. Only a workspace on this machine follows: a served workspace (`--workspace`, `--box`, an executor at a URL) follows nothing, and neither do `dax workspace` and `dax execute`, which read no config |
+| `allowed` | what the tools may reach beyond the project without asking. Its one kind of entry today is `read_roots`: directories outside the project, each absolute or under `~/` (not `/` or your home itself), that `read`, `grep`, `glob` and `ls` may read by absolute path and nothing may write, such as the Go module cache: `{"allowed": {"read_roots": ["~/go/pkg/mod"]}}`. A directory that does not exist is left out as the session starts, with a one-line note. One may overlap `follow_links`: by its own path what it holds is read and never written, and only a link in the project makes it writable, under the link's name. Your config alone sets it; the last file that names `read_roots` replaces the list, `[]` clearing it. A served workspace (`--workspace`, `--box`, an executor at a URL) offers its own roots, which are used instead. See [Read roots](#read-roots) |
 | `agents_md_budget` | the most bytes the `AGENTS.md` files may take together, yours first (`~/.dax/AGENTS.md`, `agents_md_global`), then the repository's from its root down; default 65536. The first file that would take the total past it is cut at the last line that fits, with a line saying how many of its bytes were left out, and every file after it is left out whole; the session says so as it starts, in the terminal client, the REPL, on `-p`'s standard error, and to an editor (`--front acp`) as a message ahead of the first reply and on standard error, naming the file, where it was cut and how much went (or, for a file left out whole, its size) and the budget. 1024 to 1048576. A project's file may set it only lower, and then it bounds the repository's files alone, after yours: a repository can make its own instructions cost less, never raise the total or push yours out |
 | `memory_dir` | where the model's memory lives; `""` turns memory off. Default `~/.dax/memory` |
 | `memory` | the background memory pass (see [The background pass](#the-background-pass)): `{"background": "off", "background_every": 1, "background_max_tokens": 8000, "background_trivial_tokens": 500, "index_scopes": []}`, those the defaults. `background` is `off`, `propose` or `auto`; `--memory-background` overrides it. `index_scopes` names the scopes, `user` and `project`, the memory block renders as an index, each entry its heading alone, read whole with `memory_read` (see [Memory](#memory)). Not in a project file: a repository cannot turn on writes to your memory |
@@ -1360,6 +1360,31 @@ config's `allowed.read_roots`; a served workspace (a container, a remote
 machine, a tunnel) offers its own, spelled as its processes see them, and
 dax follows what it offers. `bash` is not changed: a command that reads
 a root is decided as any other.
+
+### A session over several clones
+
+To work on some of the repositories you keep elsewhere, without a second
+checkout of any, make a directory of links to them and start dax there:
+
+```sh
+mkdir ~/work/feature && cd ~/work/feature
+ln -s ~/src/api ~/src/client .
+go work init ./api ./client   # for Go
+```
+
+with, in your config, the directory the clones are in:
+
+```json
+{"follow_links": ["~/src"], "allowed": {"read_roots": ["~/src"]}}
+```
+
+`read`, `write` and `edit` act on `api/...` and `client/...`, `glob` and
+`grep` search both, and the language servers and checks of both are offered
+by those names. Every other clone in `~/src` can be read by its absolute
+path and not written, here and in a session with no such links. Only a link
+in the project itself is entered: one met inside a clone is not, so a search
+ends. dax writes to the clones themselves, so two sessions that link to one
+share its files.
 
 ## Environment of commands and servers
 

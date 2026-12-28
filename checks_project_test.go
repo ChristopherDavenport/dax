@@ -71,7 +71,7 @@ func TestAProjectCheckTooLongToShowIsNotOffered(t *testing.T) {
 	dir := t.TempDir()
 	long := strings.Repeat("x", 5000)
 	write(t, filepath.Join(dir, "workspace.md"), "---\nchecks:\n  small:\n    run: [\"true\"]\n  huge:\n    run: [\"true\", \""+long+"\"]\n---\nBody.\n")
-	checks, _, notes := projectHere(dir, nil, nil)
+	checks, _, notes := projectHere(dir, nil, nil, nil)
 	if len(checks) != 1 || checks[0].Name != "small" {
 		t.Fatalf("offered %+v", checks)
 	}
