@@ -599,6 +599,9 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 		l = &agentLink{}
 	}
 	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found, context: w.context}
+	if !e.kept {
+		h.made = c.hub
+	}
 	m := &mirror{agent: e.name, context: w.context, owner: w.owner, loop: c.key, kept: e.kept, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
 	c.track(m, placed)
 	l.begin(c)
@@ -606,9 +609,10 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 		<-t.Done()
 		left := c.leftBy(m.rec, e, t)
 		l.end(c)
-		c.forget(m)
+		c.rested(m)
 		h.left = strings.TrimSpace(w.over(t) + "\n" + left)
 		close(h.done)
+		c.forget(m)
 	}()
 	return h
 }
@@ -646,6 +650,26 @@ type heardTask struct {
 	found bool
 	// context is the A2A context's id, "" when it is not known.
 	context string
+	// made is the hub of an agent dax made, nil for a configured one.
+	made *hub
+}
+
+// heardWithin is how long the cancel of the session's close, refused by a made agent,
+// waits for the end of the task.
+const heardWithin = time.Second
+
+// Cancel implements agenttool.Task. An agent dax made refuses the cancel of a task that
+// is over, whose end is then on its way: as the session closes, the task has ended by
+// the time this says that it was refused, so that its end is recorded.
+func (t *heardTask) Cancel(ctx context.Context) error {
+	err := t.Task.Cancel(ctx)
+	if err != nil && t.made != nil && t.made.ended() != nil {
+		select {
+		case <-t.done:
+		case <-time.After(heardWithin):
+		}
+	}
+	return err
 }
 
 // Names implements extension.NamedTask. An id that is not of a2a-mcp's form

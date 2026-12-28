@@ -139,6 +139,7 @@ func newHub(env extension.Env, sub agents.Options) *hub {
 	h := &hub{env: env, sub: sub, sets: map[string]*peerSet{}, notes: map[string]loopNote{},
 		watches: watchCount{agents: map[*agentturn.Agent]bool{}}}
 	h.stop, h.end = context.WithCancel(context.Background())
+	env.EndsWithSession(h.endsWithSession)
 	env.OnClose(h.close)
 	return h
 }

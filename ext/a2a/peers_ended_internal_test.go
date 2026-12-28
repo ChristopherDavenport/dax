@@ -5,7 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+
+	"github.com/ChristopherDavenport/dax/ext/agents"
 )
 
 // refusing is a task whose agent does not take a cancel.
@@ -57,5 +60,38 @@ func TestTellGiven(t *testing.T) {
 	h.cancelUnder(ctx, "c")
 	if got, want := h.tellGiven("c"), "The work it had given painter goes on there, and nobody is told of its end."; got != want {
 		t.Errorf("of a refused cancel: %q, want %q", got, want)
+	}
+}
+
+// stopped is a task that ends as it is cancelled.
+type stopped struct {
+	goingTask
+	done chan struct{}
+}
+
+func (s stopped) Done() <-chan struct{}        { return s.done }
+func (s stopped) Cancel(context.Context) error { close(s.done); return nil }
+func (s stopped) State(context.Context) (agenttool.TaskState, error) {
+	return agenttool.TaskState{Status: agenttool.TaskCancelled}, nil
+}
+
+// A task whose agent_send was cut before the main agent had it, so that the session's
+// close did not end it, is cancelled by the hub's close, which writes no end of it: the
+// record has no start.
+func TestTheCloseCancelsATaskTheMainAgentNeverHad(t *testing.T) {
+	t.Parallel()
+	h := newHub(loopEnv{}, agents.Options{})
+	records := 0
+	rec := agenttool.ContextWithRecorder(t.Context(), func(context.Context, *agenttool.Record) error { records++; return nil })
+	task := stopped{done: make(chan struct{})}
+	h.track(&mirror{agent: "painter", task: task, rec: rec}, false)
+	h.close()
+	select {
+	case <-task.done:
+	default:
+		t.Error("the task was not cancelled")
+	}
+	if records != 0 {
+		t.Errorf("the close wrote %d records, want none", records)
 	}
 }

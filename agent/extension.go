@@ -724,3 +724,10 @@ func (e *sessionEnv) OnClose(fn func()) {
 	defer e.s.closeMu.Unlock()
 	e.s.onClose = append(e.s.onClose, fn)
 }
+
+// EndsWithSession implements extension.Env.
+func (e *sessionEnv) EndsWithSession(ends func(agentturn.KeptTask) bool) {
+	e.s.closeMu.Lock()
+	defer e.s.closeMu.Unlock()
+	e.s.endsWith = append(e.s.endsWith, ends)
+}

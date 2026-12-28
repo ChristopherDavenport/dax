@@ -880,6 +880,8 @@ type Session struct {
 	// closes (Env.OnClose).
 	closeMu sync.Mutex
 	onClose []func()
+	// endsWith say which tasks end with the session (extension.Env.EndsWithSession).
+	endsWith []func(agentturn.KeptTask) bool
 	// dl are the session's deliveries (deliver.go), made on first use.
 	dlMu sync.Mutex
 	dl   *deliverer
@@ -2550,18 +2552,25 @@ func (s *Session) close() error {
 		_ = s.ag.WaitForIdle(ctx)
 		cancel()
 	}
-	// The agent's tasks end first, while the record their ended records
-	// go to is open; no late result is delivered for them. A task of a
-	// server's is left for a resumed session to find again, but for those
-	// of the tools served in this process, which end with the server
-	// (endServedTasks).
+	// The agent's tasks end first, while the record their ends go to is open,
+	// which the agent alone writes. A task of a server's is left for a resumed
+	// session to find again, but for those that end with this one (tasksEnding).
+	ends := s.tasksEnding()
+	closeTasks := func(within time.Duration) error {
+		ctx, cancel := context.WithTimeout(context.Background(), within)
+		defer cancel()
+		_, err := s.ag.CloseTasksFunc(ctx, ends)
+		return err
+	}
+	var late error
 	if s.ag != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), closeTasksTimeout)
-		kept, err := s.ag.CloseTasks(ctx)
-		if err != nil {
-			s.opts.log("the session's tasks did not end: %v", err)
+		if late = closeTasks(closeTasksTimeout); late != nil {
+			s.opts.log("the session's tasks did not end: %v", late)
 		}
-		s.endServedTasks(ctx, kept)
+		// A task that ended just before may have started a run, which nobody follows.
+		s.ag.Abort()
+		ctx, cancel := context.WithTimeout(context.Background(), closeTasksTimeout)
+		_ = s.ag.WaitForIdle(ctx)
 		cancel()
 	}
 	// What extensions started ends first, while the record it writes to
@@ -2572,6 +2581,13 @@ func (s *Session) close() error {
 	s.closeMu.Unlock()
 	for i := len(fns) - 1; i >= 0; i-- {
 		fns[i]()
+	}
+	if late != nil {
+		// What the extensions ended, and the server in this process with its tools, end
+		// their tasks, whose ends are to be on the record before it closes: one written
+		// after would open the session again.
+		s.closeTools()
+		_ = closeTasks(time.Second)
 	}
 	s.releaseCallbacks()
 	// The event subscriptions end before the kit and the record they

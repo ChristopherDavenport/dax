@@ -10,17 +10,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agenttool/mcpclient"
+	"github.com/ChristopherDavenport/agenttool/mcpserver"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	dtasks "github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -262,51 +267,147 @@ func TestAResumeAfterAKillRecordsTheCommandLostAndLeavesItRunning(t *testing.T) 
 	}
 }
 
-// The close writes the end of a task only where the record still has the
-// task open, so one that ended as the session closed has its end once.
-func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
+// gatedStore calls opened, when it is set, before it opens a session.
+type gatedStore struct {
+	*agentsession.MemoryStore
+	opened atomic.Pointer[func()]
+}
+
+func (st *gatedStore) Open(ctx context.Context, id string) (*agentsession.Session, error) {
+	if fn := st.opened.Load(); fn != nil {
+		(*fn)()
+	}
+	return st.MemoryStore.Open(ctx, id)
+}
+
+// A background command that exits by itself as the session closes, before the close
+// has cancelled it, has its own end on the record, once, and the resumed session's first
+// request holds its output.
+func TestACommandThatExitsAsTheSessionClosesHasItsOwnEnd(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 300"}`}}})
+	const command = "while [ ! -e go ]; do sleep 0.01; done; echo it-finished"
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"` + command + `"}`}}})
+	store := &gatedStore{MemoryStore: agentsession.NewMemoryStore()}
+	o.Store = store
+	// The command exits as the close asks what ends with the session, or as anything
+	// reads the record at the close.
+	var task agenttool.Task
+	exits := sync.OnceFunc(func() {
+		write(t, filepath.Join(o.Dir, "go"), "")
+		<-task.Done()
+	})
+	o.Extensions = append(o.Extensions, extension.Extension{Name: "as-it-closes", Kit: func(env extension.Env) ([]agentkit.Option, error) {
+		if e, ok := env.(interface {
+			EndsWithSession(func(agentturn.KeptTask) bool)
+		}); ok {
+			e.EndsWithSession(func(agentturn.KeptTask) bool { exits(); return false })
+		}
+		return nil, nil
+	}})
 	s, err := New(ctx, o)
 	must(t, err)
 	defer s.Close()
 	_, err = promptOn(ctx, s, "start it", nil)
 	must(t, err)
-	var kept []agentturn.KeptTask
-	for callID, task := range s.Agent().Tasks() {
-		kept = append(kept, agentturn.KeptTask{CallID: callID, Tool: "background", TaskID: task.ID()})
+	tasks := s.Agent().Tasks()
+	if len(tasks) != 1 {
+		t.Fatalf("tasks = %v, want the command's", tasks)
 	}
-	if len(kept) != 1 {
-		t.Fatalf("tasks = %+v, want the command's", kept)
+	for _, task = range tasks {
 	}
-	ended := func(entries []agentsession.Entry) (n int) {
-		for _, e := range entries {
-			c, ok := e.(*agentsession.CustomEntry)
-			if !ok || c.NS != agenttool.BackgroundNS {
-				continue
-			}
-			var bg agenttool.Background
-			must(t, json.Unmarshal(c.Data, &bg))
-			if bg.Phase == agenttool.BackgroundEnded {
-				n++
-			}
+	store.opened.Store(&exits)
+	must(t, s.Close())
+	store.opened.Store(nil)
+
+	recorded, err := store.Open(ctx, s.ID())
+	must(t, err)
+	var ends []string
+	for _, e := range recorded.Entries() {
+		c, ok := e.(*agentsession.CustomEntry)
+		if !ok || c.NS != agenttool.BackgroundNS {
+			continue
 		}
-		return n
+		var bg agenttool.Background
+		must(t, json.Unmarshal(c.Data, &bg))
+		if bg.Phase == agenttool.BackgroundEnded {
+			ends = append(ends, bg.Reason)
+		}
 	}
-	s.endServedTasks(ctx, kept)
-	if n := ended(sessionEntries(t, s)); n != 1 {
-		t.Fatalf("an open task's ended records = %d, want one", n)
+	if !slices.Equal(ends, []string{"completed"}) {
+		t.Errorf("the ends on the record are %q, want completed once", ends)
 	}
-	s.endServedTasks(ctx, kept)
-	if n := ended(sessionEntries(t, s)); n != 1 {
-		t.Errorf("an ended task's ended records = %d, want still one", n)
+
+	o.Streamer = &scripted{}
+	r, err := Resume(ctx, o, s.ID())
+	must(t, err)
+	defer r.Close()
+	_, err = promptOn(ctx, r, "go on", nil)
+	must(t, err)
+	if late := lateOutput(r); !strings.Contains(late, "exited 0") || !strings.HasSuffix(late, "it-finished") {
+		t.Errorf("the resumed session's late result = %q, want the command's", late)
+	}
+}
+
+// A task of an MCP server's of the user's goes on when the session closes, also where the
+// server's name for its tool is that of a tool served in this process: it is not
+// cancelled, and its record is left open for a resumed session.
+func TestTheCloseLeavesAnMCPServersTask(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "ci", Version: "test"}, nil)
+	_, err := mcpserver.AddTasks(srv, mcpserver.TasksOptions{})
+	must(t, err)
+	must(t, mcpserver.AddTools(srv, agenttool.NewFunc("background", "Run.", nil, func(ctx context.Context, _ agenttool.Call) (agenttool.Result, error) {
+		return agenttool.RunAsTask(ctx, agenttool.Text("running"), func(ctx context.Context) (agenttool.Result, error) {
+			<-ctx.Done()
+			return agenttool.Result{}, ctx.Err()
+		})
+	})))
+	var cancels atomic.Int32
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == mcpclient.TasksCancelMethod {
+				cancels.Add(1)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	must(t, err)
+	t.Cleanup(func() { ss.Close() })
+
+	o := options(t, &scripted{calls: [][2]string{{"mcp__ci__background", `{}`}}})
+	s, err := New(ctx, o)
+	must(t, err)
+	defer s.Close()
+	tr, opts, err := s.mcpConnect(ctx, "ci", mcpDial(func(context.Context) (mcp.Transport, error) { return ct, nil }), false)
+	must(t, err)
+	_, err = s.Kit.AddMCPTransport(ctx, tr, opts...)
+	must(t, err)
+	_, err = promptOn(ctx, s, "start it", nil)
+	must(t, err)
+	if tasks := s.Agent().Tasks(); len(tasks) != 1 {
+		t.Fatalf("tasks = %v, want the server's: %q", tasks, outputs(s))
 	}
 	id := s.ID()
 	must(t, s.Close())
-	if n := ended(record(t, o, id)); n != 1 {
-		t.Errorf("after the close, ended records = %d, want one", n)
+	if n := cancels.Load(); n != 0 {
+		t.Errorf("the server got %d cancels, want none", n)
+	}
+	var phases []string
+	for _, e := range record(t, o, id) {
+		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agenttool.BackgroundNS {
+			var bg agenttool.Background
+			must(t, json.Unmarshal(c.Data, &bg))
+			phases = append(phases, bg.Phase)
+		}
+	}
+	if !slices.Equal(phases, []string{agenttool.BackgroundStarted}) {
+		t.Errorf("the task's records are %q, want its start alone", phases)
 	}
 }
 

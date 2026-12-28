@@ -952,7 +952,8 @@ itself given agents, or one past `max_subagent_depth`.
 - The task of an agent dax made does not outlive the session: after a
   restart it is told to the model as lost, and its context is kept to go on
   with. So is one on the record of an earlier dax. A task the session closed
-  on is told at the resumed session's first run.
+  on is told at the resumed session's first run, and an answer that came as it
+  closed is given there.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.

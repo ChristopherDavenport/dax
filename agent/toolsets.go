@@ -18,7 +18,6 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
-	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
@@ -195,53 +194,24 @@ func (x *inMemory) Close() error {
 	return x.err
 }
 
-// endServedTasks records the end of the tasks of the tools served in this
-// process that the agent let go of at its close. To agentturn a task of a
-// server's is another owner's, which it leaves open for a resumed session
-// to find; these end with the server, which the close ends. A task that
-// ended by itself as the session closed has its end already: one is written
-// only where the record still has the task open, on the path or on a branch
-// the person left.
-func (s *Session) endServedTasks(ctx context.Context, kept []agentturn.KeptTask) {
-	x, ok := s.x.(*inMemory)
-	if !ok || len(kept) == 0 || s.Kit == nil || s.Kit.Recorder() == nil {
-		return
+// tasksEnding says which tasks of another owner end with the session: those of
+// the tools served in this process, whose server the close ends, and those an
+// extension says do (extension.Env.EndsWithSession).
+func (s *Session) tasksEnding() func(agentturn.KeptTask) bool {
+	var served []connect.Tool
+	if x, ok := s.x.(*inMemory); ok {
+		served, _ = x.Tools(context.Background()) // read when the session opened
 	}
-	served, err := x.Tools(ctx)
-	if err != nil {
-		return
-	}
-	rec := s.Kit.Recorder()
-	open, err := openTasksOf(ctx, rec)
-	if err != nil {
-		s.opts.log("reading the tasks the record has open: %v", err)
-		return
-	}
-	for _, t := range kept {
-		if !slices.ContainsFunc(served, func(st connect.Tool) bool { return st.Name() == t.Tool }) ||
-			!slices.ContainsFunc(open, func(o session.OpenTask) bool { return o.CallID == t.CallID && o.Started.ID == t.TaskID }) {
-			continue
+	s.closeMu.Lock()
+	of := slices.Clone(s.endsWith)
+	s.closeMu.Unlock()
+	return func(k agentturn.KeptTask) bool {
+		ends := slices.ContainsFunc(served, func(t connect.Tool) bool { return t.Name() == k.Tool })
+		for _, fn := range of {
+			ends = fn(k) || ends
 		}
-		wctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: t.CallID}), rec.RecordFunc())
-		if err := agenttool.BackgroundEnd(wctx, agenttool.BackgroundKindTask, t.TaskID, "cancelled: "+agentturn.CancelReasonSessionClosed); err != nil {
-			s.opts.log("recording the end of the task %s: %v", t.TaskID, err)
-		}
+		return ends
 	}
-}
-
-// openTasksOf are the tasks the session rec records has open, read from its
-// store as it stands.
-func openTasksOf(ctx context.Context, rec *session.Recorder) ([]session.OpenTask, error) {
-	sess, err := rec.Store().Open(ctx, rec.SessionID())
-	if err != nil {
-		return nil, err
-	}
-	on, err := session.OpenTasks(sess, rec.ReadOptions()...)
-	if err != nil {
-		return nil, err
-	}
-	off, err := session.OpenOffPath(sess, rec.ReadOptions()...)
-	return append(on, off...), err
 }
 
 // heldSet builds an extension's set once for the two times the server asks:
