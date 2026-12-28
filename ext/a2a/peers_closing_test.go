@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
@@ -92,11 +94,11 @@ func TestAnAnswerThatComesAsTheSessionClosesReachesTheResumedModel(t *testing.T)
 	t.Parallel()
 	const answer = "the answer is forty-two"
 	for _, heard := range []bool{true, false} {
-		// Not heard, the agent is done and the session has not learnt of it.
+		// Not heard, the task is completed at the agent and the session has not learnt of it.
 		name := map[bool]string{true: "heard", false: "not heard"}[heard]
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			gate, answers := make(chan struct{}), make(chan struct{})
+			gate := make(chan struct{})
 			model := script(map[string][][2]string{"main": {makesWith("scout", "A", "read"), sendAgent("scout", "go")}})
 			model.answers = map[string]func([]string) string{"A": func([]string) string { return answer }}
 			model.hook = func(ctx context.Context, role, _ string, _ []string) error {
@@ -105,30 +107,36 @@ func TestAnAnswerThatComesAsTheSessionClosesReachesTheResumedModel(t *testing.T)
 				}
 				select {
 				case <-gate:
-					close(answers)
 					return nil
 				case <-ctx.Done():
 					return ctx.Err()
 				}
 			}
 			var task agenttool.Task
-			var child func() *agentsession.Session
-			s, o, _ := rolesSession(t, model, func(o *agent.Options) {
+			var (
+				s *agent.Session
+				o agent.Options
+				w *daxa2a.Watch
+			)
+			s, o, w = rolesSession(t, model, func(o *agent.Options) {
 				o.Extensions = append(o.Extensions, asItCloses(func() {
 					close(gate)
 					if heard {
 						<-task.Done()
 						return
 					}
-					<-answers
-					for !strings.Contains(entriesOf(t, child()), `"reason":"done"`) {
-						time.Sleep(time.Millisecond)
+					_, id, _ := a2amcp.SplitTaskID(task.ID())
+					for done := false; !done; time.Sleep(time.Millisecond) {
+						var err error
+						if done, err = w.Completed(t.Context(), "scout", id); err != nil {
+							t.Error(err)
+							return
+						}
 					}
 				}))
 			})
-			at := contextOf(t, begun(t, s)[1])
+			begun(t, s)
 			task = onlyTask(t, s)
-			child = func() *agentsession.Session { return childOf(t, o.Store, s.ID(), at) }
 			model.then(map[string][][2]string{"main": {}})
 			resumed := reopened(t, s, o, model)
 			main, err := o.Store.Open(t.Context(), resumed.ID())

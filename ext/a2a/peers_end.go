@@ -355,7 +355,9 @@ func (c *hub) tellGiven(loops ...string) string {
 // worked on it end the work it had given others the same way (endsWith). What is left is
 // an A2A caller's, whose own agent has let go of it: it is cancelled here, and its end
 // written beside the agent_send call that started it, so that a resumed session does not
-// read it as lost. Then every run still going is cut by the stop context, and waited for.
+// read it as lost. One the main agent's call was cut before it had is cancelled too, and has
+// no end written: the agent writes that a task started when it has it, and then its end.
+// Then every run still going is cut by the stop context, and waited for.
 //
 // A task of the main agent's that the close ended is told to the resumed session
 // (tellClosed); one that completed all the same has its answer queued by the session.
@@ -366,12 +368,14 @@ func (c *hub) tellGiven(loops ...string) string {
 func (c *hub) close() {
 	c.endMu.Lock()
 	c.closing = true
-	var main, callers, nested []*mirror
+	var main, cut, callers, nested []*mirror
 	for m := range c.mirrors {
 		switch {
 		case m.atClose:
 			main = append(main, m)
 		case m.kept || m.over:
+		case m.loop == "":
+			cut = append(cut, m)
 		case callerRoot(m.loop):
 			callers = append(callers, m)
 		default:
@@ -381,7 +385,7 @@ func (c *hub) close() {
 	c.endMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
-	for _, m := range callers {
+	for _, m := range slices.Concat(callers, cut) {
 		_ = m.task.Cancel(ctx)
 	}
 	// Before the runs are cut: a task whose agent's run is cut ends for that and not

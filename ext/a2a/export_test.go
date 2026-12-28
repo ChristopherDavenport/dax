@@ -100,6 +100,16 @@ func (w *Watch) Wall(peer string) Wall {
 	}
 }
 
+// Completed says whether the made agent peer has the task of that id as completed.
+func (w *Watch) Completed(ctx context.Context, peer, id string) (bool, error) {
+	c := w.h.main()
+	c.mu.Lock()
+	p := c.peers[peer]
+	c.mu.Unlock()
+	task, err := p.entry.client.GetTask(ctx, &a2a.GetTaskRequest{ID: a2a.TaskID(id)})
+	return err == nil && task.Status.State == a2a.TaskStateCompleted, err
+}
+
 // Scopes are the grant scopes the conversations of the made agent peer ran
 // under, which its kit tells them apart by.
 func (w *Watch) Scopes(peer string) (out []string) {

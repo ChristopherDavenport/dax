@@ -886,9 +886,9 @@ type Env interface {
 	// without the session. A task that no function names is left running at the close,
 	// for a resumed session to find again (agenttool.TaskResumer), unless its tool is one
 	// of an extension's Tools and runs in this process. One that ends with the session is
-	// cancelled as the session closes, waited for, and on the record as it ended, before
-	// the functions of OnClose run; the resumed session is told of it only where it
-	// completed all the same. ends is called only as the session closes, before the
+	// cancelled as the session closes, and is on the record as it ended. The functions of
+	// OnClose run after that, or, where it has not ended within seconds, while it still
+	// may. The resumed session is told of it only where it completed all the same. ends is called only as the session closes, before the
 	// task is cancelled, for more than one task at once and more than once for one, and
 	// every function registered is asked.
 	EndsWithSession(ends func(agentturn.KeptTask) bool)

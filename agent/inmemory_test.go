@@ -20,9 +20,12 @@ import (
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agenttool/mcpclient"
+	"github.com/ChristopherDavenport/agenttool/mcpserver"
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	dtasks "github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -344,6 +347,67 @@ func TestACommandThatExitsAsTheSessionClosesHasItsOwnEnd(t *testing.T) {
 	must(t, err)
 	if late := lateOutput(r); !strings.Contains(late, "exited 0") || !strings.HasSuffix(late, "it-finished") {
 		t.Errorf("the resumed session's late result = %q, want the command's", late)
+	}
+}
+
+// A task of an MCP server's of the user's goes on when the session closes, also where the
+// server's name for its tool is that of a tool served in this process: it is not
+// cancelled, and its record is left open for a resumed session.
+func TestTheCloseLeavesAnMCPServersTask(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "ci", Version: "test"}, nil)
+	_, err := mcpserver.AddTasks(srv, mcpserver.TasksOptions{})
+	must(t, err)
+	must(t, mcpserver.AddTools(srv, agenttool.NewFunc("background", "Run.", nil, func(ctx context.Context, _ agenttool.Call) (agenttool.Result, error) {
+		return agenttool.RunAsTask(ctx, agenttool.Text("running"), func(ctx context.Context) (agenttool.Result, error) {
+			<-ctx.Done()
+			return agenttool.Result{}, ctx.Err()
+		})
+	})))
+	var cancels atomic.Int32
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == mcpclient.TasksCancelMethod {
+				cancels.Add(1)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	must(t, err)
+	t.Cleanup(func() { ss.Close() })
+
+	o := options(t, &scripted{calls: [][2]string{{"mcp__ci__background", `{}`}}})
+	s, err := New(ctx, o)
+	must(t, err)
+	defer s.Close()
+	tr, opts, err := s.mcpConnect(ctx, "ci", mcpDial(func(context.Context) (mcp.Transport, error) { return ct, nil }), false)
+	must(t, err)
+	_, err = s.Kit.AddMCPTransport(ctx, tr, opts...)
+	must(t, err)
+	_, err = promptOn(ctx, s, "start it", nil)
+	must(t, err)
+	if tasks := s.Agent().Tasks(); len(tasks) != 1 {
+		t.Fatalf("tasks = %v, want the server's: %q", tasks, outputs(s))
+	}
+	id := s.ID()
+	must(t, s.Close())
+	if n := cancels.Load(); n != 0 {
+		t.Errorf("the server got %d cancels, want none", n)
+	}
+	var phases []string
+	for _, e := range record(t, o, id) {
+		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agenttool.BackgroundNS {
+			var bg agenttool.Background
+			must(t, json.Unmarshal(c.Data, &bg))
+			phases = append(phases, bg.Phase)
+		}
+	}
+	if !slices.Equal(phases, []string{agenttool.BackgroundStarted}) {
+		t.Errorf("the task's records are %q, want its start alone", phases)
 	}
 }
 
