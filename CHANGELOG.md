@@ -36,6 +36,8 @@ versions may break flags and the config file.
 - Changed: the public API of `extension`: `Env` gains `AgentDefault`, `NewAgent` and `UnmeteredModel`, the session's model past its token and cost limits, and loses `SubagentTools`, `AgentsMD`, `ChildBeforeTurn` and `ChildBeforeModelCall`. `Extension` gains `Agent` and loses `SubagentTools` and `TaskWords`: a tool says what its task is about with agenttool's `ContextWithTaskAbout`. `SharedTask` gains `Args`, and `NamedTask` is new, for a task other tools know by ids of their own. `PolicyHooks` gains `Observe`, told of every verdict of the policy's.
 - Changed: the public API of `ext/agents`: it gains `Options.Define`, `Made` and `Having`, and loses `Options.PeerConfig`; `Holding` takes a definition. `ext/shadow` is new, and `toolrender` gains `Tasks`.
 - Dependencies: agentmonitor v0.0.2 is new: the judges, and the record of what they said.
+- Dependencies: agentsession v0.0.49 (from v0.0.48) is session format 0.28, and the readers and writers of sessions move with it: agentturn, its `session` and `front/a2a` v0.0.66 (from v0.0.65), agentkit v0.0.34 (from v0.0.33), agentconsole v0.0.47 (from v0.0.46), agenteval v0.0.22 (from v0.0.21), agentredact and its `secrets` v0.0.9 (from v0.0.8).
+- Dependencies: agenttool, mcpclient and mcpserver v0.0.51 (from v0.0.50), agentpolicy v0.0.23 (from v0.0.22), agentmemory v0.0.16 (from v0.0.15), a2a-mcp v0.0.4 (from v0.0.3), workspace-mcp v0.0.30 (from v0.0.29).
 
 ## v0.0.113 - 2026-12-27
 
