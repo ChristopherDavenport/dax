@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,14 +86,14 @@ func checksFor(settings config.Settings, dir string) (checkMode, error) {
 				return m, err
 			}
 		}
-		derived, skipped := deriveHere(dir, settings.EcosystemChecks)
+		derived, skipped := deriveHere(dir, settings.FollowLinks, settings.EcosystemChecks)
 		for _, n := range skipped {
 			m.PlaceNotes = append(m.PlaceNotes, workspace.Note{Source: workspace.SourceMade, Text: n})
 		}
 		var projectChecks []project.Named
 		if settings.ProjectFile && thisMachinesDirectory(settings) {
 			var notes []string
-			projectChecks, m.ProjectText, notes = projectHere(dir, derived, l)
+			projectChecks, m.ProjectText, notes = projectHere(dir, settings.FollowLinks, derived, l)
 			for _, n := range notes {
 				fmt.Fprintln(agent.LabelledWarnings("dax"), view.Clean(n))
 			}
@@ -200,18 +201,34 @@ func lies(p, d string) bool {
 	return p == d || strings.HasPrefix(p, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))
 }
 
+// filesHere is dir's files as the session's file tools see them, links into the
+// directories of follow followed (follow_links); done closes them.
+func filesHere(dir string, follow []string) (files fs.FS, done func(), err error) {
+	l, err := workspace.NewLocal(dir, nil, followLinks(follow)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return l.FS(), func() { l.Close() }, nil
+}
+
 // deriveHere is the checks the project in dir has by its ecosystem, for the ecosystems
 // enabled ("all" for every shipped one): found from the marker files by reading
 // directory entries within the library's bounds, running nothing. A directory with no
-// project, or one it cannot read, has none. The notes say which projects get no check
+// project, or one it cannot read, has none. A project behind a link into one of follow
+// is found as one of dir's. The notes say which projects get no check
 // and why, and that the search stopped short.
-func deriveHere(dir string, enabled []string) ([]check.Derived, []string) {
+func deriveHere(dir string, follow, enabled []string) ([]check.Derived, []string) {
 	if len(enabled) == 0 || dir == "" {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	derived, rep, err := check.DiscoverEcosystem(ctx, os.DirFS(dir), check.EcosystemOptions{Enabled: enabled})
+	fsys, done, err := filesHere(dir, follow)
+	if err != nil {
+		return nil, nil
+	}
+	defer done()
+	derived, rep, err := check.DiscoverEcosystem(ctx, fsys, check.EcosystemOptions{Enabled: enabled})
 	if err != nil {
 		return nil, nil
 	}
@@ -227,13 +244,18 @@ func deriveHere(dir string, enabled []string) ([]check.Derived, []string) {
 // ecosystems ship (derived) and the user's own file's (configured, which may be nil), and
 // their text for the place statement. A file the reader refuses contributes nothing and a
 // note says so; nothing is run.
-func projectHere(dir string, derived []check.Derived, configured *boxcheck.Local) (checks []project.Named, texts []workspace.ProjectText, notes []string) {
+func projectHere(dir string, follow []string, derived []check.Derived, configured *boxcheck.Local) (checks []project.Named, texts []workspace.ProjectText, notes []string) {
 	if dir == "" {
 		return nil, nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	files, ns, _ := check.ReadProject(ctx, os.DirFS(dir))
+	fsys, done, err := filesHere(dir, follow)
+	if err != nil {
+		return nil, nil, nil
+	}
+	defer done()
+	files, ns, _ := check.ReadProject(ctx, fsys)
 	notes = append(notes, ns...)
 	var dn, cn []string
 	for _, d := range derived {

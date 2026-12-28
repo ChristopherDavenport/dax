@@ -11,18 +11,17 @@ import (
 // ReadRootOptions is the option that has a workspace.Local over dir
 // offer roots as read roots (workspace.WithReadRoots), keeping only
 // those it can serve: a root that is not an existing directory, or
-// that is dir, above it or inside it, or a follow dir, above one or
-// inside one, is left out with one note through log. NewLocal refuses
-// the rest of what it refuses (a home, a secret directory) by itself.
-// None for none.
-func ReadRootOptions(dir string, roots, follow []string, log func(format string, args ...any)) []workspace.LocalOption {
+// that is dir, above it or inside it, is left out with one note through
+// log. NewLocal refuses the rest of what it refuses (a home, a secret
+// directory) by itself. None for none.
+func ReadRootOptions(dir string, roots []string, log func(format string, args ...any)) []workspace.LocalOption {
 	if len(roots) == 0 {
 		return nil
 	}
 	if log == nil {
 		log = func(string, ...any) {}
 	}
-	taken := spellings(append([]string{dir}, follow...)...)
+	taken := spellings(dir)
 	var keep []string
 	for _, r := range roots {
 		fi, err := os.Stat(r)
@@ -30,7 +29,7 @@ func ReadRootOptions(dir string, roots, follow []string, log func(format string,
 		case err != nil || !fi.IsDir():
 			log("read root %s left out: it is not an existing directory", r)
 		case overlapsAny(spellings(r), taken):
-			log("read root %s left out: it is the workspace or a follow_links dir, above one or inside one", r)
+			log("read root %s left out: it is the workspace, above it or inside it", r)
 		default:
 			keep = append(keep, r)
 		}
