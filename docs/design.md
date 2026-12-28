@@ -968,7 +968,8 @@ in: nothing else asks which it is. What dax adds is what MCP has no part in:
   and names each artifact and that `agent_read` shows it;
 - a task counts among the loop's messages being worked on. A configured agent's
   outlives the session and is found again by its id (`agenttool.TaskResumer`); a
-  made agent's is cancelled at the close, and after a restart is told as lost;
+  made agent's is cancelled at the close (`Env.EndsWithSession`), and is told as
+  lost only where dax ended without one;
 - of a made agent: a workspace that is still open, the commands it left
   running when its work ended in an error, and what `agents` says of its state,
   its events and its contexts.
@@ -998,8 +999,13 @@ which tells the loop a call is made in, and the agent's name
 (`extension.WithAgentName`). What it starts is a task of its
 own agent's; a workspace tool's is on the session's list too
 ([What runs in a workspace](#what-runs-in-a-workspace)). It ends when the
-session closes; a task cut by the close is queued for the resumed
-session's first run through `Env.Deliver`.
+session closes. agentturn is the one writer of how a task of a loop's ended, at
+the close too: the session's names the tasks that end with it to
+`Agent.CloseTasksFunc`, which cancels each, waits, and records the end it
+came to. An answer that came all the same is queued for the resumed session's first
+run, as a late result is; that the close cut a task is told there through
+`Env.Deliver`. An A2A caller's agent lets go of its tasks when its own ends, so the
+close hook ends and records those.
 
 The shipped rules allow the tools, since none does anything the
 policy does not decide again. A message to a configured agent, and a cancel of its task, claims
@@ -1430,7 +1436,7 @@ Work that goes on runs as a task, whose end is its call's late result:
   before it is sent, so that several sent at once cannot all find room.
   `tasks` and `task_cancel` list and stop them. A user's abort of the run
   cancels them, and the session's close ends a made agent's before the
-  record closes (`Env.OnClose`).
+  record closes (`Env.EndsWithSession`).
 - what an agent says to whoever sent it its message, `agent_send` to
   `sender`, is no task and does not go through a2a-mcp: front/a2a's `Tell`
   puts it on the working task as a status message, which the sender reads as
@@ -1444,12 +1450,11 @@ It is read while the task runs and let go when it ends (agenttool RFC
 is its result.
 
 Nothing is kept for a restart: a process or a child ends with the
-session. After a resume the model sees the start's result and no end,
-which its tools' descriptions tell it to expect; `tasks` lists none of
-them. A synthetic "ended: session closed"
-on resume would need the record to say which tool results were
-background starts, which package `agent` cannot read without naming a
-tool, or a job record of its own; neither is built.
+session. The close cancels the tasks of the tools served in this process, waits
+for them, five seconds at most, and records how each ended. After a resume the model sees the
+start's result, and an end only of a command that exited by itself, also one that did
+as the session closed; that a command was cut its tools' descriptions tell it to
+expect, and `tasks` lists none of them.
 
 #### What runs in a workspace
 
@@ -1458,7 +1463,7 @@ started it: it goes on until it is stopped or the session ends, also when
 the agent that started it is closed, cancelled or interrupted. Every
 session's workspace tools are reached over MCP, its own included, so this
 holds in a local session as in a box. agentturn lets go of an MCP server's
-task when its agent closes, and the command runs on, so the
+task when an agent of the session closes, and the command runs on, so the
 session keeps one list of the tasks that calls of workspace tools handed
 back (`agent/shared.go`): the tools that run through the session's
 executor (the extensions' sets and those none claims), not a kit tool's
@@ -1487,8 +1492,9 @@ it (agenttool's mcpserver, for every tool). A gap remains, known: a cancel
 that lands after the server's check and before the client takes the answer
 leaves the process running, not listed, until the session closes. The place
 to close it is mcpclient, where a cancelled call whose response turns out
-to be a task would send `tasks/cancel`. Nor does the session's
-close: the executor or the place ends what runs in it. An abort of a run
+to be a task would send `tasks/cancel`. The session's close stops the main
+agent's own where the tools are served in this process; for the rest the executor or
+the place ends what runs in it. An abort of a run
 still cancels the tasks that run's own calls handed back (agentturn). An A2A
 caller's work is stopped at `PeerRecord.Attach`'s
 detach, the one point every host of a caller passes, where front/a2a lets

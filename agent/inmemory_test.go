@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -262,51 +264,86 @@ func TestAResumeAfterAKillRecordsTheCommandLostAndLeavesItRunning(t *testing.T) 
 	}
 }
 
-// The close writes the end of a task only where the record still has the
-// task open, so one that ended as the session closed has its end once.
-func TestTheCloseEndsOnlyTheTasksTheRecordHasOpen(t *testing.T) {
+// gatedStore calls opened, when it is set, before it opens a session.
+type gatedStore struct {
+	*agentsession.MemoryStore
+	opened atomic.Pointer[func()]
+}
+
+func (st *gatedStore) Open(ctx context.Context, id string) (*agentsession.Session, error) {
+	if fn := st.opened.Load(); fn != nil {
+		(*fn)()
+	}
+	return st.MemoryStore.Open(ctx, id)
+}
+
+// A background command that exits by itself as the session closes, before the close
+// has cancelled it, has its own end on the record, once, and the resumed session's first
+// request holds its output.
+func TestACommandThatExitsAsTheSessionClosesHasItsOwnEnd(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"sleep 300"}`}}})
+	const command = "while [ ! -e go ]; do sleep 0.01; done; echo it-finished"
+	o := options(t, &scripted{calls: [][2]string{{"background", `{"action":"start","command":"` + command + `"}`}}})
+	store := &gatedStore{MemoryStore: agentsession.NewMemoryStore()}
+	o.Store = store
+	// The command exits as the close asks what ends with the session, or as anything
+	// reads the record at the close.
+	var task agenttool.Task
+	exits := sync.OnceFunc(func() {
+		write(t, filepath.Join(o.Dir, "go"), "")
+		<-task.Done()
+	})
+	o.Extensions = append(o.Extensions, extension.Extension{Name: "as-it-closes", Kit: func(env extension.Env) ([]agentkit.Option, error) {
+		if e, ok := env.(interface {
+			EndsWithSession(func(agentturn.KeptTask) bool)
+		}); ok {
+			e.EndsWithSession(func(agentturn.KeptTask) bool { exits(); return false })
+		}
+		return nil, nil
+	}})
 	s, err := New(ctx, o)
 	must(t, err)
 	defer s.Close()
 	_, err = promptOn(ctx, s, "start it", nil)
 	must(t, err)
-	var kept []agentturn.KeptTask
-	for callID, task := range s.Agent().Tasks() {
-		kept = append(kept, agentturn.KeptTask{CallID: callID, Tool: "background", TaskID: task.ID()})
+	tasks := s.Agent().Tasks()
+	if len(tasks) != 1 {
+		t.Fatalf("tasks = %v, want the command's", tasks)
 	}
-	if len(kept) != 1 {
-		t.Fatalf("tasks = %+v, want the command's", kept)
+	for _, task = range tasks {
 	}
-	ended := func(entries []agentsession.Entry) (n int) {
-		for _, e := range entries {
-			c, ok := e.(*agentsession.CustomEntry)
-			if !ok || c.NS != agenttool.BackgroundNS {
-				continue
-			}
-			var bg agenttool.Background
-			must(t, json.Unmarshal(c.Data, &bg))
-			if bg.Phase == agenttool.BackgroundEnded {
-				n++
-			}
-		}
-		return n
-	}
-	s.endServedTasks(ctx, kept)
-	if n := ended(sessionEntries(t, s)); n != 1 {
-		t.Fatalf("an open task's ended records = %d, want one", n)
-	}
-	s.endServedTasks(ctx, kept)
-	if n := ended(sessionEntries(t, s)); n != 1 {
-		t.Errorf("an ended task's ended records = %d, want still one", n)
-	}
-	id := s.ID()
+	store.opened.Store(&exits)
 	must(t, s.Close())
-	if n := ended(record(t, o, id)); n != 1 {
-		t.Errorf("after the close, ended records = %d, want one", n)
+	store.opened.Store(nil)
+
+	recorded, err := store.Open(ctx, s.ID())
+	must(t, err)
+	var ends []string
+	for _, e := range recorded.Entries() {
+		c, ok := e.(*agentsession.CustomEntry)
+		if !ok || c.NS != agenttool.BackgroundNS {
+			continue
+		}
+		var bg agenttool.Background
+		must(t, json.Unmarshal(c.Data, &bg))
+		if bg.Phase == agenttool.BackgroundEnded {
+			ends = append(ends, bg.Reason)
+		}
+	}
+	if !slices.Equal(ends, []string{"completed"}) {
+		t.Errorf("the ends on the record are %q, want completed once", ends)
+	}
+
+	o.Streamer = &scripted{}
+	r, err := Resume(ctx, o, s.ID())
+	must(t, err)
+	defer r.Close()
+	_, err = promptOn(ctx, r, "go on", nil)
+	must(t, err)
+	if late := lateOutput(r); !strings.Contains(late, "exited 0") || !strings.HasSuffix(late, "it-finished") {
+		t.Errorf("the resumed session's late result = %q, want the command's", late)
 	}
 }
 

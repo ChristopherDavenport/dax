@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: an agent dax made that answered just as you closed the session lost its answer: the record said that the close had cancelled its task, or nothing, and the resumed session told the model that it was cut or lost. The answer is on the record now, and the resumed session's model has it.
+- Fixed: a background command that ended by itself just as you closed the session was recorded as cancelled by the close. It has its own end now, once, and the resumed session's model has its output.
+- Changed: closing a session with a background command running waits for the command's end, five seconds at most, before it writes that end, which takes up to half a second longer.
+- Changed: the public API of `extension`: `Env` gains `EndsWithSession`, by which an extension says which tasks of the main agent's end with the session.
+
 ## v0.0.114 - 2026-12-28
 
 - Changed: sessions are written in format 0.28, and an earlier dax refuses a session this one has written to, with an error that names the format. Close every dax that still runs before you use this one, and update dax on each machine that shares the session store.

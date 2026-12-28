@@ -1,11 +1,12 @@
 package a2a
 
 // A created peer ends with the session
-// that created it. The extension's close hook (extension.Env.OnClose)
-// refuses new peers and messages, cancels each task at a created peer
-// and every run going, and waits, bounded, for them to end, so
-// their ends are in the conversations' sessions before the record
-// closes. It is dax serve's way with its A2A callers' runs (the root
+// that created it. The session cancels each task at one that the main agent waits on, and
+// the agent, agentturn's, records how it ended (extension.Env.EndsWithSession,
+// hub.endsWithSession), as the agents made here do with the work they gave others
+// (hub.endsWith). The extension's close hook (extension.Env.OnClose) then ends every run
+// still going and waits, bounded, so that the conversations' sessions have their ends
+// before the record closes. It is dax serve's way with its A2A callers' runs (the root
 // package's a2aPeers.recorderFor and close): a stop context every run's
 // context is tied to, and a count of the runs going.
 
@@ -45,14 +46,15 @@ type ending struct {
 	end  context.CancelFunc
 
 	endMu sync.Mutex
-	// closing says the session is closing: no peer is created, no
-	// message sent and no run started.
-	closing bool
+	// closing says the session is closing: no peer is created and no
+	// message sent. over says that no run is started any more either: until then
+	// the cancel of a task may need one, to settle the calls that waited for an answer.
+	closing, over bool
 	// runs counts the peers' runs going, each from its record to its
 	// release.
 	runs sync.WaitGroup
-	// mirrors are the loops' tasks at their agents while they run, and sending
-	// counts, by loop, the messages being sent that have none yet (room).
+	// mirrors are the loops' tasks at their agents until their loops see them end, and
+	// sending counts, by loop, the messages being sent that have none yet (room).
 	mirrors map[*mirror]struct{}
 	sending map[string]int
 	// given is, by loop, the work it had given agents that was still going when its
@@ -91,6 +93,9 @@ type mirror struct {
 	told  int
 	// cut says the task was cancelled as its loop's own ended (outlived).
 	cut bool
+	// over says that the agent's work is over, and atClose that the task ends with the
+	// session, whose close cancels it (endsWithSession).
+	over, atClose bool
 }
 
 // errClosed is what a call gets once the session is closing.
@@ -112,7 +117,7 @@ func (c *hub) ended() error {
 func (c *hub) run() (release func(), err error) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
-	if c.closing {
+	if c.over {
 		return nil, errClosed
 	}
 	c.runs.Add(1)
@@ -147,7 +152,9 @@ func (c *peerSet) room() error {
 		count(loop, k)
 	}
 	for m := range c.mirrors {
-		count(m.loop, 1)
+		if !m.over {
+			count(m.loop, 1)
+		}
 	}
 	most := c.env.MaxSubagents()
 	// Divided, so a very large max_subagents does not overflow.
@@ -193,11 +200,22 @@ func (c *hub) unsentLocked(loop string) {
 	}
 }
 
-// forget forgets m, which ended.
+// rested notes that the work of m is over: it counts no more. Its loop may not see the
+// end yet.
+func (c *hub) rested(m *mirror) {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	m.over = true
+}
+
+// forget forgets m, whose loop has seen its end, but for one that the session's close
+// ended, which close still tells of.
 func (c *hub) forget(m *mirror) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
-	delete(c.mirrors, m)
+	if !m.atClose {
+		delete(c.mirrors, m)
+	}
 }
 
 // mirrored are the mirrors still running.
@@ -206,9 +224,31 @@ func (c *hub) mirrored() []*mirror {
 	defer c.endMu.Unlock()
 	out := make([]*mirror, 0, len(c.mirrors))
 	for m := range c.mirrors {
-		out = append(out, m)
+		if !m.over {
+			out = append(out, m)
+		}
 	}
 	return out
+}
+
+// endsWithSession says whether k, a task of the main agent's, ends with the session
+// (extension.Env.EndsWithSession): work at an agent dax made does, whoever began it, and
+// work at one the user configured goes on there. It is asked before the first of those is
+// cancelled, and from then on the session is closing. One not found has just ended.
+func (c *hub) endsWithSession(k agentturn.KeptTask) bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	c.closing = true
+	if k.Tool != AgentSendTool {
+		return false
+	}
+	for m := range c.mirrors {
+		if m.loop == "" && m.task.ID() == k.TaskID {
+			m.atClose = !m.kept
+			return m.atClose
+		}
+	}
+	return true
 }
 
 // endsWith says whether k, still going as the task of the agent that has it ends, is
@@ -216,10 +256,9 @@ func (c *hub) mirrored() []*mirror {
 // answer nobody will read. An agent the user configured is not ours to stop because
 // the one that gave it work failed; what a cancel stops there is endLoop's. The
 // task is looked up and its id not read, since a made agent may have made one by the
-// name of a configured one it does not reach. One not found has just ended. The
-// session's close ends itself what ends with it.
+// name of a configured one it does not reach. One not found has just ended.
 func (c *hub) endsWith(k agentturn.KeptTask) bool {
-	if k.Tool != AgentSendTool || c.ended() != nil {
+	if k.Tool != AgentSendTool {
 		return false
 	}
 	for _, m := range c.mirrored() {
@@ -311,16 +350,15 @@ func (c *hub) tellGiven(loops ...string) string {
 	return strings.Join(says, " ")
 }
 
-// close is the session's close hook. The session has closed its agent's
-// tasks by now (agentturn's CloseTasks), which lets go of a mirrored
-// task without ending it, as a task of another owner's that may outlive
-// the process: a created peer's cannot, so its end is this hook's to
-// make and to record. Each mirrored task is cancelled, which sends the
-// peer tasks/cancel as task_cancel does; every run still going is cut by
-// the stop context; and when the peer's task has ended the mirror's
-// ended record is written beside the agent_send call that started it,
-// "cancelled: session closed", so a resumed session reads it as ended
-// and not as lost.
+// close is the session's close hook. The session has ended the main agent's tasks by
+// now, and recorded how each did (endsWithSession); the cancel of one has the agent that
+// worked on it end the work it had given others the same way (endsWith). What is left is
+// an A2A caller's, whose own agent has let go of it: it is cancelled here, and its end
+// written beside the agent_send call that started it, so that a resumed session does not
+// read it as lost. Then every run still going is cut by the stop context, and waited for.
+//
+// A task of the main agent's that the close ended is told to the resumed session
+// (tellClosed); one that completed all the same has its answer queued by the session.
 //
 // Nothing of a configured agent's is cancelled: its task goes on there, and one
 // that waits on a question or an approval is left waiting, until a resumed
@@ -328,15 +366,34 @@ func (c *hub) tellGiven(loops ...string) string {
 func (c *hub) close() {
 	c.endMu.Lock()
 	c.closing = true
+	var main, callers, nested []*mirror
+	for m := range c.mirrors {
+		switch {
+		case m.atClose:
+			main = append(main, m)
+		case m.kept || m.over:
+		case callerRoot(m.loop):
+			callers = append(callers, m)
+		default:
+			nested = append(nested, m)
+		}
+	}
 	c.endMu.Unlock()
-	// A task that outlives the session is its peer's: the session let go
-	// of it without ending it, and a resumed session finds it again.
-	mirrors := slices.DeleteFunc(c.mirrored(), func(m *mirror) bool { return m.kept })
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
-	for _, m := range mirrors {
+	for _, m := range callers {
 		_ = m.task.Cancel(ctx)
 	}
+	// Before the runs are cut: a task whose agent's run is cut ends for that and not
+	// for the session's close.
+	settled, stop := context.WithTimeout(ctx, closeWait/2)
+	for _, m := range nested {
+		c.awaited(settled, m)
+	}
+	stop()
+	c.endMu.Lock()
+	c.over = true
+	c.endMu.Unlock()
 	c.setsMu.Lock()
 	sets := slices.Collect(maps.Values(c.sets))
 	c.setsMu.Unlock()
@@ -354,16 +411,18 @@ func (c *hub) close() {
 	case <-ctx.Done():
 		c.env.Log("agents made here: runs still going %v after the session's close asked them to end", closeWait)
 	}
-	for _, m := range mirrors {
-		select {
-		case <-m.task.Done():
-		case <-ctx.Done():
-			c.env.Log("agent %s: the task %s in the context %s had not ended when the session closed", m.agent, m.task.ID(), m.context)
+	for _, m := range callers {
+		if !c.awaited(ctx, m) {
+			continue
 		}
-		if err := agenttool.BackgroundEnd(m.rec, agenttool.BackgroundKindTask, m.task.ID(), "cancelled: "+agentturn.CancelReasonSessionClosed); err != nil {
+		if err := agenttool.BackgroundEnd(m.rec, agenttool.BackgroundKindTask, m.task.ID(), endedAs(m.task)); err != nil {
 			c.env.Log("agent %s: recording the end of the task %s: %v", m.agent, m.task.ID(), err)
 		}
-		c.tellClosed(m)
+	}
+	for _, m := range main {
+		if c.awaited(ctx, m) && endedAs(m.task) != string(agenttool.TaskCompleted) {
+			c.tellClosed(m)
+		}
 	}
 	// The runs over, so their aborts have reached the agents, and the ends of
 	// what was cancelled heard, for which the link is needed: the loops' ways to
@@ -371,6 +430,31 @@ func (c *hub) close() {
 	for _, set := range sets {
 		set.closeAgents()
 	}
+}
+
+// awaited waits for the end of m until ctx's, and says whether it came. One that did not
+// has no end on the record, and a resumed session is told that it is lost.
+func (c *hub) awaited(ctx context.Context, m *mirror) bool {
+	select {
+	case <-m.task.Done():
+		return true
+	case <-ctx.Done():
+		c.env.Log("agent %s: the task %s in the context %s had not ended when the session closed", m.agent, m.task.ID(), m.context)
+		return false
+	}
+}
+
+// endedAs is how t, which is over, ended, as its ended record says it: one that is
+// cancelled was by the session's close.
+func endedAs(t agenttool.Task) string {
+	st, err := t.State(context.Background())
+	switch {
+	case err != nil:
+		return string(agenttool.TaskFailed)
+	case st.Status == agenttool.TaskCancelled:
+		return string(st.Status) + ": " + agentturn.CancelReasonSessionClosed
+	}
+	return string(st.Status)
 }
 
 // closeExecutors ends the agents that the peers of sets have parked for
@@ -397,18 +481,13 @@ func closeExecutors(ctx context.Context, sets []*peerSet) error {
 }
 
 // tellClosed queues, for the resumed session's first run, that the task
-// m ended when the session closed: the ended record says so, and no
-// late result is delivered at a close (agentturn's CloseTasks), so the
+// m ended when the session closed: the ended record says so, and the close tells
+// nobody of a task it cancelled (agentturn's CloseTasksFunc), so the
 // model's transcript would still say an answer will follow. The session
 // takes a delivery until its close hooks have run, and writes it on the
 // record as a queued input, which a resumed session's next run takes
 // first (extension.Env.Deliver).
 func (c *hub) tellClosed(m *mirror) {
-	if m.loop != "" {
-		// A nested loop's task is its peer's own, whose session is closing
-		// with this one: env.Deliver reaches the main record alone.
-		return
-	}
 	// The header is outside the markers: the call's ID is a model's, so it is
 	// quoted, and cut so that the header's own cut keeps what it says.
 	header := fmt.Sprintf("The task of the agent %s in the context %s (call %s) ended when the session closed, and its answer was not delivered. The context is kept: go on with it by %s.",
@@ -447,12 +526,13 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if !p.serves(contextID) {
 		return nil, nil, errNotServed
 	}
-	if err := p.c.ended(); err != nil {
-		return nil, nil, err
-	}
 	release, err := p.c.run()
 	if err != nil {
 		return nil, nil, err
+	}
+	if p.c.loopCtx.Err() != nil {
+		release()
+		return nil, nil, errLoopEnded
 	}
 	// The run holds the context of the call that sent its message, which
 	// its questions go to, and counts as its loop's work.

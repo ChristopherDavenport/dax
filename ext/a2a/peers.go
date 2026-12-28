@@ -806,9 +806,8 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 	// sent it its message (peers_loops.go, asking).
 	cfg.ToolElicitor, cfg.AskTaskQuestions = c.asking, cfg.Tasks
 	// The recorder's Redeliver writes into the ROOT session whatever context it is
-	// given, and the one late result it would queue for a peer (a task
-	// ended without a run) is never produced here, since front/a2a keeps
-	// an aborted run's tasks and closes them with the A2A task.
+	// given. What it would queue for a peer is the answer of work the peer had given
+	// that completes as the peer's own task ends: it stays with the peer's agent.
 	cfg.RedeliverLate = nil
 	// The consent is from the verdicts of the peer's own calls
 	// (Env.ChildPolicy): what an agent it sends to says while its task works
