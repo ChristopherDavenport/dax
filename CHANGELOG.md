@@ -11,6 +11,7 @@ versions may break flags and the config file.
 - Fixed: a background command that ended by itself just as you closed the session was recorded as cancelled by the close. It has its own end now, once, and the resumed session's model has its output.
 - Changed: closing a session with a background command running waits for the command's end, five seconds at most, before it writes that end, which takes up to half a second longer.
 - Changed: the public API of `extension`: `Env` gains `EndsWithSession`, by which an extension says which tasks of the main agent's end with the session.
+- Dependencies: agentturn v0.0.67, whose agent records how a task ended as the session closed and queues its result for the resumed session.
 
 ## v0.0.114 - 2026-12-28
 
