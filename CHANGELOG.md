@@ -5,6 +5,10 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Security: a rule that names an MCP server alone, `mcp__gh`, matched nothing and nothing said so: under a `deny` the server's tools were not refused, and under an `ask` with `"fallback": "allow"` they ran unasked. It is now a rule for the server's every tool, as `mcp__gh__*` is. An `allow` of that form, which did nothing before, now lets the server's tools run unasked.
+
 ## v0.0.116 - 2026-12-28
 
 - Added: a directory of symbolic links to some of your clones is one workspace, with no second checkout. `glob` and `grep` from above a link into a `follow_links` directory search behind it, and the language servers and checks of the projects there are offered, all under the link's name. A `go.work` beside the links holds for them. See *A session over several clones* in the README.

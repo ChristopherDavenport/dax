@@ -246,6 +246,9 @@ func Build(s Settings) (agentpolicy.Policy, error) {
 		if set.Deny, err = parse("deny", l.rules.Deny); err != nil {
 			return agentpolicy.Policy{}, err
 		}
+		for _, rules := range [][]agentpolicy.Rule{set.Allow, set.Ask, set.Deny} {
+			wholeServers(rules)
+		}
 		if l.src.Trusted {
 			// Allowing a path is meant: an allow rule with a specifier
 			// for a tool an extension lifts for cancels that
@@ -310,6 +313,21 @@ func owned(sh Shipped, r agentpolicy.Rule) error {
 		}
 	}
 	return fmt.Errorf("%q is not one of the extension's tools", r.Tool)
+}
+
+// wholeServers makes each rule that names an MCP server, mcp__S, the
+// server glob mcp__S__*, in place: agentpolicy leaves that reading of the
+// reference's form to the host (its RFC 0001, Tool-name globs). No tool is
+// named mcp__S, so without it the rule would match nothing, and a deny would
+// let the server's tools run. A rule with a specifier is left as it is, for
+// the engine to refuse.
+func wholeServers(rules []agentpolicy.Rule) {
+	for i, r := range rules {
+		glob := agentpolicy.Rule{Tool: r.Tool + "__*"}
+		if r.Spec == "" && glob.ServerGlob() {
+			rules[i].Tool = glob.Tool
+		}
+	}
 }
 
 // ruleText is a rule as it was written.
