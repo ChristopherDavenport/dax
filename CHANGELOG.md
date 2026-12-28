@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.116 - 2026-12-28
 
 - Added: a directory of symbolic links to some of your clones is one workspace, with no second checkout. `glob` and `grep` from above a link into a `follow_links` directory search behind it, and the language servers and checks of the projects there are offered, all under the link's name. A `go.work` beside the links holds for them. See *A session over several clones* in the README.
 - Changed: a directory may be in both `follow_links` and `allowed.read_roots`, which left it out of the read roots before. By its own path it is read and never written; only through a link in the project is it written.
