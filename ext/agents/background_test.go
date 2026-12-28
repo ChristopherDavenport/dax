@@ -184,6 +184,17 @@ func idle(s *agent.Session) bool {
 	return !st.Running && st.Steering+st.FollowUps == 0
 }
 
+// settled waits until each task's end is recorded and its late result is taken,
+// or left queued: task_output says a task was cancelled before either.
+func settled(t *testing.T, s *agent.Session) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatalf("waiting for the tasks to settle: %v", err)
+	}
+}
+
 // startedTask is the id of the one task the session has, as tasks lists it.
 func startedTask(t *testing.T, s *agent.Session) string {
 	t.Helper()
@@ -407,6 +418,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 				l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
 				return strings.Contains(l, "  cancelled")
 			})
+			settled(t, s)
 		}, "cancelled: aborted"},
 		// The session's close cancels the task, waits for the peer's run,
 		// and the record says why.
@@ -482,7 +494,12 @@ func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 	waitFor(t, "the child to be working", func() bool { live, _ := m.childrenLive(); return live == 1 })
 	id := startedTask(t, s)
 	s.Abort()
-	waitFor(t, "the run to end", func() bool { return idle(s) })
+	// Not idle: the late result can be queued before the run is over, and it
+	// stays queued.
+	settled(t, s)
+	if st := s.State(); st.Running || st.Steering != 1 {
+		t.Fatalf("after the abort: running %v, %d queued; want no run and the cancellation queued", st.Running, st.Steering)
+	}
 	waitFor(t, "the task cancelled", func() bool {
 		l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
 		return strings.Contains(l, "  cancelled")
