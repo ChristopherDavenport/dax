@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.114 - 2026-12-28
 
 - Changed: sessions are written in format 0.28, and an earlier dax refuses a session this one has written to, with an error that names the format. Close every dax that still runs before you use this one, and update dax on each machine that shares the session store.
 - Changed: Ctrl-X lists all that runs, agents and background work together. An agent's row says what it was asked, how long it has gone and what it is at: that it waits for your answer (these come first), the call it makes, that it is quiet, or what it said last. Enter on an agent that waits goes to its question, on background work to its call. The agents that rest are under a heading of their own.
