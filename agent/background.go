@@ -91,37 +91,44 @@ func (s *Session) keepTask(callID string, c taskCall) {
 	s.taskCalls[callID] = c
 }
 
-// keepResumed keeps c for the call callID, whose task the agent was just
-// told to take up again, when the agent holds the task: a lost one leaves
-// nothing. Until it is kept a note tells the task from the conversation,
-// with no time (openTasks); no lock is held over the resume, which runs a
-// tool and may ask a server.
-func (s *Session) keepResumed(callID string, c taskCall) {
-	t, ok := s.ag.Tasks()[callID]
-	// A lost task may still be among the agent's for a moment, ended.
-	if !ok || t.ID() != c.id || taskEnded(t) {
-		return
+// takeUp has the kit settle, on a resume, what the dax before left open in the
+// session (agentkit.Control.TakeUp), and keeps what the record says of the
+// calls whose tasks go on.
+func (s *Session) takeUp(ctx context.Context) {
+	// Its answers for the calls the stop cut off are dropped: giving them to
+	// Resume would run the agent before the person spoke. The next prompt opens
+	// with an output for each such call instead.
+	if _, err := s.ctl.TakeUp(ctx); err != nil {
+		s.opts.log("taking up what the session left open: %v", err)
 	}
-	c.task = t
-	// The list learns it too, as it would have from the call.
-	s.shared.add(context.Background(), c.shared(callID))
-	s.noteMu.Lock()
-	defer s.noteMu.Unlock()
-	s.keepTask(callID, c)
+	sess := s.Kit.Session()
+	path := sess.Path(sess.Leaf())
+	for callID, t := range s.ag.Tasks() {
+		// A lost task may still be among the agent's for a moment, ended.
+		if taskEnded(t) {
+			continue
+		}
+		c := recordedTaskCall(path, callID, t.ID())
+		c.task = t
+		// The list learns it too, as it would have from the call.
+		s.shared.add(ctx, c.shared(callID))
+		s.noteMu.Lock()
+		s.keepTask(callID, c)
+		s.noteMu.Unlock()
+	}
 }
 
 // recordedTaskCall is what the entries of a resumed session's path say of
-// the task taskID of the call callID, of the tool tool: the call's
-// arguments, from its function_call item, and when the task started, from
-// the call's first started agenttool.Background record of it (a resumed
-// task writes another).
-func recordedTaskCall(path []agentsession.Entry, callID, tool, taskID string) taskCall {
-	c := taskCall{id: taskID, tool: tool}
+// the task taskID of the call callID: the call's tool and arguments, from its
+// function_call item, and when the task started, from the call's first started
+// agenttool.Background record of it (a resumed task writes another).
+func recordedTaskCall(path []agentsession.Entry, callID, taskID string) taskCall {
+	c := taskCall{id: taskID, tool: "?"}
 	for _, e := range path {
 		switch e := e.(type) {
 		case *agentsession.ItemEntry:
 			if call, ok := e.Item.(*openresponses.FunctionCall); ok && call.CallID == callID {
-				c.args = json.RawMessage(call.Arguments)
+				c.tool, c.args = call.Name, json.RawMessage(call.Arguments)
 			}
 		case *agentsession.CustomEntry:
 			var bg agenttool.Background

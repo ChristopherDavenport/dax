@@ -1605,7 +1605,7 @@ asks a task its state, which for a remote one is a call over the network.
 On a resume it reads them off the record, for each task the agent takes
 up again: the arguments from the call's `function_call` item and the time
 from its started `agenttool.Background` record
-(`agent/lostbackground.go`). A task no hook saw, a call cut as it
+(`Session.takeUp`). A task no hook saw, a call cut as it
 returned, is told from the conversation, with no time.
 
 The note is hidden rather than marked with provenance because it is the
@@ -1693,8 +1693,8 @@ under the source's id, and read from the key the poll loop before kept
 (`server|type|hash`) until a cursor is saved under the new one. A
 cursor is saved only once a run has taken its event, and a poll that
 found nothing keeps its position, so a restart neither skips an event
-nor loses one. On resume, dax's lost-work sweep and
-`session.EndLostSources` end what the process before left open, before
+nor loses one. On resume, agentkit's
+`Control.TakeUp` takes up or ends what the process before left open, before
 any server is watched. `session: "dedicated"`, the events in a
 session record of their own that a view attaches to, is defined but not
 served: it would need a second session hosted in the process with its

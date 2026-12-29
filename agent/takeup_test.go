@@ -98,56 +98,9 @@ func TestAResumeEndsTheBackgroundWorkItsRecordLeftRunning(t *testing.T) {
 		if len(recs) != 4 {
 			t.Fatalf("after the resume: %+v under %q", recs, calls)
 		}
-		if e := recs[3]; e.Phase != agenttool.BackgroundEnded || e.Kind != "job" || e.ID != "lost" || e.Reason != lostReason || calls[3] != lostCall {
+		if e := recs[3]; e.Phase != agenttool.BackgroundEnded || e.Kind != "job" || e.ID != "lost" || e.Reason != "lost: the session restarted" || calls[3] != lostCall {
 			t.Errorf("the lost work's ended record = %+v under %q, want under %q", e, calls[3], lostCall)
 		}
-	}
-}
-
-// openBackground pairs each started record with an ended one of the
-// same call, kind and id, and gives the rest once, in the order they
-// started.
-func TestOpenBackgroundIsTheWorkNeverEnded(t *testing.T) {
-	t.Parallel()
-	entry := func(call, phase, kind, id string) agentsession.Entry {
-		data, _ := json.Marshal(agenttool.Background{Phase: phase, Kind: kind, ID: id})
-		return &agentsession.CustomEntry{NS: agenttool.BackgroundNS, Data: data, CallID: call}
-	}
-	for _, tc := range []struct {
-		name    string
-		entries []agentsession.Entry
-		want    []lostWork
-	}{
-		{"none", nil, nil},
-		{"ended", []agentsession.Entry{entry("c1", "started", "process", "1"), entry("c1", "ended", "process", "1")}, nil},
-		{"left running", []agentsession.Entry{
-			entry("c1", "started", "process", "1"),
-			entry("c2", "started", "agent", "task-1"),
-			entry("c1", "ended", "process", "1"),
-			entry("c3", "started", "process", "2"),
-		}, []lostWork{{"c2", "agent", "task-1"}, {"c3", "process", "2"}}},
-		{"another call's end ends nothing", []agentsession.Entry{
-			entry("c1", "started", "process", "1"),
-			entry("c2", "ended", "process", "1"),
-		}, []lostWork{{"c1", "process", "1"}}},
-		{"started again after it ended", []agentsession.Entry{
-			entry("c1", "started", "process", "1"),
-			entry("c1", "ended", "process", "1"),
-			entry("c1", "started", "process", "1"),
-		}, []lostWork{{"c1", "process", "1"}}},
-		{"other records", []agentsession.Entry{&agentsession.CustomEntry{NS: "other", Data: json.RawMessage(`{"phase":"started"}`)}}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := openBackground(tc.entries)
-			if len(got) != len(tc.want) {
-				t.Fatalf("open = %+v, want %+v", got, tc.want)
-			}
-			for i := range got {
-				if got[i] != tc.want[i] {
-					t.Errorf("open[%d] = %+v, want %+v", i, got[i], tc.want[i])
-				}
-			}
-		})
 	}
 }
 
@@ -260,7 +213,7 @@ func TestAResumeEndsTheWorkOpenOnABranchLeft(t *testing.T) {
 	if len(recs) != 2 {
 		t.Fatalf("records %+v under %q, want the started one and its end", recs, calls)
 	}
-	if e := recs[1]; e.Phase != agenttool.BackgroundEnded || e.ID != "left" || e.Reason != lostReason || calls[1] != call {
+	if e := recs[1]; e.Phase != agenttool.BackgroundEnded || e.ID != "left" || e.Reason != "lost: the session restarted" || calls[1] != call {
 		t.Errorf("the ended record = %+v under %q, want lost under %q", e, calls[1], call)
 	}
 }

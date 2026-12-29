@@ -8,7 +8,7 @@ require (
 	github.com/ChristopherDavenport/agentconsole v0.0.48
 	github.com/ChristopherDavenport/agentecosystem v0.0.12
 	github.com/ChristopherDavenport/agenteval v0.0.23
-	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229082008-0c81abc61cca
+	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229093927-9991b41c5b2e
 	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b
 	github.com/ChristopherDavenport/agentmonitor v0.0.3
 	github.com/ChristopherDavenport/agentpolicy v0.0.25
@@ -17,12 +17,12 @@ require (
 	github.com/ChristopherDavenport/agentsession v0.0.50
 	github.com/ChristopherDavenport/agentskill v0.0.15
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.53-0.20261229084250-8f0eb8962944
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.53-0.20261229084250-8f0eb8962944
-	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.53-0.20261229084250-8f0eb8962944
-	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229083918-b32d1624c239
-	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229083918-b32d1624c239
-	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229083918-b32d1624c239
+	github.com/ChristopherDavenport/agenttool v0.0.53-0.20261229092625-baa2eaf7cf7a
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.53-0.20261229092625-baa2eaf7cf7a
+	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.53-0.20261229092625-baa2eaf7cf7a
+	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229094231-fc69772d94fd
+	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229094231-fc69772d94fd
+	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229094231-fc69772d94fd
 	github.com/ChristopherDavenport/agentworkspace v0.0.34
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.34
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.34

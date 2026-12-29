@@ -1959,8 +1959,9 @@ func (s *Session) resumed(id string) error {
 	}
 	// The loaded tools of offered servers the session no longer has.
 	s.missingTools(context.Background())
-	// Background work its calls started ended with the dax that ran it.
-	s.endLostBackground(context.Background())
+	// What its calls left going is taken up or ended: after the grants, since
+	// a task's end may start a run, and before the servers are watched again.
+	s.takeUp(context.Background())
 	return nil
 }
 

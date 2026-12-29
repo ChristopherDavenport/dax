@@ -36,6 +36,7 @@ versions may break flags and the config file.
 - Changed: the language tools but `language_server` are among the tools that only look, which `agent_create` names for an investigation.
 - Changed: `extension.Extension` has `Build`, a `toolset.Builder` for an extension whose tools are a library's whole set, and `Serves`, which says whether it has tools of its own to run. `ext/language` uses it in place of `Tools`, and its `Rules` ask only about a server not named.
 - Dependencies: workspace-mcp v0.0.36, whose language set is version 2: a box image's `workspace-mcp` must be the same release.
+- Dependencies: agentkit with `Control.TakeUp`, which takes up the tasks a session left open and ends its other background work as it resumes. dax did this itself; what it does is as before.
 
 ## v0.0.119 - 2026-12-29
 
