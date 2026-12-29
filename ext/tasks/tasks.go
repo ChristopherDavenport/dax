@@ -219,8 +219,12 @@ func (r *registry) add(caller, call, tool string, args json.RawMessage, t agentt
 	if r.byID == nil {
 		r.byID = map[string]*entry{}
 	}
-	if _, ok := r.byID[t.ID()]; ok {
-		return
+	if had, ok := r.byID[t.ID()]; ok {
+		if sameTask(had.task, t) || !had.ended() {
+			return
+		}
+		// The ID is another task's now, whose owner uses it again.
+		r.all = slices.DeleteFunc(r.all, func(e *entry) bool { return e == had })
 	}
 	e := &entry{id: t.ID(), call: call, tool: tool, args: args, started: time.Now(), task: t, caller: caller}
 	r.all = append(r.all, e)

@@ -248,7 +248,14 @@ the question and its reason are today's, a call now denied is no question,
 "yes, always" is offered again, and the call runs with a stamp of this
 process, since the one on the record holds only in the process that made it.
 Nothing runs and no model is called by opening. When no question is left,
-the next prompt releases the calls and steers that run.
+the next prompt goes past the calls that still wait: none of them runs
+because somebody typed something else. The model reads the prompt once, with
+an output for each call: the refusal, for one the rules deny, and for one
+they allow that it did not run and may be called again. That is
+agentkit's `Control.Prompt`; dax answers the calls itself where one was cut
+off or is a removed tool's. A run that ends waiting on held calls alone is
+another matter: the turn is the same, nobody typed anything, and it goes on
+with them (`releaseAlone`).
 
 In one process nothing reads the calls again at the switch itself. The
 question stays as it was asked, so a trip into plan mode and back keeps it.

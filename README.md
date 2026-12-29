@@ -3210,7 +3210,9 @@ A call that was started before it was held says it may have run. A
 session that stopped with a call held for approval opens with it on the
 panel, and a prompt waits until it is answered. The question is then the
 one your rules ask today. A call they now deny is not shown: your next
-prompt goes through, and the model reads that the call was refused. The same
+prompt goes through, and the model reads that the call was refused. A call
+that waited beside it does not run on that prompt either: the model reads
+that it did not run and may call it again. The same
 goes for a plan that waited, unless you resume with `--mode plan`: outside
 plan mode there is nothing to approve. If the rules change while a question
 is open, by a mode switch say, your answer is held to the new ones: a call

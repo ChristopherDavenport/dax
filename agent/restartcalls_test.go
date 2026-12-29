@@ -54,7 +54,8 @@ func fileExists(path string) bool {
 }
 
 // leaveWaiting makes the calls base/calls.json holds in one response of a
-// new session, prints its ID and leaves the calls waiting.
+// new session, in the mode base/mode holds, prints its ID and leaves the
+// calls waiting.
 func leaveWaiting(base string) error {
 	data, err := os.ReadFile(filepath.Join(base, "calls.json"))
 	if err != nil {
@@ -64,8 +65,12 @@ func leaveWaiting(base string) error {
 	if err := json.Unmarshal(data, &calls); err != nil {
 		return err
 	}
+	mode, err := os.ReadFile(filepath.Join(base, "mode"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	ctx := context.Background()
-	s, err := New(ctx, waitingOptions(base, &together{calls: calls}, policy.Rules{}, ""))
+	s, err := New(ctx, waitingOptions(base, &together{calls: calls}, policy.Rules{}, string(mode)))
 	if err != nil {
 		return err
 	}
@@ -152,6 +157,10 @@ func TestWaitingCallsAfterARestart(t *testing.T) {
 		calls [][2]string
 		user  policy.Rules
 		mode  string
+		// start is the mode the first process was in, and drive has a
+		// prompt go through Drive, as -p's does.
+		start string
+		drive bool
 		// asked are the calls asked about, and why a part of the first's
 		// question.
 		asked []string
@@ -176,11 +185,16 @@ func TestWaitingCallsAfterARestart(t *testing.T) {
 		{name: "plan mode refuses", calls: [][2]string{read, writeA}, mode: policy.ModePlan,
 			reads: map[string]string{"write": waitedDenied}},
 		{name: "dontAsk refuses", calls: [][2]string{redirect, read}, mode: policy.ModeDontAsk,
-			reads: map[string]string{"bash": waitedDenied, "read": "the notes"}},
+			reads: map[string]string{"bash": waitedDenied, "read": passedOverOutput}},
+		{name: "a held write nobody is asked about", calls: [][2]string{writeA, redirect}, start: policy.ModeAcceptEdits, mode: policy.ModeAcceptEdits,
+			user: policy.Rules{Deny: []string{"bash"}}, reads: map[string]string{"bash": waitedDenied, "write": passedOverOutput}},
+		{name: "a held write nobody is asked about, driven", calls: [][2]string{writeA, redirect}, start: policy.ModeAcceptEdits, mode: policy.ModeAcceptEdits, drive: true,
+			user: policy.Rules{Deny: []string{"bash"}}, reads: map[string]string{"bash": waitedDenied, "write": passedOverOutput}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			base := waitingBase(t)
+			write(t, filepath.Join(base, "mode"), tc.start)
 			id := stoppedWaiting(t, base, tc.calls)
 			model := &oldTaskSeen{}
 			s, err := Resume(t.Context(), waitingOptions(base, model, tc.user, tc.mode), id)
@@ -203,7 +217,13 @@ func TestWaitingCallsAfterARestart(t *testing.T) {
 			}
 			if len(asked) == 0 {
 				// Nobody is left to ask, so a prompt goes through.
-				if end, err := s.Prompt(t.Context(), openresponses.UserText("and now?")); err != nil || end.Reason != agentturn.ReasonDone {
+				end, err := (*agentturn.RunEnd)(nil), error(nil)
+				if text := openresponses.UserText("and now?"); tc.drive {
+					end, err = Drive(t.Context(), s, Rules{}, text)
+				} else {
+					end, err = s.Prompt(t.Context(), text)
+				}
+				if err != nil || end.Reason != agentturn.ReasonDone {
 					t.Fatalf("prompt: %+v, %v; want done", end, err)
 				}
 				said := 0
@@ -212,8 +232,8 @@ func TestWaitingCallsAfterARestart(t *testing.T) {
 						said++
 					}
 				}
-				if said != 1 {
-					t.Errorf("the model reads the prompt %d times, want once", said)
+				if said != 1 || len(model.inputs) != 1 {
+					t.Errorf("the model reads the prompt %d times in %d requests, want once in one", said, len(model.inputs))
 				}
 			} else {
 				approveAsked(t, s)

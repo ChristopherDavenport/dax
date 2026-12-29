@@ -645,10 +645,10 @@ func (a *acpSession) run(ctx context.Context, blocks []acp.ContentBlock) (acp.Pr
 	}
 	byPerson := agentturn.ContextWithTrigger(ctx, AtEditor)
 	end, err := a.sess.Prompt(byPerson, items...)
-	if errors.Is(err, agent.ErrHeld) {
+	if perms := agent.HeldPermissions(a.sess); errors.Is(err, agent.ErrHeld) && len(perms) > 0 {
 		// Calls held when the session stopped are answered first, and
 		// the prompt steers the run their answers resume.
-		answers, aerr := a.answer(ctx, agent.HeldPermissions(a.sess))
+		answers, aerr := a.answer(ctx, perms)
 		if aerr != nil {
 			return a.stopped(ctx)
 		}

@@ -15,11 +15,12 @@ versions may break flags and the config file.
 - Changed: a commit message given as `$(cat <<'EOF' ...)` is text, so a line of it that starts with `rm` meets no rule for `rm`.
 - Fixed: through an executor over HTTP, the model can list, read, wait for and stop what `background` started. It could only start, and after eight processes no more.
 - Fixed: after a restart, a file tool's call or a command with a redirect that you approved failed with "changed since it was allowed; ask again", and so did a read that waited beside it. They run now.
-- Fixed: the question about a call that waited through a restart gives today's reason. A call your rules now deny is not asked about, so your next prompt goes through and the model reads the refusal, where the prompt was refused until you had answered.
+- Fixed: the question about a call that waited through a restart gives today's reason. A call your rules now deny is not asked about, so your next prompt goes through and the model reads the refusal, where the prompt was refused until you had answered. A call that only waited beside it does not run because you typed something else: the model reads that it did not run and may call it again.
 - Fixed: "yes, always" is offered again for a call that waited through a restart.
 - Fixed: a plan that waited through a restart was still put to you in a session resumed outside plan mode, where approving it did nothing. Resume with `--mode plan` to approve it.
 - Changed: a PreToolUse hook of yours is asked again, as a resumed session opens, about each call that still waits for your answer. In one run of dax it is still asked once for a call.
-- Changed: a task that a tool of an extension's `Tools` hands back keeps its own ID in the session, where the server gave it a fresh one that the tool's text did not name. An extension gives each such task an ID of its own.
+- Changed: a task that a tool of an extension's `Tools` hands back keeps its own ID in the session, where the server gave it a fresh one that the tool's text did not name.
+- Fixed: two running tasks with one ID were one in the session's list, so one of them could not be read or stopped. The later one gets a fresh ID, which the model is told. By that ID it is not found again after a restart, and the model is told it was lost.
 - Dependencies: agentpolicy v0.0.24 (from v0.0.23), which decides a waiting call again when the rules have changed, and agentkit v0.0.35 (from v0.0.34), which does so for a resumed session.
 - Dependencies: workspace-mcp v0.0.33 (from v0.0.31), which reads a bash line with `mvdan.cc/sh/v3` v3.15.0, new here, and whose v0.0.32 gave `background` its other actions where no call is a task.
 

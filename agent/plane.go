@@ -47,11 +47,12 @@ var ErrHeld = errors.New("calls held for approval when the session stopped wait 
 //     ahead of its items, with what is known of them (cut off and may
 //     have run; never reached its tool), in the same model call, and
 //     refuses with ErrHeld while calls a stopped session held for
-//     approval wait on a person;
-//   - Prompt and Resume release, with no answers, the calls a run
-//     ended waiting on that the engine held beside a call it asked no
-//     one about (one it refused, one it could not evaluate), which no
-//     front has a question for;
+//     approval wait on a person. Held calls that wait on nobody it goes
+//     past: they do not run, and the model reads so with the prompt;
+//   - Prompt and Resume release, with no answers, the calls the run they
+//     started ended waiting on that the engine held beside a call it
+//     asked no one about (one it refused, one it could not evaluate),
+//     which no front has a question for;
 //   - Resume answers a pending call no one waits on (one an abort cut
 //     off) the same way, beside the answers it is given;
 //   - a tool's question, a request for information, is put to no front,
@@ -105,33 +106,27 @@ func (s *Session) RunContext(ctx context.Context) context.Context { return s.ctl
 // Prompt implements agentturn.Control, answering the calls an abort or
 // a restart left unanswered first and refusing with ErrHeld while held
 // calls wait on a person (HeldPermissions). Held calls that wait on no
-// one are released, the prompt steering their run, and so is a run
-// that ends waiting on them alone (releaseAlone).
+// one, as after a restart under rules that deny the call that was asked
+// about, do not run because somebody typed something else: the model reads
+// with the prompt that they did not run, and why. A run that ends waiting
+// on held calls alone is the same turn, and goes on (releaseAlone).
 func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*agentturn.RunEnd, error) {
 	s.heard(ctx)
-	if slices.ContainsFunc(s.ag.State().Pending, held) {
-		if len(HeldPermissions(s)) > 0 {
-			return nil, ErrHeld
-		}
-		// The held calls wait on nobody: the engine held them beside a
-		// call it asked no one about (one it refused, one whose
-		// evaluation failed), so no answer will come. They are released,
-		// and the prompt steers that run.
-		if len(items) > 0 {
-			if err := s.Queue(ctx, agentturn.QueueSteer, items...); err != nil {
-				return nil, err
-			}
-		}
-		return s.Resume(ctx)
+	pending := s.ag.State().Pending
+	if len(HeldPermissions(s)) > 0 {
+		return nil, ErrHeld
 	}
 	// The model a mode switch asked for (plan_model), then the
 	// extensions' BeforePrompt hooks, the person being here.
 	s.modelBeforeRun()
 	s.promptHooks(ctx)
-	pending := s.ag.State().Pending
 	outs := make([]openresponses.Item, 0, len(pending)+len(items)+1)
-	for _, p := range pending {
-		outs = append(outs, answerOf(p))
+	// The kit answers held calls (agentkit.Control.Prompt), but not beside
+	// one that was cut off, and it would ask about a removed tool's.
+	if slices.ContainsFunc(pending, func(p agentturn.PendingCall) bool { return !held(p) || s.retired(p.Call.Name) }) {
+		for _, p := range pending {
+			outs = append(outs, s.passed(p))
+		}
 	}
 	outs = append(outs, items...)
 	// The background note goes last, so the cached prefix holds.
@@ -140,10 +135,29 @@ func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*age
 		outs = append(outs, note)
 	}
 	end, err := s.ctl.Prompt(ctx, outs...)
+	if errors.Is(err, agentturn.ErrInputRequired) && len(HeldPermissions(s)) > 0 {
+		// The kit read the held calls again, and the rules of now ask
+		// about one.
+		return nil, ErrHeld
+	}
 	if err == nil || end != nil {
 		told()
 	}
 	return s.releaseAlone(ctx, end, err)
+}
+
+// passed is the output for a pending call the conversation goes past.
+func (s *Session) passed(p agentturn.PendingCall) *openresponses.FunctionCallOutput {
+	switch {
+	case !held(p):
+		return answerOf(p)
+	case s.retired(p.Call.Name):
+		// A held call of a removed tool waits on nobody (HeldPermissions):
+		// the model is told what it is told of any unknown tool, in
+		// agentturn's words.
+		return openresponses.MarkError(openresponses.NewFunctionCallOutput(p.Call.CallID, "Error: "+unknownTool(p.Call.Name)))
+	}
+	return openresponses.NewFunctionCallOutput(p.Call.CallID, passedOverOutput)
 }
 
 // Resume implements agentturn.Control: the answers go through the
@@ -159,10 +173,10 @@ func (s *Session) Resume(ctx context.Context, answers ...agentturn.Answer) (*age
 // held calls alone: the engine held each beside a sibling it asked no
 // one about, one it refused or could not evaluate, so Permissions lists
 // nothing, no front has a question to show, and without a release the
-// session would refuse every prompt with ErrHeld. The kit's engine
-// releases them (agentkit.Control.Resume), as it would beside an
-// answered ask. It stops once a run ends otherwise, waits on a person,
-// or leaves the same calls pending.
+// turn would stop there. The kit's engine releases them
+// (agentkit.Control.Resume), as it would beside an answered ask. It stops
+// once a run ends otherwise, waits on a person, or leaves the same calls
+// pending. Calls a restart left are not end's: Prompt goes past those.
 func (s *Session) releaseAlone(ctx context.Context, end *agentturn.RunEnd, err error) (*agentturn.RunEnd, error) {
 	for err == nil && heldAlone(end) && len(s.Permissions(end)) == 0 {
 		before := pendingIDs(end)
@@ -199,16 +213,8 @@ func (s *Session) resume(ctx context.Context, answers ...agentturn.Answer) (*age
 	s.modelBeforeRun()
 	s.actModel(answers)
 	for _, p := range s.ag.State().Pending {
-		switch {
-		case given[p.Call.CallID]:
-		case !held(p):
-			answers = append(answers, agentturn.Output(answerOf(p)))
-		case s.retired(p.Call.Name):
-			// A held call of a removed tool waits on nobody
-			// (HeldPermissions): the model is told what it is told of any
-			// unknown tool, in agentturn's words.
-			out := openresponses.MarkError(openresponses.NewFunctionCallOutput(p.Call.CallID, "Error: "+unknownTool(p.Call.Name)))
-			answers = append(answers, agentturn.Output(out))
+		if !given[p.Call.CallID] && (!held(p) || s.retired(p.Call.Name)) {
+			answers = append(answers, agentturn.Output(s.passed(p)))
 		}
 	}
 	return s.ctl.Resume(ctx, answers...)
@@ -717,7 +723,8 @@ func AnswerQuestions(ctx context.Context, c agentturn.Control, r Rules) (stop fu
 // agentturn's control contract, so it drives a session in this process
 // or one behind a wire alike. Calls a stopped session held for
 // approval are put to r.Permit first, and items go in as a steer of the
-// run that answers them.
+// run that answers them. With none left to ask about, items are a prompt,
+// which goes past the calls held (Session.Prompt).
 func Drive(ctx context.Context, c agentturn.Control, r Rules, items ...openresponses.Item) (*agentturn.RunEnd, error) {
 	defer AnswerQuestions(ctx, c, r)()
 	permit := func(call *openresponses.FunctionCall, reason string) agentturn.Answer {
@@ -770,11 +777,12 @@ func Drive(ctx context.Context, c agentturn.Control, r Rules, items ...openrespo
 	pinTasks(c, items)
 	var end *agentturn.RunEnd
 	var err error
-	if pending := c.State().Pending; slices.ContainsFunc(pending, held) {
+	perms := HeldPermissions(c)
+	if len(perms) > 0 || len(items) == 0 && slices.ContainsFunc(c.State().Pending, held) {
 		// Only the calls that wait on a person are put to r.Permit; the
 		// ones held beside them are released by the answers.
 		var answers []agentturn.Answer
-		for _, p := range HeldPermissions(c) {
+		for _, p := range perms {
 			answers = append(answers, permit(p.Call, p.Reason))
 		}
 		if len(items) > 0 {

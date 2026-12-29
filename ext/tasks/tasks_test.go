@@ -426,3 +426,30 @@ func TestCancelSaysWhenTheTaskHasNotEnded(t *testing.T) {
 		t.Errorf("got %s after %v", got, time.Since(start))
 	}
 }
+
+// ending is work that ends when done is closed.
+type ending struct {
+	work
+	done chan struct{}
+}
+
+func (e ending) Done() <-chan struct{} { return e.done }
+
+// An owner may use an ID again once its task has ended: the ID is then the
+// new task's in the list, which shows it once.
+func TestAnIDUsedAgainIsTheNewTasks(t *testing.T) {
+	r := &registry{}
+	done := make(chan struct{})
+	first := ending{working("same", "first", ""), done}
+	handBack(r, "c1", "job", first)
+	second := working("same", "second", "")
+	handBack(r, "c2", "job", second)
+	if e, err := r.find(t.Context(), "same"); err != nil || e.call != "c1" {
+		t.Fatalf("same is %+v, %v while the first runs, want the first", e, err)
+	}
+	close(done)
+	handBack(r, "c2", "job", second)
+	if e, err := r.find(t.Context(), "same"); err != nil || e.call != "c2" || len(r.all) != 1 {
+		t.Errorf("same is %+v, %v of %d tasks, want the second alone", e, err, len(r.all))
+	}
+}

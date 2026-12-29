@@ -73,6 +73,7 @@ const (
 	unknownOutput    = "Error: an earlier run left this call unanswered; whether it ran is not recorded."
 	neverRanOutput   = "Error: this call was cut off before it reached its tool; it did not run."
 	unansweredOutput = "Error: this call needed approval and nobody was there to give it, so it did not run. " + policy.NoWorkAround
+	passedOverOutput = "The call was held and did not run, and the conversation went on. Call it again if it is still needed."
 	heldOutput       = "Error: this call was waiting for approval when the session stopped, and may have run before it was held; it will not run again."
 )
 
@@ -773,7 +774,9 @@ type Session struct {
 	// shared is the one list of the tasks of workspace tools, whichever
 	// agent's call made them (shared.go).
 	shared sharedList
-	told   string
+	// taskIDs keeps each running task under an ID of its own (taskids.go).
+	taskIDs taskIDs
+	told    string
 
 	ag     *agentturn.Agent  // the one agent
 	ctl    *agentkit.Control // the kit's control of it, which the session's own delegates to
@@ -1618,6 +1621,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// asked of the person as a call's is (elicit).
 	cfg.AskTaskQuestions = cfg.Tasks
 	s.ag = agentturn.New(cfg, seed...)
+	s.taskIDs.more = s.ag.Tasks
 	// A fold keeps the record's unclaimed prompts too: an older
 	// record's typed lines, -p's prompt.
 	s.claimUnclaimed()
