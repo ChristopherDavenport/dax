@@ -12,10 +12,10 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // The model is told what it has in motion in a background note: one
@@ -146,7 +146,7 @@ func recordedTaskCall(path []agentsession.Entry, callID, taskID string) taskCall
 // openTask is one open task as the note tells it.
 type openTask struct {
 	callID, id, tool string
-	// work is what it is about, as foreign.Work writes it.
+	// work is what it is about, as tasktools.Work writes it.
 	work    string
 	started time.Time
 	// agent is the name of the agent that started it, "" for the main
@@ -187,7 +187,7 @@ func (s *Session) openTasks() []openTask {
 	s.noteMu.Unlock()
 	out := make([]openTask, 0, len(tasks))
 	for callID, c := range kept {
-		out = append(out, openTask{callID: callID, id: c.id, tool: c.tool, work: foreign.Work(tasks[callID], c.tool, c.args), started: c.started})
+		out = append(out, openTask{callID: callID, id: c.id, tool: c.tool, work: tasktools.Work(tasks[callID], c.tool, c.args), started: c.started})
 	}
 	// A task whose hand-back no hook saw, a call cut as it returned: the
 	// conversation holds its call, and nothing says when it started.
@@ -203,7 +203,7 @@ func (s *Session) openTasks() []openTask {
 			if call := calls[callID]; call != nil {
 				o.tool, args = call.Name, json.RawMessage(call.Arguments)
 			}
-			o.work = foreign.Work(tasks[callID], o.tool, args)
+			o.work = tasktools.Work(tasks[callID], o.tool, args)
 			out = append(out, o)
 		}
 	}
@@ -214,7 +214,7 @@ func (s *Session) openTasks() []openTask {
 		if t.agent == "" || taskEnded(t.task) {
 			continue
 		}
-		out = append(out, openTask{callID: t.call, id: t.task.ID(), tool: t.tool, work: foreign.Work(t.task, t.tool, t.args), started: t.started, agent: t.agent})
+		out = append(out, openTask{callID: t.call, id: t.task.ID(), tool: t.tool, work: tasktools.Work(t.task, t.tool, t.args), started: t.started, agent: t.agent})
 	}
 	slices.SortFunc(out, func(a, b openTask) int {
 		if a.started.IsZero() != b.started.IsZero() {
@@ -319,10 +319,10 @@ func taskKey(tasks []openTask) string {
 
 // backgroundText is the note for tasks: the head line, then one line
 // each, the short id of dax-tasks' list, which task_cancel takes, what the
-// task is about (foreign.Work), the clock time it started, left out when
+// task is about (tasktools.Work), the clock time it started, left out when
 // not known, and the agent that started it, when the main agent did not.
 // A task's ID and an agent's name may be another's text, so each is written
-// by foreign.ID: quoted unless plain, and cut when very long.
+// by tasktools.ID: quoted unless plain, and cut when very long.
 func backgroundText(tasks []openTask) string {
 	var b strings.Builder
 	b.WriteString(noteHead)
@@ -331,12 +331,12 @@ func backgroundText(tasks []openTask) string {
 		ids[i] = t.id
 	}
 	for _, t := range tasks {
-		fmt.Fprintf(&b, "\n- %s %s", foreign.ID(foreign.Short(t.id, ids)), t.work)
+		fmt.Fprintf(&b, "\n- %s %s", tasktools.ID(tasktools.Short(t.id, ids)), t.work)
 		if !t.started.IsZero() {
 			fmt.Fprintf(&b, " since %s", t.started.Local().Format("15:04:05"))
 		}
 		if t.agent != "" {
-			fmt.Fprintf(&b, " (started by the agent %s)", foreign.ID(t.agent))
+			fmt.Fprintf(&b, " (started by the agent %s)", tasktools.ID(t.agent))
 		}
 	}
 	return b.String()

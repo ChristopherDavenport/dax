@@ -1,48 +1,12 @@
-// Package foreign writes what a remote agent or server chooses, a task's ID,
-// its status or what it says it is about, into a text the model reads outside
-// any markers.
+// Package foreign cuts and quotes what a remote agent or server chose for a text
+// the model reads outside any markers. A task's ID, status and what it is about are
+// written by agentturn's tools/tasks.
 package foreign
 
 import (
-	"regexp"
 	"strconv"
-	"strings"
 	"unicode/utf8"
-
-	"github.com/ChristopherDavenport/agenttool"
 )
-
-// IDBytes is the most of an ID that is shown. No real ID is as long, so
-// none is cut; one that is still names its task, as a prefix of it
-// (ext/tasks' find).
-const IDBytes = 256
-
-var safe = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
-
-// ID is an ID, or a tool's name, cut to IDBytes: as it is when it is of
-// letters, digits and . _ : - alone, which every ID dax makes is, and
-// quoted otherwise.
-func ID(id string) string {
-	id = Cut(id, IDBytes)
-	if safe.MatchString(id) {
-		return id
-	}
-	return strconv.Quote(id)
-}
-
-// statusBytes is the most of a status that is quoted, its quotes and
-// escapes counted.
-const statusBytes = 34
-
-// Status is a task's status: one agenttool knows as it is, and any other,
-// which is a server's own string, on one line and quoted.
-func Status(s agenttool.TaskStatus) string {
-	switch s {
-	case agenttool.TaskWorking, agenttool.TaskInputRequired, agenttool.TaskCompleted, agenttool.TaskFailed, agenttool.TaskCancelled:
-		return string(s)
-	}
-	return Quote(strings.Join(strings.Fields(string(s)), " "), statusBytes)
-}
 
 // Quote is s quoted, cut at a character until it takes at most n bytes, n
 // being at least 2.

@@ -6,8 +6,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentconsole/view"
 	"github.com/ChristopherDavenport/agentsession"
-
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
+	"github.com/ChristopherDavenport/agentturn/tools/tasks"
 )
 
 // dax-a2a's tools drawn from what the record holds. ext/a2a
@@ -48,7 +47,7 @@ func TestTheAgentToolsDrawWhatTheRecordHolds(t *testing.T) {
 			head: "worker", body: []string{"the agent worker is working: wait for it, or close it with drop_work"}},
 		{name: "agent_send whose work goes on",
 			call: ended(agentSendTool, `{"agent":"reviewer","input":"Review these.\nAll.","files":["main.go","docs/a.png"],"context":"peer_reviewer_c1"}`,
-				"agent \"reviewer\"; task \"7c1d\" working; context \"peer_reviewer_c1\"\nThe answer follows when the task ends or waits.\n"+taskguide.Started("The work of agent_send", `"reviewer/7c1d/X"`)),
+				"agent \"reviewer\"; task \"7c1d\" working; context \"peer_reviewer_c1\"\nThe answer follows when the task ends or waits.\n"+tasks.Started("The work of agent_send", `"reviewer/7c1d/X"`)),
 			head: "reviewer: Review these. + 2 files", body: []string{`↗ running as task "7c1d"`}},
 		{name: "agent_send into a working task",
 			call: ended(agentSendTool, `{"agent":"reviewer","input":"Also check tests.","task":"7c1d"}`,

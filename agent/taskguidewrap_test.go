@@ -8,18 +8,17 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agenttool"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
-
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // TestTheTaskGuideTellsTheModelOfATaskItWasNotTold checks the wrap
-// appends the task id and taskguide's guidance to a result that hands
+// appends the task id and the task tools' guidance to a result that hands
 // back a task and does not name it, after its text or its parts, and
 // leaves every other result, and an error, as they are.
 func TestTheTaskGuideTellsTheModelOfATaskItWasNotTold(t *testing.T) {
 	t.Parallel()
-	guide := taskguide.Started("The work of slow", "t-1")
+	guide := tasktools.Started("The work of slow", "t-1")
 	task := jobTask{id: "t-1", done: make(chan struct{})}
 	withTask := func(r agenttool.Result) agenttool.Result { r.Task = task; return r }
 	parts := func(texts ...string) agenttool.Result {
@@ -88,7 +87,7 @@ func TestTheTaskGuideQuotesARemotesID(t *testing.T) {
 		return got.Output.Text
 	}
 	got := run("under way")
-	if want := "under way\n" + taskguide.Started("The work of slow", strconv.Quote(hostileID)); got != want {
+	if want := "under way\n" + tasktools.Started("The work of slow", strconv.Quote(hostileID)); got != want {
 		t.Errorf("text = %q, want %q", got, want)
 	}
 	if strings.Count(got, "\n") != 1 {
@@ -100,7 +99,7 @@ func TestTheTaskGuideQuotesARemotesID(t *testing.T) {
 	}
 	// A very long ID is cut in the guidance.
 	task.id = strings.Repeat("a", 1000)
-	if got, want := run("under way"), "under way\n"+taskguide.Started("The work of slow", strings.Repeat("a", 256)); got != want {
+	if got, want := run("under way"), "under way\n"+tasktools.Started("The work of slow", strings.Repeat("a", 256)); got != want {
 		t.Errorf("text = %q, want %q", got, want)
 	}
 }

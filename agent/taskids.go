@@ -15,8 +15,7 @@ import (
 	"sync"
 
 	"github.com/ChristopherDavenport/agenttool"
-
-	"github.com/ChristopherDavenport/dax/extension"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 )
 
 // taskIDs are the session's running tasks by the ID each has, over every
@@ -92,9 +91,9 @@ func (t renamedTask) About() string { return agenttool.AboutOf(t.Task) }
 // left running, whatever the ID.
 func (t renamedTask) Ref() json.RawMessage { return agenttool.TaskRefOf(t.Task) }
 
-// Names implements extension.NamedTask.
+// Names implements tasktools.Named.
 func (t renamedTask) Names() string {
-	if n, ok := t.Task.(extension.NamedTask); ok {
+	if n, ok := t.Task.(tasktools.Named); ok {
 		return n.Names()
 	}
 	return ""

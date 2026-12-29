@@ -82,7 +82,8 @@ package's shape.
 - `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` (or a box's host config) turns them on, and in an executor session claimed where served, never failing the session; its rules allow every call but the start of a server the person did not name, which asks (not in a clone box); an A2A caller's stop or rescan asks, and its start ends no other server. In process it is the library's own set (`Extension.Build`).
 - `ext/workspaces` (dax-workspaces): `workspace_create`, `workspaces` and `workspace_close`, over the program's `Maker` and `extension.Env.Workspaces`.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
-  over the agent's open tasks (agenttool RFC 0002).
+  (agentturn's `tools/tasks`) over the tasks each agent may see: its own, a
+  caller's apart, and those others left running in the workspace.
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
   back until `tool_search` loads them (agentkit's `WithToolSearch`
   over `Env.DeferMCP`, `agent/mcpdefer.go`).
@@ -121,7 +122,7 @@ package's shape.
   through the agents dax made.
 - `internal/askedby`: who asks a question for the person: the tool, and the
   agent dax made that runs it.
-- `internal/foreign`: what a remote chooses, a task's ID, its status or what it says it is about, as written in the model's text outside any markers, plain or cut and quoted; and what a line of `tasks` and of the background note says a task is.
+- `internal/foreign`: cuts and quotes what a remote chose for the model's text outside any markers; a task's ID, status and subject are written by `tools/tasks`.
 
 ## Siblings
 

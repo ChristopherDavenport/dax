@@ -43,13 +43,13 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/toolrender"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // Name is the extension's name, and so its rules' source:
@@ -182,8 +182,8 @@ const (
 	// configuredGuide is the guide's when the user configured an agent.
 	configuredGuide = "Agents the user configured are reached with " + AgentSendTool + ", as " + AgentsTool + " lists them.\n"
 	// sendGuide is how any agent is talked to.
-	sendGuide = "- " + AgentSendTool + " returns once the agent has answered or named a task. What it says and makes while it works, and what the task ends or asks with, arrive by themselves and wake you, so do not look for them with " + taskguide.ListTool + " or a message. " +
-		"Go on with what does not need it; when only answers are left, end your turn, with no word that you are waiting. " + taskguide.ListTool + " lists what runs and " + taskguide.CancelTool + " stops one.\n" +
+	sendGuide = "- " + AgentSendTool + " returns once the agent has answered or named a task. What it says and makes while it works, and what the task ends or asks with, arrive by themselves and wake you, so do not look for them with " + tasktools.ListTool + " or a message. " +
+		"Go on with what does not need it; when only answers are left, end your turn, with no word that you are waiting. " + tasktools.ListTool + " lists what runs and " + tasktools.CancelTool + " stops one.\n" +
 		"- context goes on with a conversation a result named, and task answers that task's question or adds to its work. With neither, the agent starts fresh.\n" +
 		"- " + AgentReadTool + " shows a task, and " + AgentCancelTool + " asks the agent to stop one."
 )

@@ -36,6 +36,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
@@ -43,7 +44,6 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // CreateTool establishes a peer and runs nothing.
@@ -524,7 +524,7 @@ func (c *peerSet) Make(ctx context.Context, e a2amcp.Entry, again bool) (*a2amcp
 		c.env.Workspaces().Occupy(d.Workspace, who, p.atWork)
 	}
 	says := fmt.Sprintf("It runs %s with the tools %s. It also has %s, %s and %s for its own background work.",
-		p.has.Model, strings.Join(p.has.Tools, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool)
+		p.has.Model, strings.Join(p.has.Tools, ", "), tasktools.ListTool, tasktools.OutputTool, tasktools.CancelTool)
 	if missing := p.missing(made.Tools); len(d.Tools) > 0 && len(missing) > 0 {
 		says += fmt.Sprintf(" It does not have %s, which is not there now.", strings.Join(missing, ", "))
 	}

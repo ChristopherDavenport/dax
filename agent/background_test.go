@@ -17,11 +17,11 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpserver"
 	"github.com/ChristopherDavenport/agentturn"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/ext/hooks"
-	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // heard is scripted, keeping each request's input. Its calls are set
@@ -95,7 +95,7 @@ func noteLines(note string) []string {
 // jobLine is the note's line for the job id of the board, whose task has
 // the job's id.
 func jobLine(id string) string {
-	return "- " + foreign.ID(foreign.Short(id, nil)) + " " + foreign.Work(aTask(id), "job", json.RawMessage(`{"id":`+jsonString(id)+`}`)) + " since T"
+	return "- " + tasktools.ID(tasktools.Short(id, nil)) + " " + tasktools.Work(aTask(id), "job", json.RawMessage(`{"id":`+jsonString(id)+`}`)) + " since T"
 }
 
 // aTask is a task that says nothing of itself but its id.
@@ -541,10 +541,10 @@ func TestBackgroundText(t *testing.T) {
 	at := time.Date(2026, 12, 5, 14, 3, 9, 0, time.Local)
 	long := "find " + strings.Repeat("x", 200)
 	open := func(id, tool, args string, started time.Time, agent string) openTask {
-		return openTask{id: id, tool: tool, work: foreign.Work(aTask(id), tool, json.RawMessage(args)), started: started, agent: agent}
+		return openTask{id: id, tool: tool, work: tasktools.Work(aTask(id), tool, json.RawMessage(args)), started: started, agent: agent}
 	}
 	says := open("scout/01a2/O5ZAZ5TV", "agent_send", "", at, "bee")
-	says.work = foreign.Work(sayingTask{aTask(says.id), "scout: look\naround"}, says.tool, nil)
+	says.work = tasktools.Work(sayingTask{aTask(says.id), "scout: look\naround"}, says.tool, nil)
 	got := backgroundText([]openTask{
 		says,
 		open("t2", "job", long, time.Time{}, ""),

@@ -1415,7 +1415,7 @@ var osExit = os.Exit
 // closes the session when it returns and would cancel them and drop
 // their late results, and ACP's session/prompt, whose answer ends the
 // turn the editor shows. The model waits for a task by ending its turn
-// (workspace-mcp's tools/taskguide), so the front is what waits. Each late
+// (agentturn's tools/tasks), so the front is what waits. Each late
 // result starts a run of its own, which is followed here, and the last run's
 // end is the one returned. A run that ends asking is put to asked,
 // which answers and resumes it and returns how that ended; with a nil

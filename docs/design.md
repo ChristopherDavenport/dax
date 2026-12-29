@@ -1593,7 +1593,7 @@ itself (agenttool's `TaskAbout`: `background`'s command, the agent and what
 `agent_send` sent it), with no call to its owner; one that does not say, an
 MCP server's of another's or one found again after a restart, is told by its
 tool and the call's arguments as compact JSON. `tasks` writes a task the
-same way (`foreign.Work`).
+same way (`Work` of agentturn's `tools/tasks`).
 
 For the main agent's own tasks the session keeps each call's tool,
 arguments and time as its after-tool hook sees the task handed back, until

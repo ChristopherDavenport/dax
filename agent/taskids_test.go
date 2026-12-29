@@ -11,6 +11,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -180,7 +181,7 @@ func TestATaskKeepsItsIDUnlessARunningTaskHasIt(t *testing.T) {
 			if a, b := agenttool.TaskRefOf(got), agenttool.TaskRefOf(tc.task); string(a) != string(b) {
 				t.Errorf("ref %s, want %s", a, b)
 			}
-			if n, ok := tc.task.(extension.NamedTask); ok && got.(extension.NamedTask).Names() != n.Names() {
+			if n, ok := tc.task.(tasktools.Named); ok && got.(tasktools.Named).Names() != n.Names() {
 				t.Error("the names its owner knows it by are lost")
 			}
 		})

@@ -6,10 +6,8 @@ import (
 	"strings"
 
 	"github.com/ChristopherDavenport/agenttool"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
-
-	"github.com/ChristopherDavenport/dax/internal/foreign"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // withTaskGuide wraps t so that a call whose work goes on as a task
@@ -18,7 +16,7 @@ import (
 // is the server's own text, as "slow_compute is under way", with no task
 // id, and a model given none looks for the task with the task tools.
 // A result that hands back a task and does not already name its id gets
-// taskguide.Started's guidance appended, after any text or parts it
+// tasktools.Started's guidance appended, after any text or parts it
 // has. Any other result, and an error, pass as they are. A nil t is nil.
 func withTaskGuide(t agenttool.Tool) agenttool.Tool {
 	if t == nil {
@@ -36,7 +34,7 @@ func withTaskGuide(t agenttool.Tool) agenttool.Tool {
 		if text := outputText(res.Output); strings.Contains(text, id) || strings.Contains(text, strconv.Quote(id)) {
 			return res, nil
 		}
-		guide := taskguide.Started(what, foreign.ID(id))
+		guide := tasktools.Started(what, tasktools.ID(id))
 		switch {
 		case len(res.Output.Parts) > 0:
 			res.Output.Parts = append(res.Output.Parts, &openresponses.InputText{Text: guide})

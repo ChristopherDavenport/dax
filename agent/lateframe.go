@@ -16,9 +16,8 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
-
-	"github.com/ChristopherDavenport/dax/internal/foreign"
 )
 
 // frameLateResult is agentkit.WithLateResultFrame's function: one header
@@ -59,7 +58,7 @@ func frameLateResult(late agentturn.LateResult) (openresponses.Item, error) {
 		}
 	}
 	// A status agenttool does not know is a server's own string: quoted.
-	status := foreign.Status(st.Status)
+	status := tasktools.Status(st.Status)
 	// A completed task whose result says it is an error (a process that
 	// exited non-zero) is told so, in the words agentturn's and
 	// openresponses' frames use; a work error says "failed" already.

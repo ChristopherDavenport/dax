@@ -58,6 +58,9 @@ versions may break flags and the config file.
 - Removed: the drawings of `task`, `fork`, `explore`, `peer_create`, `peer_close`, `peer_send` and `peers` calls, and of a configured agent's own tool of before v0.0.71. Sessions that hold them open, and those calls are drawn as raw text. Over ACP, a loaded session's `task`, `explore`, `peer_create` and `peer_send` calls are of kind `other`, no longer `think`.
 - Fixed: a rule that "yes, always" saved for a tool that is gone could stop every session of that project from starting. It is left out.
 - Changed: the public API of `toolrender`: `Peers` and `SubAgents` are gone, and `Agents` draws the agent tools.
+- Changed: `extension.NamedTask` is gone; a task whose owner knows it by other ids implements `Named` of agentturn's `tools/tasks`, whose method is the same.
+- Changed: `tasks` counts, of your own tasks that ended, the last 32 it still answers for and not all there were. A task whose start is not known shows how long it runs by its owner's word, and asking for an id that is not there says that the result of one that ended comes by itself. A task that another conversation of the same agent started says so in the list, and one of those that ended stands there and not in the count.
+- Dependencies: a2a-mcp, whose server now has `agent_create` and `agent_close`, and agentturn, whose new `tools/tasks` has the tools `tasks`, `task_output` and `task_cancel`, which were dax's own.
 
 ## v0.0.119 - 2026-12-29
 

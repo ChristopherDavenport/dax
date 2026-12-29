@@ -33,13 +33,12 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
@@ -152,7 +151,7 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 			does += " When an agent sent you the message you are working on, the agent " + SenderPeer + " is that one: what you send it, input alone, reaches it while you go on."
 		}
 		if d.name != AgentsTool && !making {
-			does += " Where you no longer have the result that gave a task's id, " + taskguide.ListTool + " lists what runs and the first line of " + taskguide.OutputTool + " gives the ids for here."
+			does += " Where you no longer have the result that gave a task's id, " + tasktools.ListTool + " lists what runs and the first line of " + tasktools.OutputTool + " gives the ids for here."
 		}
 		if !making {
 			is := agenttool.AnnotationsOf(t)
@@ -610,7 +609,7 @@ func (t *heardTask) Cancel(ctx context.Context) error {
 	return err
 }
 
-// Names implements extension.NamedTask. An id that is not of a2a-mcp's form
+// Names implements tasktools.Named. An id that is not of a2a-mcp's form
 // names no task: an empty one given to agent_send would begin other work.
 func (t *heardTask) Names() string {
 	var ids []string
@@ -815,7 +814,7 @@ func (c *peerSet) tell(m *mirror, u unheard) {
 	}
 	if err != nil {
 		// The inbox is closed for good: its agent has ended.
-		c.env.Log("agent %s: an event of its task %s was not taken: %v", m.agent, foreign.ID(u.d.Task), err)
+		c.env.Log("agent %s: an event of its task %s was not taken: %v", m.agent, tasktools.ID(u.d.Task), err)
 	}
 }
 
