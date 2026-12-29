@@ -46,7 +46,7 @@ func TestTheAgentToolsAreDrawn(t *testing.T) {
 		t.Fatalf("outputs %q", asked)
 	}
 
-	rs := toolrender.Peers()
+	rs := toolrender.Agents()
 	call := func(name, args, out string) view.Call {
 		c := view.Call{Name: name, Args: args, Output: out, State: view.CallEnded}
 		tl, ok := s.Kit.LookupTool(name)

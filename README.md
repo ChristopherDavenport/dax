@@ -376,18 +376,13 @@ kind of thing as any other agent, so dax keeps the one. Either can come
 back: `task` if sessions show agents mostly made for one message and
 costing noticeably more turns or tokens than a task did, `fork` if work
 turns up that a brief cannot carry. Sessions that hold `fork` or `task`
-calls, or `explore` calls from before v0.0.69, still open, resume and
-draw.
+calls, or `explore` calls from before v0.0.69, still open and resume;
+those calls are drawn as raw text.
 
-**A rule written for `fork` or `task`.** No tool has those names now, so
-such a rule matches nothing. As a session starts, dax logs one line for
-each rule of yours, the project's or one "yes, always" saved that names
-`fork`, `task` or `task_model`: for `task_model(X)` write
-`peer_model(X)`; a deny or ask of `fork` or `task` is `agent_create` now;
-an allow of one needs nothing in its place. For a saved one the line
-says what happens now. A rule with a specifier on `fork` or `task`
-itself (`task(...)`) still stops the session from starting, as it did
-before.
+**A rule written for `fork`, `task` or `task_model`** matches nothing, since
+no tool has those names now, and one with a specifier (`task_model(X)`) in
+your config or the project's stops the session from starting. Write
+`agent_create` for the first two and `peer_model(X)` for the third.
 
 A `background` command still running when its call returns is a task too:
 `task_output` reads what it prints while it runs, here, in a box or over
@@ -734,16 +729,16 @@ does not know the answer.
 
 **The names before.** Up to v0.0.112 dax called an agent it made a peer, and
 the tools were `peer_create`, `peer_close`, `peer_send` and `peers`. A rule
-that names one holds for `agent_create`, `agent_close`, `agent_send` or
-`agents`, with its specifier too (`peer_close(peer:drop:*)`), and a resumed
-agent whose tools named one has the new one. A hook's `matcher` does not
-carry over: write the new name there. `agent_send`'s arguments call the
-agent `agent`, and `agent_create`'s call the agents handed on `agents`.
-
-In your config nothing changes. Configured agents are still under the key
-`peers`, since `agents` is another key already (it turns `agent_create` on
-and off), and the rules about agents are still `peer(<name>)`,
+of yours or the project's that names one is an error that gives the name to
+write: `agent_create`, `agent_close`, `agent_send` or `agents`. One that
+"yes, always" saved does nothing, so you are asked again. Write the new name
+in a hook's `matcher` too. The rules about agents are still `peer(<name>)`,
 `peer_files(<name>:<path>)` and `peer_model(<id>)`.
+
+An agent of a resumed session goes on as it was. One that an older dax gave a
+copy of the place to work in, a role for a model (`main`, `subagent`) or a tool
+by its old name is not run: `agents` says so, a message to it is refused with
+the reason, and its session is still readable.
 
 **Files.** `files` of `agent_send` sends up to 10 files the sender's `read`
 reaches in its workspace: text up to 1 MiB each, images up to 5 MiB (1 MiB
@@ -765,7 +760,7 @@ config:
 
 ```json
 {
-  "peers": {
+  "remote_agents": {
     "reviewer": { "url": "https://reviewer.example", "token_env": "REVIEWER_TOKEN" },
     "builder": { "url": "http://localhost:9000" }
   },
@@ -814,13 +809,6 @@ the model in plain words. The card's name never replaces yours.
   of bash, MCP servers and an executor's command, whatever its name,
   and refuses a `pass_env` or `executor.pass_env` that names it; the
   token is never printed, logged or recorded.
-- **A rule written for an earlier dax.** Until v0.0.71 each configured
-  agent was a tool of its own, named by its key, and was allowed by that
-  name (`"allow": ["reviewer"]`). No tool has that name now, so such a
-  rule matches nothing and the agent asks. As a session starts, dax logs
-  one line for each rule, yours, the project's or an allow you kept,
-  that names an agent that way, with the rule to write in its
-  place: `peer(reviewer)`.
 
 Configured agents are yours: a repository's `.dax/config.json` may not
 name one.
@@ -1211,7 +1199,7 @@ names the file and the field.
 | `workspace.ssh_env` | with an `ssh://` `workspace.url` (or `--workspace ssh://`), names of variables of this machine that the local `ssh` is given, credentials included (a `ProxyCommand`'s, a cloud profile), besides `HOME`, `PATH`, `SSH_AUTH_SOCK`, `USER` and the locale. The model's key and an extension's credential may not be one. Refused without an ssh URL; your config only |
 | `servers_workspaces` | `{"github": {"url": "https://gh.example:7781", "token_env": "GH_WS_TOKEN"}}`: more servers workspaces, by name (a DNS label, not `servers`), each as `servers_workspace` with a `token_env` of its own required (a hub's `hub.token_env`); no token, variable, server name, workspace or hub port shared between any two (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). Your file only |
 | `servers_workspace` | `{"url": "http://127.0.0.1:7781", "token_env": "DAX_SERVERS_WORKSPACE_TOKEN"}`, or `{"hub": {...}}` as `workspace.hub`: a second served workspace, beside wherever the tools act (this directory, `workspace`, an executor or a box), whose offered MCP servers the session connects and nothing else (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). The same fields as `workspace`, checked the same way, with their own default variables, `DAX_SERVERS_WORKSPACE_TOKEN` and, for a hub, `DAX_SERVERS_TUNNEL_TOKEN` (no other connection's, nor any other credential's). The session refuses one whose grant is more than `servers`: with `read`, `write` or `exec` its servers' secrets are not safe there. Not the session's own workspace, and two hubs need two ports. Your file only |
-| `peers` | remote A2A agents, by the name the model sends to them with `agent_send`: `{"reviewer": {"url": "https://…", "token_env": "REVIEWER_TOKEN"}}`; a message to one asks unless a rule allows `peer(reviewer)`; see [Configured agents](#configured-agents). Your file only; a token's variable may not be in `pass_env` |
+| `remote_agents` | remote A2A agents, by the name the model sends to them with `agent_send`: `{"reviewer": {"url": "https://…", "token_env": "REVIEWER_TOKEN"}}`; a message to one asks unless a rule allows `peer(reviewer)`; see [Configured agents](#configured-agents). Your file only; a token's variable may not be in `pass_env` |
 | `executor.url` | the `http://` or `https://` URL where `dax execute --listen` serves, in place of `command`; no user, password, query or fragment. Nothing authenticates the session to it yet, so keep it on loopback and tunnel to it. It takes no `pass_env` |
 | `executor.pass_env` | variables, credentials included, that only the command starting the executor is given, by name: `SSH_AUTH_SOCK` for ssh's agent, the token a kubectl credential plugin reads. bash and MCP servers never get them, here or in the sandbox; the model's key may not be one. It may be set without `command`, for a `--executor` given each time |
 | `status` | the terminal client's status line: `{"position": "bottom", "style": "powerline", "segments": ["user", "dir", "git", "model", "context", "cost"], "colors": {"git": "cyan", "context": {"50": "yellow", "80": "red"}}}`; see [The status line](#the-status-line). Your file only |
@@ -1227,7 +1215,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `shadow`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
+`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `shadow`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `remote_agents`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -3698,7 +3686,7 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
 ### Serving other agents: `dax serve --a2a`
 
 `--a2a` serves the session's agent over [A2A](https://a2a-protocol.org)
-as well, so another agent (a dax with this one in its `peers`, or any
+as well, so another agent (a dax with this one in its `remote_agents`, or any
 A2A client) can call it. It is off by default: it lends the agent's
 tools, in this workspace, to whoever holds the A2A token. In this file,
 and in what dax says, a caller from outside is whoever reaches the agent
@@ -3890,11 +3878,11 @@ dax serve --a2a --listen 127.0.0.1:7878
   the same task; with nobody there to answer it waits, or under `-p`,
   where nobody will come, the call is refused and the task goes on.
 
-To call it from another dax, name it in `peers` of that dax's config,
+To call it from another dax, name it in `remote_agents` of that dax's config,
 with the A2A token in a variable:
 
 ```json
-{ "peers": { "builder": { "url": "http://127.0.0.1:7878", "token_env": "BUILDER_TOKEN" } } }
+{ "remote_agents": { "builder": { "url": "http://127.0.0.1:7878", "token_env": "BUILDER_TOKEN" } } }
 ```
 
 ```sh
@@ -4263,7 +4251,7 @@ out), and `WithExtension` adds the program's after them.
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
 | `Agent` | what it gives an agent the session makes, beside its `Tools`: options of that agent's kit, such as dax-memory's store, and which of them the agent has by default, its scopes to read and `memory_search`; a default tool it does not own is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
-| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls, `peer_create` for the `agent_create` that took its place |
+| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls |
 | `Policy` | the allow, ask and deny rules it ships for its tools |
 | `Lifts` | its tools whose asks a user's allow rule with a specifier lifts: `read(.env)` |
 | `HeldTo` | its tools whose calls are held to another extension's tools' ask and deny rules (never their allows), by what the tool's facts claim names: dax-skills holds `skill` to `read` |

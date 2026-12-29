@@ -539,7 +539,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		MemoryDir:          settings.MemoryDir,
 		MemoryBackground:   backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
 		MemoryIndex:        settings.Memory.IndexScopes,
-		Peers:              settings.Peers,
+		RemoteAgents:       settings.RemoteAgents,
 		Hooks:              hookOpts,
 		LanguageServers:    languageServers,
 		LanguageServersMax: languageMax,
@@ -598,9 +598,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// deadline.
 		dialed []abandoner
 	)
-	if names := settings.PeerRelations; len(names) > 0 {
-		fmt.Fprintf(os.Stderr, "peers: relation does nothing any more (%s): interrupting a run cancels what that run sent an agent, and closing the session cancels nothing. Remove it from your config\n", strings.Join(names, ", "))
-	}
 	if settings.Box != nil {
 		hc := boxHC
 		if settings.Box.GuardIgnored {
@@ -1330,7 +1327,7 @@ func loadUser(userPath string) (config.Layer, error) {
 }
 
 // bareLeftOut is what --bare leaves out of the user's own sources: the
-// config (and with it its MCP servers, peers and rules), ~/.dax/AGENTS.md,
+// config (and with it its MCP servers, remote agents and rules), ~/.dax/AGENTS.md,
 // agents_md_global, skills and memory, less those a flag given beside
 // it brings back, each its one source: --config, --agents-md,
 // --agents-md-global, --skills, --memory. The repository's own AGENTS.md

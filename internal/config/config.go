@@ -307,10 +307,10 @@ type Config struct {
 	// messages give it; "servers" is servers_workspace's. The user sets
 	// them; a project cannot.
 	ServersWorkspaces map[string]*Workspace `json:"servers_workspaces,omitempty"`
-	// Peers are remote A2A agents offered to the model as tools, by
-	// the tool's name. The user sets them; a project cannot, since a
-	// peer is an endpoint the session's work and a token are sent to.
-	Peers map[string]Peer `json:"peers,omitempty"`
+	// RemoteAgents are the A2A agents the model may send to, by the name it
+	// sends to. The user sets them; a project cannot, since one is an
+	// endpoint the session's work and a token are sent to.
+	RemoteAgents map[string]RemoteAgent `json:"remote_agents,omitempty"`
 	// Status makes up the terminal client's status line; nil keeps the
 	// client's default line. The user's alone.
 	Status *Status `json:"status,omitempty"`
@@ -414,14 +414,11 @@ func (m *Memory) check() error {
 	return nil
 }
 
-// Peer is one remote A2A agent (dax-a2a).
-type Peer struct {
+// RemoteAgent is one remote A2A agent (dax-a2a).
+type RemoteAgent struct {
 	// URL is the agent's base URL, where its card is: https, or http
 	// to a loopback host.
 	URL string `json:"url"`
-	// Relation does nothing any more, whatever it says: a config that has
-	// it loads, and the session says so once (Settings.PeerRelations).
-	Relation string `json:"relation,omitempty"`
 	// TokenEnv names the environment variable holding the bearer
 	// token sent to the agent; the token itself never goes in a config
 	// file.
@@ -1159,6 +1156,9 @@ func Parse(data []byte, path string, project bool) (Layer, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&l.Config); err != nil {
+		if err.Error() == `json: unknown field "peers"` {
+			err = errors.New("peers is called remote_agents now: rename the key")
+		}
 		return l, fmt.Errorf("config %s: %w", path, err)
 	}
 	if dec.More() {
@@ -1348,7 +1348,7 @@ func (l *Layer) validate() error {
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""}, {"workspace_name", c.WorkspaceName != ""}, {"workspaces", c.Workspaces != nil},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
 			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0}, {"compact", c.Compact != nil},
-			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil}, {"shadow", c.Shadow != nil},
+			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"remote_agents", len(c.RemoteAgents) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil}, {"shadow", c.Shadow != nil},
 		} {
 			if f.set {
 				return fmt.Errorf("%s: a project file may only tighten the policy; put %s in your own config (%s)", f.name, f.name, Path())
@@ -1439,9 +1439,9 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("%s.token_env is required: each servers workspace is sent a token of its own", field)
 		}
 	}
-	for _, name := range sortedKeys(c.Peers) {
-		if err := c.Peers[name].remote(name).Check(); err != nil {
-			return fmt.Errorf("peers: %w", err)
+	for _, name := range sortedKeys(c.RemoteAgents) {
+		if err := c.RemoteAgents[name].remote(name).Check(); err != nil {
+			return fmt.Errorf("remote_agents: %w", err)
 		}
 	}
 	for name, s := range c.MCPServers {
@@ -1520,7 +1520,7 @@ func (l *Layer) validate() error {
 }
 
 // remote is p as dax-a2a takes it.
-func (p Peer) remote(name string) a2a.Remote {
+func (p RemoteAgent) remote(name string) a2a.Remote {
 	return a2a.Remote{Name: name, URL: p.URL, TokenEnv: p.TokenEnv}
 }
 
@@ -2631,11 +2631,8 @@ type Settings struct {
 	// and the session connects its offered servers alone.
 	ServersWorkspace *WorkspaceSettings
 	MCP              []MCP
-	Peers            []a2a.Remote // the user's, sorted by name
-	// PeerRelations are the peers whose entry sets relation, sorted: the
-	// session says once that it does nothing.
-	PeerRelations []string
-	PassEnv       []string
+	RemoteAgents     []a2a.Remote // the user's, sorted by name
+	PassEnv          []string
 	// LanguageServers are the ecosystems whose language servers may start,
 	// as the language package resolves them (sorted, "all" expanded); none
 	// offers no language tools. The user's config and --language-servers
@@ -2735,7 +2732,7 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		Sources:          map[string]string{"provider": "default", "model": "default", "subagent_model": "default", "base_url": "default", "api_key_env": "default", "api_key_command": "default", "api_key_login": "default", "session_header": "default", "client_header": "default", "cache_ttl": "default", "subagent_cache_ttl": "default"},
 	}
 	servers := map[string]MCP{}
-	peers, relations := map[string]a2a.Remote{}, map[string]bool{}
+	remotes := map[string]a2a.Remote{}
 	// model, subagent_model, base_url, api_key_env, api_key_command,
 	// api_key_login, session_header, client_header, cache_ttl and
 	// subagent_cache_ttl belong to the provider in force where they were
@@ -2997,9 +2994,8 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if !l.Project {
 			// Refused in a project's file when it was read; a layer
 			// built some other way adds none either.
-			for n, p := range l.Peers {
-				peers[n] = p.remote(n)
-				relations[n] = p.Relation != ""
+			for n, p := range l.RemoteAgents {
+				remotes[n] = p.remote(n)
 			}
 		}
 		if p := l.Policy; p != nil {
@@ -3263,11 +3259,8 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	for _, n := range sortedKeys(servers) {
 		s.MCP = append(s.MCP, servers[n])
 	}
-	for _, n := range sortedKeys(peers) {
-		s.Peers = append(s.Peers, peers[n])
-		if relations[n] {
-			s.PeerRelations = append(s.PeerRelations, n)
-		}
+	for _, n := range sortedKeys(remotes) {
+		s.RemoteAgents = append(s.RemoteAgents, remotes[n])
 	}
 	if err := s.resolveModels(models, modelSrc, subagentDefault, f); err != nil {
 		return s, err
@@ -3306,12 +3299,12 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 	if err := checkSecretEnv(s); err != nil {
 		return s, err
 	}
-	// A peer's token is the peer's alone: no command, server or
+	// A remote agent's token is that agent's alone: no command, server or
 	// launcher may be handed it.
-	for _, p := range s.Peers {
+	for _, p := range s.RemoteAgents {
 		for _, list := range s.passLists() {
 			if p.TokenEnv != "" && slices.Contains(list.names, p.TokenEnv) {
-				return s, fmt.Errorf("%s: %s holds peer %s's token (token_env), which only that peer is sent; take it out of %s", list.field, p.TokenEnv, p.Name, list.field)
+				return s, fmt.Errorf("%s: %s holds the remote agent %s's token (token_env), which only that agent is sent; take it out of %s", list.field, p.TokenEnv, p.Name, list.field)
 			}
 		}
 	}
@@ -3384,9 +3377,9 @@ func checkConnectionTokens(s Settings) error {
 				return fmt.Errorf("%s: %s is MCP server %s's token_env too; name a variable of the workspace's own", t.field, t.env, m.Name)
 			}
 		}
-		for _, p := range s.Peers {
+		for _, p := range s.RemoteAgents {
 			if p.TokenEnv == t.env {
-				return fmt.Errorf("%s: %s is peer %s's token_env too; name a variable of the workspace's own", t.field, t.env, p.Name)
+				return fmt.Errorf("%s: %s is the remote agent %s's token_env too; name a variable of the workspace's own", t.field, t.env, p.Name)
 			}
 		}
 		for _, o := range all[:i] {
@@ -3449,9 +3442,9 @@ func checkSecretEnv(s Settings) error {
 			others[m.TokenEnv] = "MCP server " + m.Name + "'s token_env"
 		}
 	}
-	for _, p := range s.Peers {
+	for _, p := range s.RemoteAgents {
 		if p.TokenEnv != "" {
-			others[p.TokenEnv] = "peer " + p.Name + "'s token_env"
+			others[p.TokenEnv] = "the remote agent " + p.Name + "'s token_env"
 		}
 	}
 	conns := []*WorkspaceSettings{s.Workspace}
@@ -3511,8 +3504,8 @@ func checkSecretEnv(s Settings) error {
 }
 
 // Credentials are the variables of the credentials s gives servers and
-// peers, besides the model's key: each MCP server's token_env and
-// secret_env and each peer's token_env, and the key variable of each
+// remote agents, besides the model's key: each MCP server's token_env and
+// secret_env and each remote agent's token_env, and the key variable of each
 // entry of models (ModelKeyEnvs). They are theirs alone, so a child
 // that is none of them (the key command among them)
 // loses them.
@@ -3527,7 +3520,7 @@ func (s Settings) Credentials() []string {
 		}
 		out = append(out, m.SecretEnv...)
 	}
-	for _, p := range s.Peers {
+	for _, p := range s.RemoteAgents {
 		if p.TokenEnv != "" {
 			out = append(out, p.TokenEnv)
 		}
@@ -3553,8 +3546,8 @@ func (l Layer) Credentials() []string {
 		}
 		out = append(out, m.SecretEnv...)
 	}
-	for _, n := range sortedKeys(l.Peers) {
-		if t := l.Peers[n].TokenEnv; t != "" {
+	for _, n := range sortedKeys(l.RemoteAgents) {
+		if t := l.RemoteAgents[n].TokenEnv; t != "" {
 			out = append(out, t)
 		}
 	}

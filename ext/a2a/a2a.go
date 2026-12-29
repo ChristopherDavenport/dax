@@ -28,7 +28,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -113,17 +112,17 @@ var (
 func (r Remote) Check() error {
 	switch {
 	case !toolName.MatchString(r.Name):
-		return fmt.Errorf("peer name %q: want a letter, then letters, digits, - and _, at most 64", r.Name)
+		return fmt.Errorf("agent name %q: want a letter, then letters, digits, - and _, at most 64", r.Name)
 	case strings.HasPrefix(strings.ToLower(r.Name), "mcp__"):
-		return fmt.Errorf("peer name %q: mcp__ names an MCP server's tools", r.Name)
+		return fmt.Errorf("agent name %q: mcp__ names an MCP server's tools", r.Name)
 	case r.Name == SenderPeer:
-		return fmt.Errorf("peer name %q: it means whoever sent an agent its message; choose another name", r.Name)
+		return fmt.Errorf("agent name %q: it means whoever sent an agent its message; choose another name", r.Name)
 	}
 	if err := checkURL(r.URL); err != nil {
-		return fmt.Errorf("peer %s: url: %w", r.Name, err)
+		return fmt.Errorf("agent %s: url: %w", r.Name, err)
 	}
 	if r.TokenEnv != "" && !envName.MatchString(r.TokenEnv) {
-		return fmt.Errorf("peer %s: token_env: %q is not a variable name", r.Name, r.TokenEnv)
+		return fmt.Errorf("agent %s: token_env: %q is not a variable name", r.Name, r.TokenEnv)
 	}
 	return nil
 }
@@ -267,36 +266,24 @@ const reportFrameBytes = 16<<10 + 4<<10
 // New is dax-a2a over the remotes in o. It owns the tools (agent_create,
 // agent_close, agents, agent_send, agent_read, agent_cancel), the calls a
 // message to a configured agent and a created peer's model claim (PeerCall,
-// ModelCall) and the removed task tool's model claim, task_model, so that
-// a rule of the user's naming it still builds. Its rules allow the tools,
+// ModelCall). Its rules allow the tools,
 // since none does anything the policy does not decide again: each call
 // a created peer makes is decided by the session's policy, and a
 // message to a configured agent, or a cancel of its task, claims PeerCall,
 // which the rules ask about and a user's rule allows by the agent's name,
 // peer(staging). It
 // declares the tools that are gone (retired) retired, so that a
-// call of one in an older session is asked of nobody, and keeps their
-// renderers and origins, so that the call still draws.
+// call of one in an older session is asked of nobody.
 //
 // When the session starts, each remote's card is fetched, within
 // o.CardTimeout; a remote whose card cannot be fetched, or whose token
 // variable is not set, is no agent of the session: the session says why
 // once, and a message to it is refused with the reason.
 //
-// No remote is a tool of its own. The renderers and origins of the
-// tools they were until v0.0.70, one a remote by its name, are kept so
-// that a session recorded then still draws.
+// No remote is a tool of its own.
 func New(o Options) extension.Extension {
 	e := extension.Extension{Name: Name}
-	names := make([]string, len(o.Remotes))
-	for i, r := range o.Remotes {
-		names[i] = r.Name
-	}
-	// task_model is owned, with its matcher, for the rules written while
-	// task was a tool: the policy refuses to build over a rule with a
-	// specifier whose tool has no matcher, and such a rule is to get
-	// staleRules' line, not to stop the session.
-	e.Owns = append(ownTools(), CloseTool, PeerCall, peerFilesCall, ModelCall, retiredModelCall)
+	e.Owns = append(ownTools(), CloseTool, PeerCall, peerFilesCall, ModelCall)
 	// Closing a peer loses nothing; what cancels its work is asked (dropSubject).
 	e.Policy = policy.Rules{Allow: append(ownTools(), CloseTool+"("+CloseSpec+")"), Ask: []string{PeerCall, peerFilesCall, ModelCall}}
 	// A file sent is a read: read's asks and denies hold it.
@@ -304,18 +291,12 @@ func New(o Options) extension.Extension {
 	e.Matchers = extension.FixedMatchers(matchers())
 	// Declared here since dax-a2a is in every session, with agents off too.
 	e.Retired = retired
-	// A rule on a tool that has another name now, a deny above all, keeps its force.
-	e.Aliases = map[string][]string{}
-	for old, now := range newNames {
-		e.Aliases[old] = []string{now}
-	}
 	// A user's allow of a peer by name, or of a created peer's model by
 	// id, is how the ask is lifted.
 	e.Lifts = []string{PeerCall, peerFilesCall, ModelCall}
 	// A peer a conversation creates may be given the tools: they act
-	// on the loop that calls them (peers_loops.go). task_model is no tool,
-	// so it is not among those a peer is refused.
-	e.PeerTools = append(ownTools(), CloseTool, retiredModelCall)
+	// on the loop that calls them (peers_loops.go).
+	e.PeerTools = append(ownTools(), CloseTool)
 	// A configured agent is in the user's own config and a created peer is
 	// the session's, so the rules that allow sending to them consent to
 	// their reports waking the agent; a report is read in frameReport's
@@ -328,21 +309,19 @@ func New(o Options) extension.Extension {
 		}
 	}
 	e.Instructions = o.guide()
-	e.Renderers = func(string) toolview.Renderers {
-		out := toolrender.SubAgents()
-		// A configured agent's old tool of one of those names draws as a peer.
-		maps.Copy(out, toolrender.Peers(names...))
-		return out
-	}
-	e.Origins = extension.Harness(slices.Concat(names, ownTools(), []string{CloseTool}, retired)...)
+	e.Renderers = func(string) toolview.Renderers { return toolrender.Agents() }
+	e.Origins = extension.Harness(slices.Concat(ownTools(), []string{CloseTool}, retired)...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
+		if err := oldRule(env.Rules()); err != nil {
+			return nil, err
+		}
 		seen := map[string]bool{}
 		for _, r := range o.Remotes {
 			if err := r.Check(); err != nil {
 				return nil, fmt.Errorf("%s: %w", Name, err)
 			}
 			if seen[r.Name] {
-				return nil, fmt.Errorf("%s: peer %s is configured twice; a peer's name is how it is addressed", Name, r.Name)
+				return nil, fmt.Errorf("%s: agent %s is configured twice; an agent's name is how it is addressed", Name, r.Name)
 			}
 			seen[r.Name] = true
 		}
@@ -363,8 +342,6 @@ func New(o Options) extension.Extension {
 			})
 		}
 		wg.Wait()
-		// A rule naming a tool that is gone says so.
-		staleRules(env, names)
 		h := newHub(env, o.Subagent)
 		h.noCreate, h.creates = o.NoCreate, o.creates()
 		for _, e := range remotes {

@@ -620,7 +620,7 @@ through a workspace over the project, the flags. The files are strict
 JSON: an unknown field is an error naming the file. A project file comes
 from a repository, so it may only tighten the policy: it may not set the
 provider, model, endpoint, instructions, skills, memory, MCP servers
-or configured agents (`peers`).
+or configured agents (`remote_agents`).
 See the README for the schema.
 
 ## Fronts
@@ -983,7 +983,7 @@ own are built from the same fields a program's are:
 | dax-coding | `ext/coding` | read, write, edit, glob, grep, ls, bash; their rules, matchers, aliases, the bash stamp, the prompt's nudge, renderers |
 | dax-skills | `ext/skills` | the skill tool and catalogue; grants under `--trust-skills` |
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
-| dax-a2a | `ext/a2a` | `agent_create` and `agent_close`; `agents`, `agent_send`, `agent_read`, `agent_cancel` over made agents and the user's configured ones, in every session; rules that allow them and ask about `peer`, `peer_files` and `peer_model`; the guides to both; the renderers of the old tools, one a configured agent |
+| dax-a2a | `ext/a2a` | `agent_create` and `agent_close`; `agents`, `agent_send`, `agent_read`, `agent_cancel` over made agents and the user's configured ones, in every session; rules that allow them and ask about `peer`, `peer_files` and `peer_model`; the guides to both |
 | dax-plan | `ext/plan` | `exit_plan_mode`, plan mode's one ask; its renderer |
 | dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows; with it, offered servers start at their first use |
 
@@ -1075,18 +1075,13 @@ the session's policy as a sub-agent's of its name
 (`Env.ChildPolicy`), so a message to it claims nothing more; an
 `agent_create` naming a model other than the session's two claims
 `peer_model` with the id. The claims name only dax-a2a's own names.
-dax-a2a also owns `task_model`, the model claim of the `task` tool
-removed in v0.0.80, with its matcher, since the policy refuses to build
-over a rule with a specifier whose tool has no matcher; it logs one line
-for each user, project or saved rule naming `task` or `task_model`, with
-what to write or what happens now. Until v0.0.71 a configured agent was a tool named by its key;
-dax-a2a reads the session's rules (`Env.Rules`: the user's, the
-project's and the kept allows, as written) to log one line for each
-that names such a tool, with the `peer(<name>)` rule to write. `peer_create`,
-`peer_close`, `peer_send` and `peers`, the names until `agent_create`,
-`agent_close`, `agent_send` and `agents`, are aliases of those, so a rule that
-names one, a deny above all, keeps its force, its specifier too; a definition
-on the record that gives an agent one is read as giving the other (`newNames`). An
+`peer_create`, `peer_close`, `peer_send` and `peers` were the names until
+`agent_create`, `agent_close`, `agent_send` and `agents`: a rule of the user's
+or the project's that names one would match nothing, a deny too, so dax-a2a
+refuses it as the session starts, with the name to write (`oldRule`). A saved
+rule with a specifier on a tool that has no matcher now is left out of the
+policy (`savedRules`), which would not build over it. A definition on the
+record that this dax cannot follow is not run (`readDefinition`). An
 extension reads `Env.Rules` to say something of a rule, never to decide
 by it: what a call gets is the policy's alone.
 

@@ -49,6 +49,13 @@ versions may break flags and the config file.
 - Changed: `agent_create`, `agent_close` and the list of the agents dax made are a2a-mcp's, as the other agent tools were, so another program that speaks MCP can have them without dax. What they take and what your rules decide are as before; the words of their results are a2a-mcp's.
 - Changed: of two `agent_create` calls of one name, or for the last place, at once, the one that came first makes its agent and the other is refused. It was the first that failed when it took longer.
 - Changed: an agent's call of a tool of a workspace that is closed is refused, and the model reads that the workspace is closed. You were asked about it first.
+- Changed: the config key `peers` is `remote_agents`. The old key is an error that names the new one. `relation` in it, which did nothing any more, is an unknown field now.
+- Changed: a rule of yours or a project's on `peer_create`, `peer_close`, `peer_send` or `peers`, the names up to v0.0.112, is an error as the session starts, which gives the name to write: `agent_create`, `agent_close`, `agent_send` or `agents`. It was read as the new name. One that "yes, always" saved does nothing, so you are asked again.
+- Removed: the notes at the start about rules on `task`, `fork`, `task_model` and a configured agent's bare name. Such a rule matches nothing, as before, but `task_model(<id>)` in a config stops the session: write `peer_model(<id>)`. If you deny or ask about `task` or `fork`, write `agent_create`.
+- Changed: a resumed agent that worked in a copy of the place, had `main` or `subagent` as its model, or was given a tool by its old name is not run. The model and you read that an older dax made it; its session is still readable, and once it is closed its name is free. Every other agent of an older session goes on.
+- Removed: the drawings of `task`, `fork`, `explore`, `peer_create`, `peer_close`, `peer_send` and `peers` calls, and of a configured agent's own tool of before v0.0.71. Sessions that hold them open, and those calls are drawn as raw text. Over ACP, a loaded session's `task`, `explore`, `peer_create` and `peer_send` calls are of kind `other`, no longer `think`.
+- Fixed: a rule that "yes, always" saved for a tool that is gone could stop every session of that project from starting. It is left out.
+- Changed: the public API of `toolrender`: `Peers` and `SubAgents` are gone, and `Agents` draws the agent tools.
 
 ## v0.0.119 - 2026-12-29
 

@@ -725,7 +725,7 @@ func TestTheJudgesKnowDaxsTools(t *testing.T) {
 	// Names rules go by, and no tool's; and what ends plan mode, which is said
 	// not to be known, since no effect the judges have a word for is its.
 	names = slices.DeleteFunc(names, func(n string) bool {
-		return slices.Contains([]string{"peer", "peer_files", "peer_model", "task_model", "workspace_group", "exit_plan_mode"}, n)
+		return slices.Contains([]string{"peer", "peer_files", "peer_model", "workspace_group", "exit_plan_mode"}, n)
 	})
 	r := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
 	for _, n := range []string{"read", "write", "edit", "glob", "grep", "ls", "bash", "background", "read_output"} {

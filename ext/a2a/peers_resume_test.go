@@ -83,8 +83,8 @@ func TestACreatedPeerSurvivesAResume(t *testing.T) {
 	}
 }
 
-// An agent that an earlier dax gave a copy of the session's place is refused with the
-// reason, keeps its name until it is closed, which does not build it, and is gone from
+// An agent that this dax cannot run as the older one that made it did, here one with a
+// copy of the place to work in, is refused with that reason, which the person reads too, keeps its name until it is closed, which does not build it, and is gone from
 // the session once it is.
 func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 	t.Parallel()
@@ -96,12 +96,17 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	model.then(map[string][][2]string{"main": {sendAgent("old", "one"), made("old", "O", ""), closeCall("old")}})
+	log := &logged{}
+	o.Log = log.log
 	resumed := reopened(t, s, o, model)
 	out := answered(t, resumed, agent.Rules{})
+	if n := strings.Count(log.String(), "agent old: it was made by an older dax"); n != 1 {
+		t.Errorf("the person is told %d times, want once:\n%s", n, log)
+	}
 	if len(out) != 3 {
 		t.Fatalf("outputs %q", out)
 	}
-	for i, want := range []string{"its copy 0123456789ab of the session's place is not opened again", "Close it with agent_close first", "Closed the agent old."} {
+	for i, want := range []string{"it was made by an older dax", "Close it with agent_close first", "Closed the agent old."} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}

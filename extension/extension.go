@@ -208,8 +208,7 @@ type Extension struct {
 	// the session's ToolEnv, as the tools are.
 	Matchers func(ToolEnv) map[string]agentpolicy.ToolMatcher
 	// Aliases are names a rule may use for the extension's
-	// tools: dax-coding's Read stands for read, grep, glob and ls, and
-	// dax-a2a's peer_create for agent_create, which took its place.
+	// tools: dax-coding's Read stands for read, grep, glob and ls.
 	Aliases map[string][]string
 	// Policy are the rules the extension ships. They are trusted and
 	// rank with every extension's, below the user's config: an

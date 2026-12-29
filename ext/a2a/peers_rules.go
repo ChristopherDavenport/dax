@@ -2,15 +2,13 @@ package a2a
 
 // What a call claims to the policy: a message to a configured agent by its name
 // (PeerCall), a created peer's model; the limits of a created peer's definition
-// and of a caller's loops; and the lines that tell the user of a rule that names
-// a tool that is gone.
+// and of a caller's loops; and the error for a rule on a tool's old name.
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -40,36 +38,29 @@ const nameField = "name"
 // model is offered.
 const ModelCall = "peer_model"
 
-// The removed tools: the sub-agent tools task, removed in v0.0.80, explore,
-// removed in v0.0.69, and fork; and peer_create, peer_close, peer_send and
-// peers, which have other names now (newNames). task_model was task's model
-// claim, as a rule of the user's or a project's may still have it.
-const (
-	retiredTask      = "task"
-	retiredExplore   = "explore"
-	retiredFork      = "fork"
-	retiredCreate    = "peer_create"
-	retiredClose     = "peer_close"
-	retiredSend      = "peer_send"
-	retiredList      = "peers"
-	retiredModelCall = "task_model"
-)
+// retired are the tools of older records: the sub-agent tools, and those that have
+// other names now (newNames).
+var retired = []string{"task", "explore", "fork", "peer_create", "peer_close", "peer_send", "peers"}
 
-var retired = []string{retiredTask, retiredExplore, retiredFork, retiredCreate, retiredClose, retiredSend, retiredList}
+// newNames are the names that the tools of up to v0.0.112 have now.
+var newNames = map[string]string{"peer_create": CreateTool, "peer_close": CloseTool, "peer_send": AgentSendTool, "peers": AgentsTool}
 
-// newNames are the names that the tools once called otherwise have now.
-var newNames = map[string]string{retiredCreate: CreateTool, retiredClose: CloseTool, retiredSend: AgentSendTool, retiredList: AgentsTool}
-
-// renamed gives those of tools that have another name now that name, and says
-// of each what it is.
-func renamed(tools []string) (was []string) {
-	for i, n := range tools {
-		if now, ok := newNames[strings.TrimSpace(n)]; ok {
-			was = append(was, strings.TrimSpace(n)+" is "+now)
-			tools[i] = now
+// oldRule is an error for the first of rules that names a tool by a name it had: it
+// would match nothing, a deny too. One that "yes, always" saved is no such: it only
+// allows, so the call asks again.
+func oldRule(rules []extension.Rule) error {
+	for _, r := range rules {
+		tool, spec, has := strings.Cut(r.Text, "(")
+		now, old := newNames[tool]
+		if !old || r.Layer == "saved" {
+			continue
 		}
+		if has {
+			spec = "(" + spec
+		}
+		return fmt.Errorf("the %s rule %q (%s) names a tool that is called %s now: write %s", r.Effect, r.Text, strings.TrimSuffix(r.Layer+", "+r.Path, ", "), now, now+spec)
 	}
-	return was
+	return nil
 }
 
 // modelField is the argument agent_create names the model in.
@@ -136,12 +127,6 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 	}}, nil
 }
 
-// roles are the names a created peer's model once took for the
-// session's two models. A call naming one is refused (ext/agents'
-// pick); a definition on the record naming one is built again on the
-// model it resolved to (restore).
-var roles = []string{"main", "subagent"}
-
 // namedArg is the string a call's argument field names an agent in,
 // "" for none. A key that is field, files or one of others in another case is
 // refused: the tool's decoder would take it as that, and what the call claims,
@@ -173,78 +158,13 @@ func namedArg(args json.RawMessage, field string, others ...string) (string, err
 }
 
 // matchers are how a rule's specifier matches what the extension claims: a glob
-// over the agent's name for a PeerCall, and over the id for a ModelCall and the
-// removed task_model, which no call is matched against.
+// over the agent's name for a PeerCall, and over the id for a ModelCall.
 func matchers() map[string]agentpolicy.ToolMatcher {
-	model := agentpolicy.ToolMatcher{Match: agentpolicy.GlobMatcher(modelField)}
 	return map[string]agentpolicy.ToolMatcher{
 		PeerCall:  {Match: agentpolicy.GlobMatcher(nameField)},
 		CloseTool: {Match: closeSubjectMatcher}, peerFilesCall: {Match: matchPeerFiles},
-		ModelCall: model, retiredModelCall: model,
+		ModelCall: {Match: agentpolicy.GlobMatcher(modelField)},
 	}
-}
-
-// staleRules logs, once at the session's start, each rule that names a
-// tool that is gone, so matches nothing with no word of why. It only
-// says so: what a call gets is the policy's to decide.
-//
-// One is a configured agent's own tool, which each agent was until
-// v0.0.71: the rule text is the agent's name, or the name with a
-// specifier. The others are the retired tools a rule could name, and the task
-// tool's model claim, task_model, in the user's rules, the
-// project's and the ones "yes, always" saved; a name a configured agent
-// has is the first's.
-func staleRules(env extension.Env, names []string) {
-	for _, r := range env.Rules() {
-		where := r.Layer
-		if r.Path != "" {
-			where += ", " + r.Path
-		}
-		for _, n := range names {
-			if namesTool(r.Text, n) {
-				env.Log("[%s rule %q (%s) names the tool the agent %s was before v0.0.71, which no longer exists, so it matches nothing: write %s(%s) instead]",
-					r.Effect, r.Text, where, n, PeerCall, n)
-			}
-		}
-		i := slices.IndexFunc(retired, func(n string) bool { return namesTool(r.Text, n) && !slices.Contains(names, n) })
-		var gone, instead string
-		switch {
-		case namesTool(r.Text, retiredModelCall) && !slices.Contains(names, retiredModelCall):
-			gone, instead = "the task tool, removed in v0.0.80", "write "+ModelCall+strings.TrimPrefix(r.Text, retiredModelCall)+" instead"
-			// A saved rule is not one the user wrote: it is told as what
-			// will happen now, not as what to write.
-			if r.Layer == "saved" {
-				instead = `it was saved by "yes, always": you are asked again before an agent runs that model`
-			}
-		case i < 0 || retired[i] == retiredExplore || newNames[retired[i]] != "":
-			continue // one with another name now is an alias of it (New)
-		default:
-			gone = "the " + retired[i] + " tool, which has been removed"
-			if retired[i] == retiredTask {
-				gone = "the task tool, removed in v0.0.80"
-			}
-			instead = insteadOf(r.Effect, r.Layer == "saved")
-		}
-		env.Log("[%s rule %q (%s) names %s, so it matches nothing: %s]", r.Effect, r.Text, where, gone, instead)
-	}
-}
-
-// insteadOf is what a rule of effect that names a removed sub-agent tool is told: a
-// created peer does such work now.
-func insteadOf(effect string, saved bool) string {
-	switch {
-	case saved:
-		return `it was saved by "yes, always": nothing replaces it, since the agent tools are allowed`
-	case effect == "allow":
-		return "nothing is needed in its place, since the agent tools are allowed"
-	}
-	return "write " + CreateTool + " instead"
-}
-
-// namesTool reports whether the rule text names the tool name, bare or
-// with a specifier.
-func namesTool(text, name string) bool {
-	return text == name || strings.HasPrefix(text, name+"(")
 }
 
 // appendText ends res with s, as text of its own.

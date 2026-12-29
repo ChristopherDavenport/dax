@@ -117,8 +117,7 @@ type Definition struct {
 	Description  string `json:"description"`
 	Instructions string `json:"instructions,omitempty"`
 	// Model is the model argument as given: "", an entry's name or an
-	// id; subagent or main on a peer created before the catalogue, which
-	// is built again on ResolvedModel.
+	// id.
 	Model string `json:"model"`
 	// ResolvedModel is the model Model named when the peer was created.
 	ResolvedModel string `json:"resolved_model"`
@@ -136,13 +135,6 @@ type Definition struct {
 	// Made are the names in Tools that were a made workspace's, which no resumed
 	// session has.
 	Made []string `json:"made,omitempty"`
-	// Place and Cloned are on the record of a peer an earlier dax gave a copy of the
-	// session's place, its own or its creator's: no session opens that again.
-	Place  string `json:"place,omitempty"`
-	Cloned bool   `json:"cloned,omitempty"`
-	// PlaceHandle names such a peer's own copy, where the record kept it. It is read and
-	// never written.
-	PlaceHandle string `json:"place_handle,omitempty"`
 	// Closed says the peer was closed (agent_close): the last entry of a name on the
 	// path being a closed one, a resumed session has no such peer, and the name is free.
 	Closed bool `json:"closed,omitempty"`
@@ -157,9 +149,28 @@ type Definition struct {
 	Handed     []Definition `json:"handed,omitempty"`
 	Configured bool         `json:"configured,omitempty"`
 	// given marks one of Handed in the set of the peer that was given it, and why
-	// says why that set does not have it. Neither is recorded.
+	// says why the peer is not run. Neither is recorded.
 	given bool
 	why   string
+}
+
+// madeByOlder is why an agent is not run whose definition this dax cannot follow.
+const madeByOlder = "it was made by an older dax, whose agents of that kind do not run any more; its session is still readable"
+
+// readDefinition is the definition data holds. One with a field this dax does not
+// know, a copy of the place to work in, or that names a model or a tool in a way that
+// is gone, is not run (why): built without that it would be another agent.
+func readDefinition(data json.RawMessage) (d Definition, ok bool) {
+	if json.Unmarshal(data, &d) != nil || !peerName.MatchString(d.Name) {
+		return d, false
+	}
+	strict := json.NewDecoder(bytes.NewReader(data))
+	strict.DisallowUnknownFields()
+	if strict.Decode(&Definition{}) != nil || d.Model == "main" || d.Model == "subagent" ||
+		slices.ContainsFunc(d.Tools, func(n string) bool { return newNames[strings.TrimSpace(n)] != "" }) {
+		d.why = madeByOlder
+	}
+	return d, true
 }
 
 // toolList is the tools argument of agent_create. A list that was given
@@ -405,8 +416,12 @@ func (c *peerSet) restore(ctx context.Context) ([]a2amcp.Entry, error) {
 			spawned = append(spawned, l.SpawnID)
 			continue
 		}
-		var d Definition
-		if ce, ok := e.(*agentsession.CustomEntry); !ok || ce.NS != PeerNS || json.Unmarshal(ce.Data, &d) != nil || !peerName.MatchString(d.Name) {
+		ce, ok := e.(*agentsession.CustomEntry)
+		if !ok || ce.NS != PeerNS {
+			continue
+		}
+		d, ok := readDefinition(ce.Data)
+		if !ok {
 			continue
 		}
 		if d.Closed {
@@ -414,18 +429,6 @@ func (c *peerSet) restore(ctx context.Context) ([]a2amcp.Entry, error) {
 			closed[d.Name]++
 			delete(defs, d.Name)
 			continue
-		}
-		// A peer created before the catalogue may name a role, which a
-		// call may no longer: it goes on with the model the role
-		// resolved to then.
-		if slices.Contains(roles, d.Model) && d.ResolvedModel != "" {
-			d.Model = d.ResolvedModel
-		}
-		if was := renamed(d.Tools); was != nil {
-			c.env.Log("agent %s: tools it was given have other names now, and it is given those: %s", d.Name, strings.Join(was, ", "))
-		}
-		for _, h := range d.Handed {
-			renamed(h.Tools)
 		}
 		defs[d.Name] = d
 	}
@@ -437,6 +440,9 @@ func (c *peerSet) restore(ctx context.Context) ([]a2amcp.Entry, error) {
 		}
 	}
 	for _, d := range c.defs {
+		if d.why != "" && !d.given {
+			c.env.Log("agent %s: %s", d.Name, d.why)
+		}
 		says := strings.Trim(d.Description+"; "+c.detail(d, cmp.Or(d.ResolvedModel, d.Model), d.Tools), "; ")
 		entries = append(entries, a2amcp.Entry{Spec: a2amcp.Spec{Name: d.Name, Description: says}, Generation: d.Generation, Contexts: d.contexts(spawned)})
 	}
@@ -551,7 +557,7 @@ func (c *peerSet) defineNew(ctx context.Context, e a2amcp.Entry) (Definition, ag
 	c.mu.Lock()
 	had := c.defs[e.Spec.Name]
 	c.mu.Unlock()
-	switch why := had.gone(); {
+	switch why := cmp.Or(had.why, had.gone()); {
 	case had.given:
 		return fail(errors.New("the name is an agent's that you were given: choose another"))
 	case why != "":
@@ -625,9 +631,6 @@ func (c *peerSet) unrun(d Definition) string {
 // another agent made does: its name is that one's to know.
 const nestedWho = "an agent made by another agent"
 
-// copyID is the form of the name a place has, which an older record's handle may not.
-var copyID = regexp.MustCompile(`^[0-9a-f]{12}$`)
-
 // gone says why the peer d defines is not built again from the record, "" when it is:
 // it was made to work where it cannot now, and it never works in the shared workspace
 // in that place's stead.
@@ -638,13 +641,6 @@ func (d Definition) gone() string {
 	case len(d.Made) > 0 && !slices.ContainsFunc(d.Tools, func(n string) bool { return !slices.Contains(d.Made, strings.TrimSpace(n)) }):
 		// It never falls back to the default tools.
 		return "it no longer has any tool it was given, each of them a workspace's"
-	case copyID.MatchString(d.PlaceHandle):
-		// A sweep of the box server's, of any later run, returns a copy at rest once it
-		// is past the bound, and the next lands what it holds (agentworkspace's checkout).
-		return "its copy " + d.PlaceHandle + " of the session's place is not opened again: about a day after that session ended, " +
-			"later `dax --box` runs land what work it still holds as branches in the repository"
-	case d.Place != "" || d.Cloned:
-		return "it worked in a copy of the session's place, which is not opened again"
 	}
 	return ""
 }

@@ -20,7 +20,7 @@ func TestABoxUnitGetsNoneOfDaxsOwnKeys(t *testing.T) {
 	const servers = `"mcp_servers":{
 			"lin":{"command":"lin-mcp","in":"host","secret_env":["SERVERVAR"]},
 			"u":{"url":"https://mcp.example/","token_env":"BEARERVAR"}},
-		"peers":{"reviewer":{"url":"https://reviewer.example","token_env":"PEERVAR"}}`
+		"remote_agents":{"reviewer":{"url":"https://reviewer.example","token_env":"PEERVAR"}}`
 	for _, tc := range []struct {
 		name  string
 		model string // the config's members that choose the model

@@ -423,7 +423,7 @@ func TestAPeerWithACopyOfItsOwnIsNotHandedOn(t *testing.T) {
 	}
 	model.then(map[string][][2]string{"main": {given("worker", "W", []string{"old"})}})
 	out := answered(t, reopened(t, s, o, model), agent.Rules{})
-	has(t, "the refusal", strings.Join(out, "\n"), "agents: old is not run: it worked in a copy of the session's place, which is not opened again")
+	has(t, "the refusal", strings.Join(out, "\n"), "agents: old is not run: it was made by an older dax")
 }
 
 // Closing the original leaves the instance, which ends with its holder.

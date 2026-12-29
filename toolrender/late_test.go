@@ -170,7 +170,7 @@ func TestABackgroundProcessEndInEveryForm(t *testing.T) {
 func TestABackgroundCallIsDrawnAsBeforeWithoutLate(t *testing.T) {
 	rs := Renderers("")
 	start := view.Call{Name: "background", State: view.CallEnded, Args: `{"action":"start","command":"sleep 9"}`,
-		Output: "[1] running for 1s: sleep 9\n[no new output]\n" + backgroundStart}
+		Output: "[1] running for 1s: sleep 9\n[no new output]\n" + "The task sub-agent is running as task task-3."}
 	if got := drawn(rs["background"].Body(start, false)); got != nil {
 		t.Errorf("a start drawn %q", got)
 	}
@@ -211,17 +211,15 @@ func answerOf(r toolview.Renderer, c view.Call) (string, bool) {
 
 func TestALateAnswerIsDrawnAsTheToolsOrdinaryResult(t *testing.T) {
 	md := "## Found\n\n- `a.go` has **Steer**\n"
-	sub, peers := SubAgents(), Peers("reviewer")
+	agents := Agents()
 	for _, tc := range []struct {
 		name string
 		r    toolview.Renderer
 		args string
 		tool string
 	}{
-		{"task", sub["task"], `{"input":"look into it","background":true}`, "task"},
-		{"fork", sub["fork"], `{"input":"carry on","background":true}`, "fork"},
-		{"peer_send", peers["peer_send"], `{"peer":"flash","input":"review it","background":true}`, "peer_send"},
-		{"configured peer", peers["reviewer"], `{"input":"review it"}`, "reviewer"},
+		{"agent_send", agents[agentSendTool], `{"agent":"flash","input":"review it"}`, agentSendTool},
+		{"agent_read", agents[agentReadTool], `{"agent":"flash","task":"t"}`, agentReadTool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			done := lateCall(tc.tool, tc.args, agentsession.LateCompleted, md)
@@ -243,13 +241,6 @@ func TestALateAnswerIsDrawnAsTheToolsOrdinaryResult(t *testing.T) {
 			if got, want := drawn(tc.r.Body(cancelled, false)), []string{"cancelled"}; !slices.Equal(got, want) {
 				t.Errorf("cancelled %q, want %q", got, want)
 			}
-			wait := lateCall(tc.tool, tc.args, agentsession.LateCompleted, `[waiting on: bash {"command":"rm -rf x"}]`)
-			if got, ok := answerOf(tc.r, wait); ok {
-				t.Errorf("a waiting end answered %q", got)
-			}
-			if got, want := drawn(tc.r.Body(wait, false)), []string{`waiting on: bash {"command":"rm -rf x"}`}; !slices.Equal(got, want) {
-				t.Errorf("waiting %q, want %q", got, want)
-			}
 			empty := lateCall(tc.tool, tc.args, agentsession.LateCompleted, " \n")
 			if _, ok := answerOf(tc.r, empty); ok {
 				t.Error("an empty end answered")
@@ -261,42 +252,11 @@ func TestALateAnswerIsDrawnAsTheToolsOrdinaryResult(t *testing.T) {
 	}
 }
 
-// What a peer_send, a sub-agent and a configured peer drew before stays.
-func TestTheAgentRenderersDrawAsBeforeWithoutLate(t *testing.T) {
-	sub, peers := SubAgents(), Peers("reviewer")
-	report := "First line.\nSecond line.\nThird line."
-	for _, tc := range []struct {
-		name string
-		r    toolview.Renderer
-		c    view.Call
-		want []string
-		ans  bool
-	}{
-		{"task", sub["task"], view.Call{Name: "task", State: view.CallEnded, Args: `{"input":"x"}`, Output: report}, nil, true},
-		{"background task start", sub["task"], view.Call{Name: "task", State: view.CallEnded, Args: `{"input":"x","background":true}`, Output: backgroundStart}, []string{"↗ task-3 in background"}, false},
-		{"peer_send", peers["peer_send"], view.Call{Name: "peer_send", State: view.CallEnded, Args: `{"peer":"flash","input":"x"}`, Output: report}, []string{"First line.", "Second line.", "… 1 more line (ctrl+o)"}, false},
-		{"peer_send asks", peers["peer_send"], view.Call{Name: "peer_send", State: view.CallEnded, Args: `{"peer":"flash","input":"x"}`, Output: "Error: the agent needs more input: which file?"}, []string{"asks: which file?"}, false},
-		{"configured peer", peers["reviewer"], view.Call{Name: "reviewer", State: view.CallEnded, Args: `{"input":"x"}`, Output: report}, []string{"First line.", "Second line.", "… 1 more line (ctrl+o)"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, ok := answerOf(tc.r, tc.c); ok != tc.ans {
-				t.Errorf("answered %v, want %v", ok, tc.ans)
-			}
-			if tc.want == nil {
-				return
-			}
-			if got := drawn(tc.r.Body(tc.c, false)); !slices.Equal(got, tc.want) {
-				t.Errorf("body %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 // A renderer for a tool that never runs in the background is handed a late
 // call only by a record that says so; none panics, and none draws a late
 // end as a running one.
 func TestNoRendererFailsOnALateCall(t *testing.T) {
-	sets := []toolview.Renderers{Renderers("/w"), SubAgents(), Peers("reviewer"), Plan(), Memory(), Skills(), ToolSearch()}
+	sets := []toolview.Renderers{Renderers("/w"), Agents(), Plan(), Memory(), Skills(), ToolSearch()}
 	for _, set := range sets {
 		for name, r := range set {
 			for _, status := range []string{agentsession.LateCompleted, agentsession.LateFailed, agentsession.LateCancelled} {
@@ -318,11 +278,11 @@ func TestNoRendererFailsOnALateCall(t *testing.T) {
 }
 
 // A completed task whose result is marked as an error (the client sets
-// Failed) is drawn as the failure it is: a sub-agent's or a peer's error
+// Failed) is drawn as the failure it is: an agent's error
 // as error lines, and a process that exited non-zero as a failed command.
 func TestALateResultMarkedAsAnErrorIsDrawnAsFailed(t *testing.T) {
-	sub := SubAgents()["task"]
-	c := lateCall("task", `{"input":"x","background":true}`, agentsession.LateCompleted, "the sub-agent hit its turn limit")
+	sub := Agents()[agentSendTool]
+	c := lateCall(agentSendTool, `{"agent":"a","input":"x"}`, agentsession.LateCompleted, "the sub-agent hit its turn limit")
 	c.Failed = true
 	if got, ok := answerOf(sub, c); ok {
 		t.Errorf("an error answered %q", got)

@@ -16,27 +16,20 @@ import (
 // output as its Output, State ended and no Background. These helpers draw
 // it as the tool's ordinary result would be drawn.
 
-// waitingOn begins the output of a sub-agent or peer that stopped on
-// a call nobody could approve, as dax wrote it up to v0.0.111.
-const waitingOn = "[waiting on:"
-
-// lateAnswer is a completed late output as the markdown answer of a
-// sub-agent or a peer. A failed or cancelled end, one that waits
-// on a call and an empty answer decline: lateBody draws them.
+// lateAnswer is a completed late output as the markdown answer of an
+// agent. A failed or cancelled end and an empty answer decline: lateBody
+// draws them.
 func lateAnswer(c view.Call) (string, bool) {
 	if c.Late == nil || c.Late.Status != agentsession.LateCompleted || c.Failed || c.State != view.CallEnded {
-		return "", false
-	}
-	if strings.HasPrefix(strings.TrimSpace(c.Output), waitingOn) {
 		return "", false
 	}
 	return c.Output, strings.TrimSpace(c.Output) != ""
 }
 
 // lateBody draws a late output that is not an answer: the error of a
-// failed one, a short line for a cancelled one and for one that waits on a
-// call, and a completed one that is marked as an error. An answer is declined here too, so the client draws it itself
-// through Answer, or in plain text if it has none.
+// failed one, a short line for a cancelled one, and a completed one that is
+// marked as an error. An answer is declined here too, so the client draws it
+// itself through Answer, or in plain text if it has none.
 func lateBody(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	switch c.Late.Status {
 	case agentsession.LateFailed:
@@ -48,25 +41,8 @@ func lateBody(c view.Call, expanded bool) ([]toolview.Line, bool) {
 		return []toolview.Line{dim("cancelled")}, true
 	}
 	text := strings.TrimSpace(c.Output)
-	if rest, ok := strings.CutPrefix(text, waitingOn); ok {
-		rest = strings.TrimSpace(strings.TrimSuffix(rest, "]"))
-		if rest == "" {
-			return []toolview.Line{dim("waiting on a call")}, true
-		}
-		ls := lines(rest)
-		out := []toolview.Line{{toolview.S(toolview.Dim, "waiting on: "), toolview.S(toolview.Emphasis, clip(ls[0]))}}
-		if len(ls) > 1 {
-			if !expanded {
-				return append(out, more(len(ls)-1)), true
-			}
-			for _, l := range ls[1:] {
-				out = append(out, toolview.Line{toolview.S(toolview.Plain, l)})
-			}
-		}
-		return out, true
-	}
-	// A completed task whose result says it is an error: a sub-agent's or
-	// a peer's work that failed, drawn as the error it is.
+	// A completed task whose result says it is an error, an agent's work that
+	// failed, is drawn as the error it is.
 	if c.Failed && text != "" {
 		return errorLines(text, expanded), true
 	}

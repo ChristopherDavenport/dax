@@ -1403,6 +1403,10 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	if o.Policy != nil {
 		settings := *o.Policy
 		settings.Shipped = append(slices.Clone(settings.Shipped), a.shipped...)
+		s.modes.matched = func(tool string) bool {
+			_, match := a.matchers[tool]
+			return match || a.aliases[tool] != nil
+		}
 		// The rules the user kept for this project ("yes, always").
 		if f := o.grantsFile(); f != "" {
 			settings.SavedPath = f

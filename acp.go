@@ -807,8 +807,7 @@ func toolKind(name string) string {
 		return "edit"
 	case "bash", "background":
 		return "execute"
-	// task, explore, peer_create and peer_send are older records'.
-	case "explore", "task", "peer_create", "peer_send", "agent_create", "agent_send":
+	case "agent_create", "agent_send":
 		return "think"
 	case "exit_plan_mode":
 		return "switch_mode"
