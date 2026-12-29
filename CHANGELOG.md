@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.118 - 2026-12-29
 
 - Security: a call that waited beside a question ran by the rules it was first decided under. With the question open you could switch from `acceptEdits` to `default` or `plan`, answer, and a `write` allowed only by `acceptEdits` was still made. A call you approved in plan mode ran too. The rules in force when you answer count now: a call they deny does not run, approved or not, and a waiting call they would ask you about does not run until the model calls it again and you say yes. The model is told which. A sub-agent's call is not covered yet: your yes to its question runs it, though you switched modes meanwhile.
 - Security: a session resumed after your rules changed kept to the old ones for the calls that waited. A read of a project's skill file that a new `deny` covers was still served. The calls are decided again as the session opens.
