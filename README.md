@@ -2530,7 +2530,8 @@ with a specifier: `read`, `bash(go test:*)`, `write(docs/**)`. `Bash`,
 `Read` and `Edit` are accepted as the reference's names. For `bash` the
 specifier is matched against the command; `go test:*` means `go test` and
 anything after it at a word boundary, so it matches `go test ./...` and
-not `go testing`.
+not `go testing`. `mcp__gh` is every tool of the MCP server `gh`, as
+`mcp__gh__*` is, and `mcp__gh__create_issue` is one of them.
 
 dax ships this default, as the rules of its extensions (a verdict names
 the one whose rule decided it: `extension:dax-coding`, say):

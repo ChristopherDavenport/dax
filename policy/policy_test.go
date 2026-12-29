@@ -299,6 +299,35 @@ func TestAnAllowOfAServersEveryTool(t *testing.T) {
 	}
 }
 
+// A rule that names a server alone, mcp__gh, is one for its every tool, in
+// each list, the user's and the project's, and for no other server's. A
+// name that is not a server's stays as it is written.
+func TestARuleOfAServersNameIsForItsEveryTool(t *testing.T) {
+	bare := []string{"mcp__gh"}
+	for _, tc := range []struct {
+		name string
+		s    Settings
+		tool string
+		want agentturn.ToolAction
+	}{
+		{"allow", Settings{User: Rules{Allow: bare}}, "mcp__gh__list_issues", agentturn.Allow},
+		{"allow, another server", Settings{User: Rules{Allow: bare}}, "mcp__ghe__list_issues", agentturn.Defer},
+		{"allow, a server whose name goes on", Settings{User: Rules{Allow: bare}}, "mcp__gh___x", agentturn.Defer},
+		{"ask", Settings{Fallback: "allow", User: Rules{Ask: bare}}, "mcp__gh__list_issues", agentturn.Defer},
+		{"deny", Settings{Fallback: "allow", User: Rules{Deny: bare}}, "mcp__gh__list_issues", agentturn.Block},
+		{"deny, in bypassPermissions", Settings{Mode: ModeBypass, User: Rules{Deny: bare}}, "mcp__gh__list_issues", agentturn.Block},
+		{"a project's deny", Settings{Fallback: "allow", Project: Rules{Deny: bare}}, "mcp__gh__list_issues", agentturn.Block},
+		{"a project's allow is withheld", Settings{Project: Rules{Allow: bare}}, "mcp__gh__list_issues", agentturn.Defer},
+		{"one tool's name is that tool", Settings{Fallback: "allow", User: Rules{Deny: []string{"mcp__gh__delete"}}}, "mcp__gh__delete__all", agentturn.Allow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if v := verdict(t, tc.s, tc.tool, `{}`); v.Action != tc.want {
+				t.Errorf("= %v (%s), want %v", v.Action, v.Reason, tc.want)
+			}
+		})
+	}
+}
+
 // A call denied by default (fallback deny, a mode that does not ask)
 // tells the model not to get the same result another way: the default
 // carries dax's note (agentpolicy v0.0.20), which ends the reason
