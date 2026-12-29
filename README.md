@@ -548,7 +548,8 @@ project's, unasked, through a policy source of its own that the user's
 denies and ask rules still hold over, and tells you `memory updated:
 saved user/errors (/memory undo reverts it)`. Its limits are not the
 model's or a project's to change: it changes only an entry a pass wrote
-last (one you or the conversation's model wrote is asked about first),
+last (one you or the conversation's model wrote is asked about first,
+and in `plan` and `dontAsk` refused, as whatever would ask is),
 each write, a forget too, lands only if the entry is still what the
 pass read when it decided the write, before it asked you (one changed
 since is left, and you are told), a scope may not grow past the

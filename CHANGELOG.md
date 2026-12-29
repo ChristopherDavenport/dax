@@ -40,6 +40,7 @@ versions may break flags and the config file.
 - Added: workspaces of one session can reach each other. `workspace_create` takes `group`: those made with the same one share a network and call each other's servers at `http://<workspace name>.internal:<port>`, on any port. A group reaches neither this machine, your network, another group nor the internet, and gives a member nothing of another's internet access. It needs `"groups": true` in your box host config, which must then be a file that no group or other can write, as one with a secret must, and the runtime `runc`. Joining asks by itself: a rule of yours that allows `workspace_create` does not cover it, and `workspace_group(site)` does. See *Workspaces* in the README.
 - Changed: the public API of `ext/workspaces`: `Place`'s `Make` and `Derive` take the group, and `Maker.Limits` says whether groups are allowed.
 - Dependencies: agentworkspace and workspace-mcp, whose releases with groups bring the above.
+- Security: a memory pass under `auto` that asked to change an entry no pass wrote wrote it on your yes, though you had switched to `plan` or `dontAsk` meanwhile. In those modes it is refused now, and not asked about, as any call that would ask is.
 
 ## v0.0.119 - 2026-12-29
 

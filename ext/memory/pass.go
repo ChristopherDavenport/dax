@@ -267,9 +267,12 @@ func (p *passer) granted(ctx context.Context, auto bool) (context.Context, error
 
 // decide decides a pass's call: the session's policy for the pass
 // (Env.ChildPolicy), its denies holding; an entry no pass wrote asked
-// about even under auto; and a call that asks put to the fronts
-// answering through el, the question path a sub-agent's asked call
-// takes, with nobody to ask left deferred, so the pass ends without it.
+// about even under auto, whose grant is not for it: where the mode asks
+// nothing, plan and dontAsk, it is refused; and a call that asks put to
+// the fronts answering through el, the question path a sub-agent's asked
+// call takes, with nobody to ask left deferred, so the pass ends without
+// it. A yes is held to the rules of its moment (agentturn.Ask, by the
+// pass's BeforeRelease).
 func decide(el agenttool.Elicitor, auto bool, pol func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)) func(context.Context, memorypass.Call) (*agentturn.ToolDecision, error) {
 	return func(ctx context.Context, call memorypass.Call) (*agentturn.ToolDecision, error) {
 		var d *agentturn.ToolDecision
@@ -278,8 +281,12 @@ func decide(el agenttool.Elicitor, auto bool, pol func(context.Context, agenttur
 			// question here, before any of them runs, so none is held for it.
 			alone := call.ToolCallInfo
 			alone.Batch = nil
+			pctx := ctx
+			if auto && call.Foreign {
+				pctx = agentpolicy.ContextWithGrantScope(ctx, "")
+			}
 			var err error
-			if d, err = pol(ctx, alone); err != nil {
+			if d, err = pol(pctx, alone); err != nil {
 				return nil, err
 			}
 		}
@@ -289,7 +296,7 @@ func decide(el agenttool.Elicitor, auto bool, pol func(context.Context, agenttur
 				d = &agentturn.ToolDecision{Action: agentturn.Defer, Reason: asks("a write to the person's memory")}
 			}
 		}
-		if d.Action == agentturn.Allow && call.Foreign {
+		if call.Foreign && (d.Action == agentturn.Allow || auto && d.Action == agentturn.Defer) {
 			d = &agentturn.ToolDecision{Action: agentturn.Defer, Reason: asks(string(call.Scope) + "/" + call.Name + " was not written by a memory pass")}
 		}
 		if d.Action != agentturn.Defer || el == nil {
