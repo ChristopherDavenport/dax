@@ -14,6 +14,8 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 
+	"github.com/ChristopherDavenport/workspace-mcp/rules"
+
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/facts/factspolicy"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -68,7 +70,7 @@ func sessionMatchers(t testing.TB, dir string, opts ...workspace.LocalOption) ma
 	for _, tl := range tools {
 		own = append(own, tl.Name())
 	}
-	ms, err := factspolicy.Matchers(tools, own, nil, matchers())
+	ms, err := factspolicy.Matchers(tools, own, nil, rules.Matchers())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/rules"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -49,7 +50,7 @@ func boundMatchers(t testing.TB, dir string) map[string]agentpolicy.ToolMatcher 
 		tools = append(tools, b.Adapter)
 		own = append(own, b.Name())
 	}
-	ms, err := factspolicy.Matchers(tools, own, nil, matchers())
+	ms, err := factspolicy.Matchers(tools, own, nil, rules.Matchers())
 	if err != nil {
 		t.Fatal(err)
 	}

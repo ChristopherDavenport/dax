@@ -33,6 +33,7 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 
 	lang "github.com/ChristopherDavenport/workspace-mcp/language"
+	"github.com/ChristopherDavenport/workspace-mcp/rules"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -91,29 +92,25 @@ const (
 	unnamedStart = "language_server:start-unnamed"
 )
 
-// subjectMatcher matches a rule's specifier against a claim's subject: a
-// specifier ending in :* is a prefix of it, unnamedStart a start of a server not
-// among servers, and any other is the whole.
+// subjectMatcher is [rules.Subject] with one specifier more, unnamedStart: a start
+// of a server not among servers.
 func subjectMatcher(servers []string) func(spec string, args json.RawMessage) bool {
 	return func(spec string, args json.RawMessage) bool { return matches(servers, spec, args) }
 }
 
 func matches(servers []string, spec string, args json.RawMessage) bool {
-	var m struct {
-		Subject *string `json:"subject"`
+	if spec != unnamedStart {
+		return rules.Subject(spec, args)
 	}
-	if err := json.Unmarshal(args, &m); err != nil || m.Subject == nil {
+	var m struct {
+		Subject string `json:"subject"`
+	}
+	if json.Unmarshal(args, &m) != nil {
 		return false
 	}
-	if spec == unnamedStart {
-		eco, start := strings.CutPrefix(*m.Subject, startPrefix)
-		eco, _, _ = strings.Cut(eco, ":")
-		return start && !slices.Contains(servers, eco)
-	}
-	if p, ok := strings.CutSuffix(spec, "*"); ok && strings.HasSuffix(p, ":") {
-		return strings.HasPrefix(*m.Subject, p)
-	}
-	return *m.Subject == spec
+	eco, start := strings.CutPrefix(m.Subject, startPrefix)
+	eco, _, _ = strings.Cut(eco, ":")
+	return start && !slices.Contains(servers, eco)
 }
 
 // held keeps an A2A caller's calls from ending a server the person's session may

@@ -20,6 +20,7 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 
+	"github.com/ChristopherDavenport/workspace-mcp/rules"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -85,7 +86,7 @@ func New(maxRead int64) extension.Extension {
 			return []agentkit.Option{agentkit.WithTools(tool.ReadOutput())}, nil
 		},
 		InDir:    inDir,
-		Matchers: extension.FixedMatchers(matchers()),
+		Matchers: extension.FixedMatchers(rules.Matchers("bash", "background", "read", "write", "edit", "glob", "grep", "ls")),
 		Aliases:  aliases,
 		Policy:   policy.Rules{Allow: strings.Fields(allowRules), Ask: strings.Fields(askRules())},
 		ModeRules: map[string]policy.Rules{
