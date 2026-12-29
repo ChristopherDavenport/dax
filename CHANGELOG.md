@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.119 - 2026-12-29
 
 - Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.
 - Dependencies: every library of this project at its newest release, openresponses v0.0.28, agentturn v0.0.68, agenttool v0.0.52, agentsession v0.0.50 and workspace-mcp v0.0.35 among them. Nothing in them changes what dax does.
