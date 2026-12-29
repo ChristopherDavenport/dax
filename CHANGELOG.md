@@ -14,6 +14,8 @@ versions may break flags and the config file.
 - Fixed: a run that ended well exited 1, and wrote no `--result`, when its `--trajectory` could not be written. That is said on standard error now, and the exit status and the result are the run's.
 - Fixed: after `dax serve --a2a` was killed in the middle of a caller's run, the conversation went on without that turn, though its session held it. The model now reads the message, the calls and their results, and that a call which was running was cut off. If you, or another caller, also worked in that session, the turn is left out and `dax serve` says so, as the caller would read your part too. A command that ran on this machine is still not stopped by such a kill.
 - Fixed: `task_cancel` and `task_output` told an agent that a task's end comes to it when another of its conversations had started the task. They say now that it does not.
+- Fixed: every start of dax filled two tables of character widths, a megabyte each, whether it drew anything or not: some 45 ms, half of a start with no Windows directory on `PATH`. They are filled when a width is first asked for.
+- Dependencies: `github.com/mattn/go-runewidth` v0.0.34 (from v0.0.27), which does so.
 
 ## v0.0.119 - 2026-12-29
 

@@ -17,10 +17,12 @@ static:
 install:
 	$(GO) install ./cmd/dax
 
-# Race detector on, as CI runs it. The agent package alone takes up to twenty
-# minutes there.
+# Race detector on, as CI runs it. TESTS is what go test is given: every package
+# by default, of which those that nothing changed for are answered from go's cache.
+TESTS ?= ./...
+
 test:
-	$(GO) test -race -timeout 30m ./...
+	@GO="$(GO)" scripts/test.sh $(TESTS)
 
 vet:
 	$(GO) vet ./...

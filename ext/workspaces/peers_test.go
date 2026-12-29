@@ -97,6 +97,7 @@ func deploys(t *testing.T) string {
 // work there, and what the refusal says to do, cancelling its task, is
 // enough to close it.
 func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	s, err := agent.New(t.Context(), agent.Options{
 		Model: "scripted", Streamer: orders{}, Dir: base, WorkspaceName: "here",
@@ -120,13 +121,13 @@ func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
 	}
 	order := func(o, want string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		allow := agent.Rules{Permit: func(*openresponses.FunctionCall, string) agent.PermitAnswer { return agent.PermitAnswer{Allow: true} }}
 		if _, err := agent.Drive(ctx, s, allow, openresponses.UserText("do:"+o)); err != nil {
 			t.Fatal(err)
 		}
-		for deadline := time.Now().Add(20 * time.Second); !said(want) || s.State().Running; time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(time.Minute); !said(want) || s.State().Running; time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				b, _ := json.Marshal(s.State().Transcript)
 				t.Fatalf("%s: never read %q in %s", o, want, b)

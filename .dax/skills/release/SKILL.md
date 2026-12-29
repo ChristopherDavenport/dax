@@ -26,7 +26,9 @@ description: How a change to dax is recorded and shipped. Covers the CHANGELOG's
   a workspace with a go.work, run
   `GOWORK=off GOFLAGS=-mod=readonly make check`.
 - CI (`.github/workflows/ci.yml`) runs on pushes to main and on pull
-  requests.
+  requests, with the tests split over machines. While you work,
+  `make test TESTS=./policy` runs a part, and a `make test` runs only what
+  your change reaches: go answers for the other packages from its cache.
 
 ## Releasing
 

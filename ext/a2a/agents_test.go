@@ -388,14 +388,20 @@ func TestThePolicyOfAnAgentsCall(t *testing.T) {
 			t.Parallel()
 			var mu sync.Mutex
 			requests := 0
-			up := serveWith(t, echoing{}, serveOpts{route: func(_ http.ResponseWriter, req *http.Request) bool {
-				if req.Method == http.MethodPost {
-					mu.Lock()
-					requests++
-					mu.Unlock()
-				}
-				return false
-			}})
+			// The agent has a path of its own: another process may still ask at the
+			// port, which was its agent's before, and those are not counted.
+			const path = "/of-this-test"
+			up := serveWith(t, echoing{}, serveOpts{
+				endpoint: func(self string) string { return self + path },
+				route: func(_ http.ResponseWriter, req *http.Request) bool {
+					if req.URL.Path == path {
+						mu.Lock()
+						requests++
+						mu.Unlock()
+					}
+					return false
+				},
+			})
 			s := agentsSession{
 				model:   &chaining{calls: [][2]string{{tc.tool, tc.args}}},
 				remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: tc.rules,

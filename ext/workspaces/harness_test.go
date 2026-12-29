@@ -16,6 +16,7 @@ import (
 // Every tool of the box server's that acts on a place rather than in it is in the list
 // dax keeps out of every model's reach, so that a new one cannot appear unseen.
 func TestEveryHarnessToolIsListed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// A box server that is only listed: no place is made of its maker.
 	srv, err := wsbox.NewServer(wsbox.Options{
