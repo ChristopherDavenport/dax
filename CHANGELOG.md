@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.
+- Dependencies: every library of this project at its newest release, openresponses v0.0.28, agentturn v0.0.68, agenttool v0.0.52, agentsession v0.0.50 and workspace-mcp v0.0.35 among them. Nothing in them changes what dax does.
+
 ## v0.0.118 - 2026-12-29
 
 - Security: a call that waited beside a question ran by the rules it was first decided under. With the question open you could switch from `acceptEdits` to `default` or `plan`, answer, and a `write` allowed only by `acceptEdits` was still made. A call you approved in plan mode ran too. The rules in force when you answer count now: a call they deny does not run, approved or not, and a waiting call they would ask you about does not run until the model calls it again and you say yes. The model is told which. A sub-agent's call is not covered yet: your yes to its question runs it, though you switched modes meanwhile.

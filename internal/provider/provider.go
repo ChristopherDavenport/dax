@@ -457,9 +457,11 @@ func anthropicOptions(key string, keys *keySource, rt http.RoundTripper) []optio
 // command's key when keys is set, sending through rt when it is not
 // nil. genai insists on a key for this backend and sends it on every
 // request; the transport overwrites it with the command's, so the
-// placeholder never leaves the process.
+// placeholder never leaves the process. It names the API version, since
+// genai's own default is v1 from v1.78, which has no -latest models and
+// serves none of what is in v1beta alone.
 func geminiConfig(key string, keys *keySource, rt http.RoundTripper) *genai.ClientConfig {
-	cc := &genai.ClientConfig{APIKey: key, Backend: genai.BackendGeminiAPI}
+	cc := &genai.ClientConfig{APIKey: key, Backend: genai.BackendGeminiAPI, HTTPOptions: genai.HTTPOptions{APIVersion: "v1beta"}}
 	if keys != nil {
 		cc.APIKey = "from-api-key-command"
 	}
