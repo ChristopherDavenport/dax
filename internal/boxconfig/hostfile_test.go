@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// A config that declares a secret is taken only from a file no one else can
+// A config that declares a secret or allows groups is taken only from a file no one else can
 // write, and one in the project, whatever it declares, makes no box.
 func TestAHostConfigsFile(t *testing.T) {
 	// config is a config whose one MCP unit has the secret ref, none for "".
@@ -67,6 +67,25 @@ func TestAHostConfigsFile(t *testing.T) {
 				t.Errorf("LoadHostConfig = %v, want one naming %q and the path", err, tc.err)
 			}
 		})
+	}
+
+	for body, want := range map[string]string{
+		`{"groups":true}`:  "it allows groups, so it must be a regular file",
+		`{"groups":false}`: "",
+	} {
+		path := filepath.Join(t.TempDir(), "box-host.json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadHostConfig(path, true); err != nil {
+			t.Errorf("%s in your own file: %v", body, err)
+		}
+		if err := os.Chmod(path, 0o664); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadHostConfig(path, true); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s, writable by the group: %v, want %q", body, err, want)
+		}
 	}
 
 	root, err := filepath.EvalSymlinks(t.TempDir())

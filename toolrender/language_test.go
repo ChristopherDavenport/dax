@@ -95,7 +95,7 @@ func TestTheLanguageToolsAreDrawnByWhatTheyAsk(t *testing.T) {
 	all := lines(status.Output)
 	want := []string{clip(all[0])}
 	if len(all) > 1 {
-		want = append(want, fmt.Sprintf("… %d more lines (ctrl+o)", len(all)-1))
+		want = append(want, moreLines(len(all)-1))
 	}
 	if got := drawn(rs["language_server"].Body(status, false)); !slices.Equal(got, want) {
 		t.Errorf("status collapsed: %q, want %q of %q", got, want, all)
@@ -120,13 +120,21 @@ func TestTheLanguageToolsAreDrawnByWhatTheyAsk(t *testing.T) {
 		refs := run(t, tools["references"], `{"file":"a.go","line":4,"symbol":"Hello","include_declaration":true}`)
 		all := lines(refs.Output)
 		got := drawn(rs["references"].Body(refs, false))
-		if len(all) < 3 || len(got) != 2 || got[0] != clip(all[0]) || got[1] != fmt.Sprintf("… %d more lines (ctrl+o)", len(all)-1) {
+		if len(all) < 2 || len(got) != 2 || got[0] != clip(all[0]) || got[1] != moreLines(len(all)-1) {
 			t.Errorf("references collapsed: %q of %q", got, all)
 		}
 		if exp := drawn(rs["references"].Body(refs, true)); !slices.Equal(exp, all) {
 			t.Errorf("references expanded: %q, want %q", exp, all)
 		}
 	}
+}
+
+// moreLines is the line that says how many more are behind ctrl+o.
+func moreLines(n int) string {
+	if n == 1 {
+		return "… 1 more line (ctrl+o)"
+	}
+	return fmt.Sprintf("… %d more lines (ctrl+o)", n)
 }
 
 // checkTools are the real check tools in place over a temp directory.

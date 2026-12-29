@@ -167,6 +167,7 @@ func Plan(ctx context.Context, o Options) (checkout.DockerOptions, agentworkspac
 		// How many runs' output a place keeps, which check_output reads.
 		MaxKeptRuns: o.Host.CheckKeptRuns,
 		LooksSecret: o.LooksSecret,
+		Groups:      o.Host.Groups,
 	}
 	if sc := serviceConfig(r.Services); sc != nil {
 		if err := sc.Check(); err != nil {

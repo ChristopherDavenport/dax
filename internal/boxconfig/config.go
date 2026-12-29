@@ -126,6 +126,9 @@ type HostConfig struct {
 	// places its box server derives at once; 0 is DefaultPeersMax. A profile's own
 	// replaces the host's when it gives one.
 	PeersMax int `json:"peers_max,omitempty"`
+	// Groups lets a session's workspaces share a network by name (workspace_create's
+	// group), on which they reach each other and nothing else.
+	Groups bool `json:"groups,omitempty"`
 	// Services are the containers a box's place has beside it (a database, a queue),
 	// from a compose file on an internal network with no route out: see Services. A
 	// profile's own replaces the host's whole when it gives one.
@@ -350,7 +353,7 @@ type Resolved struct {
 // LoadHostConfig reads the box host config at path. A file that is not
 // there is the built-in config unless explicit, when it is an error;
 // a field the config does not know, or a value it refuses, is an error.
-// One that declares a secret is taken only from a file no one but the user and
+// One that declares a secret or allows groups is taken only from a file no one but the user and
 // root can change, links followed. CheckOutside is the rest of what a config's
 // file needs before a box is made from it.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
@@ -370,9 +373,9 @@ func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 	if err != nil {
 		return HostConfig{}, err
 	}
-	if h.hasSecrets() {
+	if what := h.own(); what != "" {
 		if err := checkTrust(f, links, os.Geteuid()); err != nil {
-			return HostConfig{}, fmt.Errorf("box host config %s: it declares a secret, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, err)
+			return HostConfig{}, fmt.Errorf("box host config %s: it %s, so it must be a regular file that you or root own and that no group or other can write, named directly or by links of yours or root's: %w", path, what, err)
 		}
 	}
 	h.path, h.through = path, through

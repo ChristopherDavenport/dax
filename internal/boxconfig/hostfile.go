@@ -4,8 +4,8 @@ package boxconfig
 // project, so a config there is refused wherever a box is made, started or
 // attached from it: it could give itself images, mounts or an env: value for
 // the next session. And one that declares a secret says what this machine
-// reads and where it is sent, so it is the user's own or root's, and not
-// writable by others.
+// reads and where it is sent, and one that allows groups opens one place to
+// another, so each is the user's own or root's, and not writable by others.
 
 import (
 	"errors"
@@ -17,14 +17,18 @@ import (
 	"syscall"
 )
 
-// hasSecrets reports whether a unit of h has a secret, of any source.
-func (h HostConfig) hasSecrets() bool {
+// own says what in h only a file no one else can write may say: a unit's secret, of
+// any source, and groups. "" is nothing.
+func (h HostConfig) own() string {
 	for _, u := range h.Units {
 		if len(u.Secrets) > 0 {
-			return true
+			return "declares a secret"
 		}
 	}
-	return false
+	if h.Groups {
+		return "allows groups"
+	}
+	return ""
 }
 
 // CheckOutside refuses a config read from a file that lies in project, where a

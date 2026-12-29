@@ -351,7 +351,9 @@ touches a path in it; the agent's first request does not hold it.
 A made workspace (`workspace_create`, `ext/workspaces`) is a place the box
 server makes or derives, on a connection of its own (`boxworkspaces.go`),
 joined to the session as an MCP server (`extension.Env.Workspaces`,
-`agent/made.go`). It is never reconnected: the connection holds the place.
+`agent/made.go`). Its `group` is the box server's own argument, with the
+workspace's name as the member's: the network is agentworkspace's. It is
+never reconnected: the connection holds the place.
 The session grants `mcp__<name>__*`, bound to the place's id and never
 kept, and agentkit's tool filter keeps the box's lifecycle tools from every
 model. The extension keeps the table; a name is used once. A close marks

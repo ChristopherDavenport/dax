@@ -35,6 +35,7 @@ type boxWorkspaces struct {
 	maxRead int64
 	most    int
 	terms   string
+	groups  bool
 	sweep   sync.Once
 
 	mu  sync.Mutex
@@ -58,11 +59,11 @@ func newBoxWorkspaces(ctx context.Context, hc boxconfig.HostConfig, req boxconfi
 	case rules.Internet == boxconfig.InternetAllow && len(rules.Allow) > 0:
 		network = "with network to " + strings.Join(rules.Allow, ", ")
 	}
-	return &boxWorkspaces{ctx: ctx, maxRead: maxRead, most: cmp.Or(r.PeersMax, boxconfig.DefaultPeersMax),
+	return &boxWorkspaces{ctx: ctx, maxRead: maxRead, most: cmp.Or(r.PeersMax, boxconfig.DefaultPeersMax), groups: hc.Groups,
 		terms: network + ", and fetch, where it has it, reaches the package hosts; a copy of the directory takes its ignored files, but for those whose names look like a secret's, and what it takes can be read there unasked"}, nil
 }
 
-func (b *boxWorkspaces) Limits() (int, string) { return b.most, b.terms }
+func (b *boxWorkspaces) Limits() (int, string, bool) { return b.most, b.terms, b.groups }
 
 func (b *boxWorkspaces) Own() (workspaces.Place, string) {
 	b.mu.Lock()
@@ -117,8 +118,8 @@ func (b *boxWorkspaces) bind(_ context.Context, r *mcpclient.Remote) workspaces.
 // boxPlace is a made workspace's place: a clone, which ends with its workspace.
 type boxPlace struct{ *boxplace.Lifecycle }
 
-func (p boxPlace) Make(ctx context.Context) (workspace.Made, error) {
-	made, _, err := p.Lifecycle.Make(ctx, workspace.ModeClone, false)
+func (p boxPlace) Make(ctx context.Context, group *workspace.PlaceGroup) (workspace.Made, error) {
+	made, _, err := p.Lifecycle.Make(ctx, workspace.ModeClone, false, group)
 	return made, err
 }
 

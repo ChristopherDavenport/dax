@@ -23,14 +23,14 @@ require (
 	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229094231-fc69772d94fd
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229094231-fc69772d94fd
 	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229094231-fc69772d94fd
-	github.com/ChristopherDavenport/agentworkspace v0.0.34
-	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.34
-	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.34
+	github.com/ChristopherDavenport/agentworkspace v0.0.35-0.20261229094158-78bbe23a594d
+	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.35-0.20261229094158-78bbe23a594d
+	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.35-0.20261229094158-78bbe23a594d
 	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.9
 	github.com/ChristopherDavenport/openresponses v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.28
-	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229092933-d61910c4358e
+	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229101145-41f2628f75ee
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
@@ -53,7 +53,7 @@ require (
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.12 // indirect
 	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b
-	github.com/ChristopherDavenport/agentworkspace/compose v0.0.34 // indirect
+	github.com/ChristopherDavenport/agentworkspace/compose v0.0.35-0.20261229094158-78bbe23a594d // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect

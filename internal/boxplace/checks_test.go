@@ -142,7 +142,7 @@ func TestChecksReachTheModelAndTheReturnSaysTheirState(t *testing.T) {
 			}
 			defer r.Close()
 			l := NewLifecycle(r)
-			if _, _, err := l.Make(ctx, agentworkspace.ModeClone, false); err != nil {
+			if _, _, err := l.Make(ctx, agentworkspace.ModeClone, false, nil); err != nil {
 				t.Fatalf("Make: %v", err)
 			}
 
@@ -305,7 +305,7 @@ func TestTheOfferingIsStartedWithTheLanguageServers(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close()
-			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false); err != nil {
+			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false, nil); err != nil {
 				t.Fatalf("Make: %v", err)
 			}
 			argv := p.lastArgv()
@@ -367,7 +367,7 @@ func TestABoxWithLanguageServersMakesItsPlace(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close()
-			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false); err != nil {
+			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false, nil); err != nil {
 				t.Fatalf("Make: %v", err)
 			}
 			offered := false

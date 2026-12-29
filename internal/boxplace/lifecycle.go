@@ -42,6 +42,21 @@ func NewLifecycle(c Caller) *Lifecycle { return &Lifecycle{c: c} }
 type makeArgs struct {
 	Mode       agentworkspace.MakeMode `json:"mode,omitempty"`
 	Persistent bool                    `json:"persistent,omitempty"`
+	groupArgs
+}
+
+// groupArgs are the arguments of make and derive that put the place in a group; none is
+// sent without one.
+type groupArgs struct {
+	Group  string `json:"group,omitempty"`
+	Member string `json:"member,omitempty"`
+}
+
+func groupArgsOf(g *agentworkspace.PlaceGroup) groupArgs {
+	if g == nil {
+		return groupArgs{}
+	}
+	return groupArgs{g.Name, g.Member}
 }
 
 // Sweep finds the places left behind and settles them, and answers what was
@@ -56,11 +71,11 @@ func (l *Lifecycle) Sweep(ctx context.Context) ([]agentworkspace.Swept, error) {
 // server allows them. The place's statement is the whole one the box answers. found reports whether the box took the location's running
 // persistent place rather than making one; a box that does not say reads as
 // made. On an error, the place the make left behind, if any, comes back beside
-// it.
-func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, persistent bool) (agentworkspace.Made, bool, error) {
+// it. group is the group the place joins, nil for none.
+func (l *Lifecycle) Make(ctx context.Context, mode agentworkspace.MakeMode, persistent bool, group *agentworkspace.PlaceGroup) (agentworkspace.Made, bool, error) {
 	var ans arrived
 	var partial agentworkspace.Made
-	if err := l.call(ctx, "make", makeArgs{Mode: mode, Persistent: persistent}, &ans, &partial); err != nil {
+	if err := l.call(ctx, "make", makeArgs{Mode: mode, Persistent: persistent, groupArgs: groupArgsOf(group)}, &ans, &partial); err != nil {
 		return partial, false, err
 	}
 	return ans.made(), ans.Found, nil
@@ -268,12 +283,13 @@ func shortLine(s string) string {
 }
 
 // Derive makes this session's place a new one from a snapshot of the place
-// from, which another session holds.
-func (l *Lifecycle) Derive(ctx context.Context, from string) (agentworkspace.Made, error) {
+// from, which another session holds, in group, nil for none.
+func (l *Lifecycle) Derive(ctx context.Context, from string, group *agentworkspace.PlaceGroup) (agentworkspace.Made, error) {
 	var ans arrived
 	err := l.call(ctx, "derive", struct {
 		From string `json:"from"`
-	}{from}, &ans, nil)
+		groupArgs
+	}{from, groupArgsOf(group)}, &ans, nil)
 	return ans.made(), err
 }
 

@@ -18,6 +18,8 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
 
 // fakeServerMaker is the part of the place maker a box server uses, with no
@@ -48,20 +50,22 @@ func TestServerOptions(t *testing.T) {
 		name           string
 		mode           agentworkspace.MakeMode
 		persistent     bool
+		groups         bool
 		wantRW         bool
 		wantPersistent bool
 	}{
 		{name: "clone, not persistent", mode: agentworkspace.ModeClone},
+		{name: "clone, the host config allows groups", mode: agentworkspace.ModeClone, groups: true},
 		{name: "rw", mode: agentworkspace.ModeRW, wantRW: true},
 		{name: "clone, persistent", mode: agentworkspace.ModeClone, persistent: true, wantPersistent: true},
 		{name: "rw, persistent", mode: agentworkspace.ModeRW, persistent: true, wantRW: true, wantPersistent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := Options{Mode: tc.mode, Persistent: tc.persistent, Project: "app"}
+			o := Options{Mode: tc.mode, Persistent: tc.persistent, Project: "app", Host: boxconfig.HostConfig{Groups: tc.groups}}
 			s := ServerSettings{Name: "dax", Version: "v1", Sets: sets, MaxReadBytes: 4096}
 			got := serverOptions(fakeServerMaker{}, req, o, s)
 
-			if want := (box.Allow{RW: tc.wantRW, Persistent: tc.wantPersistent}); got.Allow != want {
+			if want := (box.Allow{RW: tc.wantRW, Persistent: tc.wantPersistent, Groups: tc.groups}); got.Allow != want {
 				t.Errorf("Allow = %+v, want %+v", got.Allow, want)
 			}
 			if got.Request.Mode != "" || got.Request.Persistent {
@@ -333,7 +337,7 @@ func TestAMakeOverAnotherDaxsPlaceSaysWhatToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	_, _, err = NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, true)
+	_, _, err = NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, true, nil)
 	if err == nil {
 		t.Fatal("the make succeeded")
 	}
@@ -376,7 +380,7 @@ func TestTheLifecycleClientDrivesABoxServer(t *testing.T) {
 	if _, err := l.Sweep(ctx); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
-	made, _, err := l.Make(ctx, agentworkspace.ModeClone, false)
+	made, _, err := l.Make(ctx, agentworkspace.ModeClone, false, nil)
 	if err != nil {
 		t.Fatalf("Make: %v", err)
 	}

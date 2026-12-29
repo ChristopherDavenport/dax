@@ -190,7 +190,7 @@ func serverOptions(m serverMaker, req agentworkspace.MakeRequest, o Options, s S
 			return made, true, nil
 		},
 		Request:      req,
-		Allow:        box.Allow{RW: o.Mode == agentworkspace.ModeRW, Persistent: o.Persistent},
+		Allow:        box.Allow{RW: o.Mode == agentworkspace.ModeRW, Persistent: o.Persistent, Groups: o.Host.Groups},
 		Offer:        func(made agentworkspace.Made) []string { return OfferArgs(made, o.Project, s.MaxReadBytes) },
 		Sets:         s.Sets,
 		MaxReadBytes: s.MaxReadBytes,

@@ -176,7 +176,7 @@ func newSpacesRig(t *testing.T, own bool, edit func(*agent.Options)) *spacesRig 
 		}
 		t.Cleanup(func() { c.Close() })
 		lc := link.Bind(ctx, c).(boxPlace).Lifecycle
-		made, _, err := lc.Make(ctx, workspace.ModeClone, false)
+		made, _, err := lc.Make(ctx, workspace.ModeClone, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -400,6 +400,44 @@ func TestWhatAsks(t *testing.T) {
 			}
 			if ran != 3-c.refused {
 				t.Errorf("%d of the calls ran: %q", ran, out)
+			}
+		})
+	}
+	t.Run("a group", func(t *testing.T) {
+		t.Parallel()
+		r := newSpacesRig(t, false, nil)
+		grouped := [2]string{"workspace_create", `{"name":"w","group":"site"}`}
+		// The person's box host config allows none, so nobody is asked.
+		if out := strings.Join(r.run(t, grouped), "\n"); len(r.asked) != 0 || !strings.Contains(out, `"groups": true`) {
+			t.Fatalf("asked %v: %s", r.asked, out)
+		}
+		r.b.groups = true
+		r.create(t, grouped[1])
+		if len(r.asked) != 1 || !strings.Contains(r.why[0], covers) || !strings.Contains(r.why[0], `the other workspaces of the group "site" reach each other on every port`) {
+			t.Errorf("asked %v: %q", r.asked, r.why)
+		}
+	})
+	// A rule for the making, as one written before there were groups, is none for joining.
+	for name, c := range map[string]struct {
+		allow []string
+		asked int
+	}{
+		"the create allowed":           {[]string{"workspace_create"}, 1},
+		"the create and another group": {[]string{"workspace_create", "workspace_group(other)"}, 1},
+		"the create and the group":     {[]string{"workspace_create", "workspace_group(site)"}, 0},
+	} {
+		t.Run("a group, "+name, func(t *testing.T) {
+			t.Parallel()
+			r := newSpacesRig(t, false, func(o *agent.Options) { o.Policy.User.Allow = c.allow })
+			r.b.groups = true
+			r.create(t, `{"name":"w","group":"site"}`)
+			if len(r.asked) != c.asked || c.asked > 0 && !strings.Contains(r.why[0], `the group "site"`) {
+				t.Errorf("asked %v: %q, want %d", r.asked, r.why, c.asked)
+			}
+			n := len(r.asked)
+			r.create(t, `{"name":"x"}`)
+			if len(r.asked) != n {
+				t.Errorf("one in no group asked, though its making is allowed: %q", r.why)
 			}
 		})
 	}
@@ -769,8 +807,11 @@ func TestOpeningAPlace(t *testing.T) {
 	if _, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{}, boxconfig.Request{Profile: "nothing"}, 0); err == nil {
 		t.Error("a config that does not resolve offers workspaces")
 	}
+	if b, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{Groups: true}, boxconfig.Request{}, 0); err != nil || !b.groups {
+		t.Errorf("a config that allows groups: %v", err)
+	}
 	got, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{}, boxconfig.Request{}, 0)
-	if most, terms := got.Limits(); err != nil || most != boxconfig.DefaultPeersMax || !strings.HasPrefix(terms, "with no network, and fetch") || !strings.Contains(terms, "look like a secret") {
+	if most, terms, groups := got.Limits(); err != nil || groups || most != boxconfig.DefaultPeersMax || !strings.HasPrefix(terms, "with no network, and fetch") || !strings.Contains(terms, "look like a secret") {
 		t.Errorf("the defaults: %d, %q, %v", most, terms, err)
 	}
 	m := newPeerFakeMaker(t)
@@ -790,7 +831,7 @@ func TestOpeningAPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := link.Bind(ctx, c).Make(ctx); err != nil {
+		if _, err := link.Bind(ctx, c).Make(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
 		c.Close()
@@ -819,11 +860,11 @@ func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
 		return link.Bind(ctx, c).(boxPlace).Lifecycle
 	}
 	own, copied := connected(), connected()
-	made, _, err := own.Make(ctx, workspace.ModeClone, false)
+	made, _, err := own.Make(ctx, workspace.ModeClone, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := copied.Derive(ctx, made.ID)
+	child, err := copied.Derive(ctx, made.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

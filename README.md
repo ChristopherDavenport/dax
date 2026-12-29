@@ -623,6 +623,18 @@ not. Callers from outside are offered none of it.
   of a workspace or of the box holds no ignored files. A repository with
   submodules or nested repositories cannot be copied, and a `--box`
   session in mode `rw` makes none. At most `peers_max` are open at once.
+- `group` has workspaces reach each other: those made with the same `group`
+  share a network, where a server one runs answers the others at
+  `http://<workspace name>.internal:<port>`, on any port, if it listens on
+  `0.0.0.0` and not on `localhost`. Your [box host
+  config](docs/sandbox.md#the-box-host-config) has to say `"groups": true`,
+  and the runtime has to be `runc`. A group reaches neither this machine, your
+  network nor another group, and gives no internet: each has what the profile
+  gives it. It is this session's alone. A copy of a member is in none unless its
+  own `group` names one, and the session's own workspace joins none. Each member
+  can attack the others, so put together only what may. A rule of yours that
+  allows `workspace_create` does not cover joining: dax asks, unless
+  `workspace_group(<group>)` is allowed too.
 - `workspaces` lists the session's own workspace, this machine and the
   others you hold a tool of. An agent lists the workspaces it made, works
   in or holds a tool of, may close one it does not work in, and hears of no

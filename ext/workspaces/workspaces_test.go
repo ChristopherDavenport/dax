@@ -40,6 +40,8 @@ type fakeMaker struct {
 	// kind is the descriptor's of a place made, "" for a container.
 	kind string
 	most int
+	// noGroups is a host config that allows none.
+	noGroups bool
 	// ended are the places whose connection the server saw end.
 	ended []string
 }
@@ -65,11 +67,11 @@ func (m *fakeMaker) said() []string {
 
 func (m *fakeMaker) Own() (workspaces.Place, string) { return nil, "" }
 
-func (m *fakeMaker) Limits() (int, string) {
+func (m *fakeMaker) Limits() (int, string, bool) {
 	if m.most == 0 {
-		return 8, "with no network"
+		return 8, "with no network", !m.noGroups
 	}
-	return m.most, "with no network"
+	return m.most, "with no network", !m.noGroups
 }
 
 func (m *fakeMaker) Open(ctx context.Context) (workspaces.Link, error) {
@@ -115,16 +117,24 @@ func (p *fakePlace) made() workspace.Made {
 		Place: workspace.Place{Network: &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkNone}}}
 }
 
-func (p *fakePlace) Make(context.Context) (workspace.Made, error) {
-	if err := p.m.do("make", "make "+p.id); err != nil {
+// in is a group a place was asked for, in words, "" for none.
+func in(g *workspace.PlaceGroup) string {
+	if g == nil {
+		return ""
+	}
+	return " in " + g.Name + " as " + g.Member
+}
+
+func (p *fakePlace) Make(_ context.Context, group *workspace.PlaceGroup) (workspace.Made, error) {
+	if err := p.m.do("make", "make "+p.id+in(group)); err != nil {
 		return workspace.Made{}, err
 	}
 	return p.made(), nil
 }
 
-func (p *fakePlace) Derive(_ context.Context, from string) (workspace.Made, error) {
+func (p *fakePlace) Derive(_ context.Context, from string, group *workspace.PlaceGroup) (workspace.Made, error) {
 	p.copied = true
-	if err := p.m.do("derive", "derive "+p.id+" from "+from); err != nil {
+	if err := p.m.do("derive", "derive "+p.id+" from "+from+in(group)); err != nil {
 		return workspace.Made{}, err
 	}
 	return p.made(), nil
@@ -324,6 +334,13 @@ func TestWorkspaces(t *testing.T) {
 			closing(`{"name":"a"}`),
 			create(`{"name":"b"}`),
 		}, calls: []string{"make p1", "return p1", "make p2"}},
+		{name: "a group is joined under the workspace's name, by one made and one copied", steps: []step{
+			create(`{"name":"web","group":"site"}`),
+			create(`{"name":"client","from":"web","group":"site"}`),
+			create(`{"name":"alone","from":"web"}`),
+			list("alone.internal", "web.internal in the group site", "client.internal in the group site"),
+			failing("make", errors.New("the group \"site\" already has a member"), create(`{"name":"x","group":"site"}`, "already has a member")),
+		}, calls: []string{"make p1 in site as web", "derive p2 from p1 in site as client", "derive p3 from p1", "make p4 in site as x"}},
 		{name: "names", steps: []step{
 			refused(create(`{"name":"here"}`, "the name here cannot be used: choose another")),
 			create(`{"name":"a"}`),

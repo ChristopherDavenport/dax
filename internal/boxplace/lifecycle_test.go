@@ -149,7 +149,7 @@ func TestLifecycleMake(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeCaller{res: tc.res, err: tc.err}
-			got, found, err := NewLifecycle(f).Make(context.Background(), tc.mode, tc.persist)
+			got, found, err := NewLifecycle(f).Make(context.Background(), tc.mode, tc.persist, nil)
 			expectInline(t, f)
 			if f.call.Tool != "make" {
 				t.Errorf("tool = %q, want make", f.call.Tool)
@@ -283,7 +283,7 @@ func TestLifecyclePlacesCalls(t *testing.T) {
 		want       any
 	}{
 		{"derive", `{"from":"ffffffffffff"}`, made,
-			func(l *Lifecycle) (any, error) { m, err := l.Derive(ctx, "ffffffffffff"); return m.ID, err }, "0123456789ab"},
+			func(l *Lifecycle) (any, error) { m, err := l.Derive(ctx, "ffffffffffff", nil); return m.ID, err }, "0123456789ab"},
 		{"bring", `{"from":"0123456789ab","as":"x"}`, brought,
 			func(l *Lifecycle) (any, error) { return l.Bring(ctx, "0123456789ab", "x") }, brought},
 		{"drop", `{"place":"0123456789ab"}`, map[string]any{},
@@ -315,5 +315,30 @@ func checkErr(t *testing.T, err error, want string) {
 		t.Fatalf("unexpected error: %v", err)
 	case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
 		t.Fatalf("error = %v, want one containing %q", err, want)
+	}
+}
+
+// A group's two arguments go with a make and a derive that name one, and with no other.
+func TestLifecycleNamesAGroup(t *testing.T) {
+	group := &agentworkspace.PlaceGroup{Name: "site", Member: "web"}
+	for _, tc := range []struct {
+		name  string
+		call  func(*Lifecycle) error
+		wants string
+	}{
+		{"make", func(l *Lifecycle) error {
+			_, _, err := l.Make(t.Context(), agentworkspace.ModeClone, false, group)
+			return err
+		}, `{"mode":"clone","group":"site","member":"web"}`},
+		{"derive", func(l *Lifecycle) error { _, err := l.Derive(t.Context(), "p1", group); return err }, `{"from":"p1","group":"site","member":"web"}`},
+		{"derive", func(l *Lifecycle) error { _, err := l.Derive(t.Context(), "p1", nil); return err }, `{"from":"p1"}`},
+	} {
+		f := &fakeCaller{res: agenttool.Text(`{"made":{"id":"p2"}}`)}
+		if err := tc.call(NewLifecycle(f)); err != nil {
+			t.Fatal(err)
+		}
+		if f.call.Tool != tc.name || string(f.call.Args) != tc.wants {
+			t.Errorf("%s %s, want %s %s", f.call.Tool, f.call.Args, tc.name, tc.wants)
+		}
 	}
 }

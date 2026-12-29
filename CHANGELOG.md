@@ -37,6 +37,9 @@ versions may break flags and the config file.
 - Changed: `extension.Extension` has `Build`, a `toolset.Builder` for an extension whose tools are a library's whole set, and `Serves`, which says whether it has tools of its own to run. `ext/language` uses it in place of `Tools`, and its `Rules` ask only about a server not named.
 - Dependencies: workspace-mcp v0.0.36, whose language set is version 2: a box image's `workspace-mcp` must be the same release.
 - Dependencies: agentkit with `Control.TakeUp`, which takes up the tasks a session left open and ends its other background work as it resumes. dax did this itself; what it does is as before.
+- Added: workspaces of one session can reach each other. `workspace_create` takes `group`: those made with the same one share a network and call each other's servers at `http://<workspace name>.internal:<port>`, on any port. A group reaches neither this machine, your network, another group nor the internet, and gives a member nothing of another's internet access. It needs `"groups": true` in your box host config, which must then be a file that no group or other can write, as one with a secret must, and the runtime `runc`. Joining asks by itself: a rule of yours that allows `workspace_create` does not cover it, and `workspace_group(site)` does. See *Workspaces* in the README.
+- Changed: the public API of `ext/workspaces`: `Place`'s `Make` and `Derive` take the group, and `Maker.Limits` says whether groups are allowed.
+- Dependencies: agentworkspace and workspace-mcp, whose releases with groups bring the above.
 
 ## v0.0.119 - 2026-12-29
 

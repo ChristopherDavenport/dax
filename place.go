@@ -247,7 +247,7 @@ func sweepPlaces(ctx context.Context, lc *boxplace.Lifecycle, say func(string)) 
 func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
 	say := func(line string) { fmt.Fprintln(w, view.Clean(line)) }
 	sweepPlaces(ctx, lc, say)
-	made, found, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
+	made, found, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent, nil)
 	if err != nil {
 		return workspace.Made{}, fmt.Errorf("make place: %w", err)
 	}
