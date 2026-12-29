@@ -2939,7 +2939,7 @@ func mcpCommand(ws workspace.Starter, m MCPServer) (mcpDial, error) {
 	}
 	t, err := servers.Transport(ws, srv, mcpWarnings(m.Name))
 	if errors.Is(err, servers.ErrSecret) {
-		err = fmt.Errorf("secret_env: %w", err)
+		err = fmt.Errorf("secret_env: %w; the server is not started without it", err)
 	}
 	if err != nil {
 		return nil, err

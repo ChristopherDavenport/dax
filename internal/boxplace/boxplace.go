@@ -44,8 +44,9 @@ type Options struct {
 	// PassEnv names, and without Never's whatever names them (the model's key's
 	// variable among them), which no env: reference and no command: line reads.
 	Environ, PassEnv, Never []string
-	// LockDir holds the units' containers' locks; empty is
-	// container.DefaultLockDir.
+	// LockDir holds the locks of the units' containers and of the maker's
+	// places; empty is each one's default. dax's command line leaves it empty,
+	// as it must: a dax of before shares those locks with this one only there.
 	LockDir string
 	// StateDir is where the place maker keeps its places
 	// (checkout.DockerOptions.StateDir); empty is the maker's default.

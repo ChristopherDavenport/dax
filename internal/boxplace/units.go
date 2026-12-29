@@ -226,18 +226,3 @@ func secretsOf(s boxconfig.Settings, never []string, resolve func(context.Contex
 	}
 	return out
 }
-
-// UnitSecrets is what a unit of s started under o would be given, read as a
-// start reads it, with nothing started. The tests of dax's command line check
-// by it that the Options it builds keep dax's own keys from every unit.
-func UnitSecrets(ctx context.Context, o Options, s boxconfig.Settings) (map[string]string, error) {
-	out := map[string]string{}
-	for name, read := range secretsOf(s, o.Never, resolver(o)) {
-		v, err := read(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("secret %s: %w", name, err)
-		}
-		out[name] = v
-	}
-	return out, nil
-}

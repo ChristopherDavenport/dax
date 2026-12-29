@@ -339,7 +339,11 @@ matched as written and as JSON encoders write it inside a string, and
 so is each line of 8 bytes or more of a value that has several, such as
 a key file. A shorter line is not found, and a value with no line that
 long, the white space around it not counted, is refused: replacing it
-would break the server's own messages.
+would break the server's own messages. Going line by line has a cost: a
+line of a value that the server also writes for its own reasons, such as
+`"type": "service_account",` of a JSON key, is replaced there too. And a
+line is matched as the value has it, so what a server decodes out of one,
+such as the key inside that JSON, is not found.
 
 It is a backstop, not a guarantee. A value the server encodes another
 way (base64, reversed, hashed), splits across two messages or two
