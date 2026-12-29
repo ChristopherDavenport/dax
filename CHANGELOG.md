@@ -7,6 +7,8 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: a subscription to an MCP server's events is one watch for the session's life. An outage of the server no longer ends it in the record and starts another: dax goes on polling, at most a minute apart, and says a failure in the same words at most once in ten minutes.
+- Changed: where a subscription left off is kept in `~/.dax/mcp-events`, a file each. The first start of this version goes on from `~/.dax/mcp-events.json`, which is then not used: once each server you subscribe to has been polled you can remove it and its `.lock`. A cursor that cannot be read, or that another user could write, is said, and its events wait until it can be. If you go back to an earlier dax, it goes on from `~/.dax/mcp-events.json`, which this one does not write, so it tells you again what this one already delivered (a resumed session skips those among the last 256 in its record); without that file it starts from now.
 - Added: `compact` in your config sets the compaction budget, as `--compact` does for one start: 16384 or more, since the budget covers the instructions and the tools too, or 0 for no compaction. A project's file may not set it.
 - Fixed: `/permissions` printed a rule with a line break in it as two lines, and the second could read as a rule there is not. Each rule is one line now.
 - Changed: when dax refuses the allow rules in a project's `.dax/config.json`, the message names them.

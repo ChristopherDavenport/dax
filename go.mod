@@ -8,7 +8,7 @@ require (
 	github.com/ChristopherDavenport/agentconsole v0.0.48
 	github.com/ChristopherDavenport/agentecosystem v0.0.12
 	github.com/ChristopherDavenport/agenteval v0.0.23
-	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229093927-9991b41c5b2e
+	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229181641-d0d66abfd7aa
 	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b
 	github.com/ChristopherDavenport/agentmonitor v0.0.3
 	github.com/ChristopherDavenport/agentpolicy v0.0.25

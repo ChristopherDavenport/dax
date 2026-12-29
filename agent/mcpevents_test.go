@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,8 @@ type eventServer struct {
 	et  *mcpserver.EventType
 	// down makes every request fail, as a server that is out.
 	down atomic.Bool
+	// refused counts the requests down failed.
+	refused atomic.Int32
 }
 
 func newEventServer(t *testing.T) *eventServer {
@@ -70,6 +73,7 @@ func newEventServer(t *testing.T) *eventServer {
 	es := &eventServer{srv: srv, et: et}
 	es.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if es.down.Load() {
+			es.refused.Add(1)
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
 		}
@@ -99,9 +103,21 @@ func eventOptions(t *testing.T, model openresponses.Streamer, es *eventServer) O
 // cursorSaved says the first poll came back: from then on an event
 // emitted is seen, since a first poll starts from now. The cursor is
 // kept under the source's id.
-func cursorSaved(o Options) bool {
-	b, err := os.ReadFile(filepath.Join(o.UserDir, mcpEventsFile))
-	return err == nil && strings.Contains(string(b), `"`+mcpclient.SourceID("ci", "deploy", nil)+`"`)
+func cursorSaved(o Options) bool { return savedCursor(o) != "" }
+
+// savedCursor is the cursor kept of the ci server's deploy events, "" for none.
+func savedCursor(o Options) string {
+	c, _ := agentkit.DirCursors(filepath.Join(o.UserDir, mcpEventsDir)).Load(context.Background(), mcpclient.SourceID("ci", "deploy", nil))
+	return c
+}
+
+// cursorsPrivate checks that nobody else can read what the user subscribes to.
+func cursorsPrivate(t *testing.T, o Options) {
+	t.Helper()
+	fi, err := os.Stat(filepath.Join(o.UserDir, mcpEventsDir))
+	if err != nil || fi.Mode().Perm()&0o077 != 0 {
+		t.Errorf("the cursors' directory: %v, %v; want it private", fi, err)
+	}
 }
 
 func idle(s *Session) bool {
@@ -396,16 +412,7 @@ func TestEventsResumeFromTheSavedCursorAcrossASession(t *testing.T) {
 	waitCond(t, "r1", func() bool { return transcriptHas(s, "r1") && idle(s) })
 	s.Close()
 
-	b, err := os.ReadFile(filepath.Join(o.UserDir, mcpEventsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi, _ := os.Stat(filepath.Join(o.UserDir, mcpEventsFile)); fi.Mode().Perm()&0o077 != 0 {
-		t.Errorf("the cursor file is mode %04o", fi.Mode().Perm())
-	}
-	if !strings.Contains(string(b), `"`+mcpclient.SourceID("ci", "deploy", nil)+`"`) {
-		t.Errorf("cursor file = %s", b)
-	}
+	cursorsPrivate(t, o)
 
 	es.emit(t, "r2", `{}`)
 	s2, err := New(t.Context(), o)
@@ -524,7 +531,7 @@ func TestAnEventsBlockTheSessionCannotServeIsRefused(t *testing.T) {
 func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
-		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*serverSource).Watch")
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*mcpSource).Watch")
 	}
 	es := newEventServer(t)
 	o := eventOptions(t, &echo.Adapter{}, es)
@@ -554,75 +561,41 @@ func TestEventGoroutinesEndWithTheServerAndTheSession(t *testing.T) {
 	}
 }
 
-// The cursor file is private and keyed by the source's id: server, type
-// and arguments.
-func TestFileCursors(t *testing.T) {
+// The first session of this version goes on from the file of the older ones, and
+// what it cannot read of it is said, not passed over.
+func TestEventsGoOnFromTheOlderCursors(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "user")
-	f := &fileCursors{path: filepath.Join(dir, mcpEventsFile)}
-	a := sourceCursors{store: f}
-	ctx := context.Background()
-	k1 := mcpclient.SourceID("ci", "deploy", json.RawMessage(`{"x":1,"y":2}`))
-	k2 := mcpclient.SourceID("ci", "deploy", json.RawMessage(`{"y":2, "x":1}`))
-	k3 := mcpclient.SourceID("ci", "deploy", json.RawMessage(`{"x":2}`))
-	other := mcpclient.SourceID("ops", "deploy", json.RawMessage(`{"x":1,"y":2}`))
-	if c, err := a.Load(ctx, k1); err != nil || c != "" {
-		t.Fatalf("a fresh load = %q, %v", c, err)
-	}
-	if err := a.Save(ctx, k1, "c1"); err != nil {
+	es := newEventServer(t)
+	o := eventOptions(t, &gated{}, es)
+	s, err := New(t.Context(), o)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := a.Load(ctx, k2); c != "c1" {
-		t.Errorf("the same arguments spelt otherwise: %q", c)
-	}
-	for name, k := range map[string]string{"other arguments": k3, "another server": other} {
-		if c, _ := a.Load(ctx, k); c != "" {
-			t.Errorf("%s shares a cursor: %q", name, c)
-		}
-	}
-	fi, err := os.Stat(f.path)
-	if err != nil || fi.Mode().Perm()&0o077 != 0 {
-		t.Errorf("the file: %v, %v", fi, err)
-	}
-	if err := os.Chmod(f.path, 0o666); err != nil {
+	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
+	s.Close()
+	id, file := mcpclient.SourceID("ci", "deploy", nil), filepath.Join(o.UserDir, "mcp-events.json")
+	b, _ := json.Marshal(map[string]any{"cursors": map[string]string{id: savedCursor(o)}})
+	if err := errors.Join(os.WriteFile(file, b, 0o600), os.RemoveAll(filepath.Join(o.UserDir, mcpEventsDir))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Load(ctx, k1); err == nil || !strings.Contains(err.Error(), "writable by other users") {
-		t.Errorf("a file others can write: %v", err)
+	es.emit(t, "between", `{}`)
+	s, err = New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	waitCond(t, "what came between", func() bool { return transcriptHas(s, `"id":"between"`) && idle(s) })
+	waitCond(t, "its cursor", func() bool { return savedCursor(o) != "" })
+	s.Close()
 
-// A subscription's cursor is read from the key the poll loop before
-// the watch kept until one is saved under the source's id; the save
-// goes under the id, and the old key is left in place.
-func TestSourceCursorsReadTheOldKeyUntilTheNewIsSaved(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := &fileCursors{path: filepath.Join(t.TempDir(), "user", mcpEventsFile)}
-	args := json.RawMessage(`{"env":"prod"}`)
-	id := mcpclient.SourceID("ci", "deploy", args)
-	old := cursorKey("ci", mcpclient.EventKey("deploy", args))
-	c := sourceCursors{store: f, old: old}
-	if err := f.Save(ctx, old, "from-the-loop"); err != nil {
+	kept, err := olderCursors{agentkit.DirCursors(filepath.Join(o.UserDir, mcpEventsDir)), file}.Load(t.Context(), id)
+	if err != nil || kept != savedCursor(o) {
+		t.Errorf("%q, %v; want the newer cursor %q", kept, err, savedCursor(o))
+	}
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := c.Load(ctx, id); err != nil || got != "from-the-loop" {
-		t.Fatalf("with only the old key: %q, %v", got, err)
-	}
-	if err := c.Save(ctx, id, "from-the-watch"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := c.Load(ctx, id); err != nil || got != "from-the-watch" {
-		t.Errorf("after a save: %q, %v", got, err)
-	}
-	if v, err := f.Load(ctx, id); err != nil || v == nil || *v != "from-the-watch" {
-		t.Errorf("under the id: %v, %v", v, err)
-	}
-	if v, err := f.Load(ctx, old); err != nil || v == nil || *v != "from-the-loop" {
-		t.Errorf("the old key: %v, %v", v, err)
-	}
-	if got, err := (sourceCursors{store: f}).Load(ctx, mcpclient.SourceID("ci", "other", nil)); err != nil || got != "" {
-		t.Errorf("no cursor at all: %q, %v", got, err)
+	if _, err := (olderCursors{&agentturn.MemoryCursors{}, file}).Load(t.Context(), id); err == nil || !strings.Contains(err.Error(), file) {
+		t.Errorf("a broken file: %v; want an error that names it", err)
 	}
 }
 
@@ -728,36 +701,32 @@ func TestAnEventStartedRunHasTheKitsRunContext(t *testing.T) {
 	}
 }
 
-// A subscription whose watch the agent ended after failing in a row,
-// the server out, is watched again once the server answers, and its
-// events reach the session again.
-func TestASubscriptionIsWatchedAgainAfterAnOutage(t *testing.T) {
+// A subscription the person set up outlives an outage: the watch goes on, and
+// the server's events reach the session once it answers.
+func TestASubscriptionOutlivesAnOutage(t *testing.T) {
 	t.Parallel()
 	es := newEventServer(t)
 	o := eventOptions(t, &gated{}, es)
-	o.watchMaxFailures, o.rewatchEvery = 1, 20*time.Millisecond
 	s, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	waitCond(t, "the first poll", func() bool { return cursorSaved(o) })
+	before := es.refused.Load()
 	es.down.Store(true)
 	for ss := range es.srv.Sessions() {
 		ss.Close()
 	}
-	waitCond(t, "the watch to end as failed", func() bool {
-		for _, r := range sourceRecords(t, s) {
-			if r.Phase == agenttool.BackgroundEnded && strings.HasPrefix(r.Reason, "failed: ") {
-				return true
-			}
-		}
-		return false
-	})
+	waitCond(t, "polls that fail", func() bool { return es.refused.Load() > before+3 })
 	es.down.Store(false)
-	waitCond(t, "the watch again", func() bool { return len(s.ag.Watched()) == 1 })
 	es.emit(t, "after", `{}`)
 	waitCond(t, "the event after the outage", func() bool { return transcriptHas(s, `"id":"after"`) && idle(s) })
+	for i, r := range sourceRecords(t, s) {
+		if i > 0 && r.ID == mcpclient.SourceID("ci", "deploy", nil) {
+			t.Errorf("the record has %+v after the watch's start, want nothing", r)
+		}
+	}
 }
 
 // transcriptTextHas reports whether any item of the transcript, as the

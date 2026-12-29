@@ -806,8 +806,9 @@ type Env interface {
 	// session's agent watches them (agentturn's Agent.Watch, with the
 	// consent of the user's config), for an agent of an extension's own
 	// (dax-a2a's watching peers): on ctx, whose values the runs an event
-	// starts have, each subscription's cursor kept in cursors. A watch
-	// that ends, for good or after failing in a row, stays ended. It opens
+	// starts have, each subscription's cursor kept in cursors. A watch goes
+	// on through an outage of its server, and one that ends for good stays
+	// ended. It opens
 	// what it can: the error says of each type it could not watch which and
 	// why, one to a line and none of it a server's words, and the others are
 	// watched.

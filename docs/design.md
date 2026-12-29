@@ -1675,24 +1675,27 @@ after untrusted input, so event text can lead to calls the rules allow.
 
 A server's `events` block (the user's config alone) subscribes the
 session to MCP Events (SEP-3415) by poll. Each configured event type is
-a source the agent watches (`agent/mcpwatch.go`): agentturn's
-`Agent.Watch` over mcpclient's `Remote.EventSource`, with the id
+a source the agent watches (`agent/mcpwatch.go`, by
+`agentkit.WatchMCPEvents`): agentturn's `Agent.Watch` over mcpclient's
+`Remote.EventSource`, with the id
 `mcpclient.SourceID` (a hash of the server, type and arguments), the
 source "server type", and the consent `config`, since only the user's
 config may name events. agentturn records each as an
 `agenttool.background` record of kind `source`, started before its
 first event and ended by any path, retries a failed watch from the
-saved cursor after a backoff, and ends them all when the session
-closes. A server whose session ends is started again
+saved cursor after a backoff of at most a minute, for as long as the
+session lasts, and ends them all when the session closes. A server whose session ends is started again
 (`Remote.Refresh`). An event is recorded under the trigger
 `source-event` (source "server type", ref the event id, `source_id`,
 `event_type` and `event_time` beside), and its header names the
 server. A watch past the bound is refused, and resumes from the last
 cursor taken once there is room.
 
-The cursors are kept in `~/.dax/mcp-events.json` (private, locked),
-under the source's id, and read from the key the poll loop before kept
-(`server|type|hash`) until a cursor is saved under the new one. A
+The cursors are kept in `~/.dax/mcp-events` (private), a file a
+source (`agentkit.DirCursors`), and are the person's, not a session's: a new
+session hears what came since the last one, and of two at once each goes by its
+own place while it lasts. A made agent's are in memory, for its context alone. A
+cursor not there yet is read from the file dax kept up to v0.0.119. A
 cursor is saved only once a run has taken its event, and a poll that
 found nothing keeps its position, so a restart neither skips an event
 nor loses one. On resume, agentkit's

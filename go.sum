@@ -24,8 +24,8 @@ github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.12 h1:qETov6cDN+
 github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.12/go.mod h1:RIRuiS+OJuOmYtv9t2PoyvU+4oMhZdT584duYXaUGOk=
 github.com/ChristopherDavenport/agenteval v0.0.23 h1:1i0MCDH1So3fVUtVk/5tt4o55Z3zF9QW4T7t2ChZ7vU=
 github.com/ChristopherDavenport/agenteval v0.0.23/go.mod h1:SVtRk990KBUvWsEFl8o/MkWD/0U/RqqoKD363if+t5o=
-github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229093927-9991b41c5b2e h1:Qr3kU8BPNAcT1HXrhGxPe9XcH44E3OoSf6+l54pnvUY=
-github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229093927-9991b41c5b2e/go.mod h1:Fc+XZl79KYHQ3JxRFgMkZivC0C0Qn2+SKNV1qOenpPY=
+github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229181641-d0d66abfd7aa h1:Vr00XPNxrQBBeOC3HuyfG8CA+XzV5MNl4Yd52oK8/dU=
+github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229181641-d0d66abfd7aa/go.mod h1:Fc+XZl79KYHQ3JxRFgMkZivC0C0Qn2+SKNV1qOenpPY=
 github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b h1:jP2e9zbCsPlfKjxhVFCHYuVxGGDWkJdVvxJshDoJ5m4=
 github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b/go.mod h1:GjU9dYZE0mBpgOQJttNWpbQSqlkBozVDJwAzFcMhblw=
 github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b h1:gBhdjKBC1/ffjrlf4eiXOq3HEvO1PglXstpVawrp8Wc=

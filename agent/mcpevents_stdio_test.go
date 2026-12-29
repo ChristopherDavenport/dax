@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
-	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agenttool/mcpserver"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
@@ -130,20 +129,6 @@ func callCI(t *testing.T, s *Session, tool string, args map[string]any) string {
 
 var stdioPidRE = regexp.MustCompile(`pid=\[(\d+)\]`)
 
-// savedCursor is the cursor of the ci deploy subscription in the cursors
-// file, or "".
-func savedCursor(o Options) string {
-	b, err := os.ReadFile(filepath.Join(o.UserDir, mcpEventsFile))
-	if err != nil {
-		return ""
-	}
-	var d cursorsFileData
-	if json.Unmarshal(b, &d) != nil {
-		return ""
-	}
-	return d.Cursors[mcpclient.SourceID("ci", "deploy", nil)]
-}
-
 // stdioProcessGone says pid no longer runs: it was reaped, or is a zombie.
 func stdioProcessGone(pid int) bool {
 	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
@@ -170,7 +155,7 @@ func userMessages(s *Session, text string) int {
 
 // The events loop runs over a stdio command server: an event it emits
 // reaches the session as the untrusted, framed user message under the
-// source-event trigger, and the cursor is saved to the cursors file.
+// source-event trigger, and the cursor is saved.
 func TestEventsOverAStdioCommandServer(t *testing.T) {
 	t.Parallel()
 	e := newStdioEvents(t, &gated{})
@@ -183,9 +168,7 @@ func TestEventsOverAStdioCommandServer(t *testing.T) {
 	callCI(t, s, "emit", map[string]any{"id": "st-1"})
 	waitCond(t, "st-1", func() bool { return userMessages(s, `"id":"st-1"`) == 1 && idle(s) })
 	waitCond(t, "the cursor to move past the event", func() bool { return savedCursor(e.o) != first })
-	if fi, _ := os.Stat(filepath.Join(e.o.UserDir, mcpEventsFile)); fi.Mode().Perm()&0o077 != 0 {
-		t.Errorf("the cursor file is mode %04o", fi.Mode().Perm())
-	}
+	cursorsPrivate(t, e.o)
 	id := s.ID()
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -273,7 +256,7 @@ func TestEventsResumeAfterAStdioServerIsKilled(t *testing.T) {
 func TestEventsOverStdioEndWithTheSession(t *testing.T) {
 	hubRunning := func() bool {
 		buf := make([]byte, 1<<20)
-		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*serverSource).Watch")
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*mcpSource).Watch")
 	}
 	e := newStdioEvents(t, &echo.Adapter{})
 	s, err := New(t.Context(), e.o)
