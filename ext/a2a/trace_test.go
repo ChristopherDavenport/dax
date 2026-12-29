@@ -51,6 +51,10 @@ func trailsOf(t *testing.T, store agentsession.Store, id string) *trails {
 	tr := &trails{store: store, names: map[string]string{id: "main"}}
 	for ids := []string{id}; len(ids) > 0; ids = ids[1:] {
 		s, err := store.Open(t.Context(), ids[0])
+		if errors.Is(err, agentsession.ErrNoSession) && ids[0] != id {
+			// A link is written before its session is made.
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
