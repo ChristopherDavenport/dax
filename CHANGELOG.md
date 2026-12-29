@@ -43,6 +43,7 @@ versions may break flags and the config file.
 - Security: a memory pass under `auto` that asked to change an entry no pass wrote wrote it on your yes, though you had switched to `plan` or `dontAsk` meanwhile. In those modes it is refused now, and not asked about, as any call that would ask is.
 - Fixed: `dax serve --a2a` lost a message a caller had sent into a working task when it was stopped before the agent read it. The conversation's next run reads it now. One sent into a task that its caller then cancels, or that fails first, goes with the task.
 - Changed: the public API of `agent`: `PeerRecord` gains `Withdraw`, which takes back what an agent was sent and has not read.
+- Fixed: what `background` left running when dax was killed ran on for ever, and the resumed session said only that the task was lost. As you resume the session, a command it left is ended, and the model is told what was done. One whose program clears its environment (postgres, nginx, sshd) is left, and the model is told that too. A command is not ended while the dax that started it still runs.
 
 ## v0.0.119 - 2026-12-29
 

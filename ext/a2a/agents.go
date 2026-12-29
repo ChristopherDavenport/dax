@@ -692,6 +692,9 @@ func (t *heardTask) Names() string {
 // itself.
 func (t *heardTask) About() string { return agenttool.AboutOf(t.Task) }
 
+// Ref implements agenttool.TaskRef, for the same reason.
+func (t *heardTask) Ref() json.RawMessage { return agenttool.TaskRefOf(t.Task) }
+
 // Done implements agenttool.Task.
 func (t *heardTask) Done() <-chan struct{} { return t.done }
 

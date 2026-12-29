@@ -10,6 +10,7 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"maps"
 	"sync"
 
@@ -86,6 +87,10 @@ func (t renamedTask) State(ctx context.Context) (agenttool.TaskState, error) {
 
 // About implements agenttool.TaskAbout.
 func (t renamedTask) About() string { return agenttool.AboutOf(t.Task) }
+
+// Ref implements agenttool.TaskRef: by it a resumed session ends what the task
+// left running, whatever the ID.
+func (t renamedTask) Ref() json.RawMessage { return agenttool.TaskRefOf(t.Task) }
 
 // Names implements extension.NamedTask.
 func (t renamedTask) Names() string {
