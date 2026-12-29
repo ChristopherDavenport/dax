@@ -21,8 +21,10 @@ versions may break flags and the config file.
 - Changed: a PreToolUse hook of yours is asked again, as a resumed session opens, about each call that still waits for your answer. In one run of dax it is still asked once for a call.
 - Changed: a task that a tool of an extension's `Tools` hands back keeps its own ID in the session, where the server gave it a fresh one that the tool's text did not name.
 - Fixed: two running tasks with one ID were one in the session's list, so one of them could not be read or stopped. The later one gets a fresh ID, which the model is told. By that ID it is not found again after a restart, and the model is told it was lost.
+- Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.
 - Dependencies: agentpolicy v0.0.24 (from v0.0.23), which decides a waiting call again when the rules have changed, and agentkit v0.0.35 (from v0.0.34), which does so for a resumed session.
-- Dependencies: workspace-mcp v0.0.33 (from v0.0.31), which reads a bash line with `mvdan.cc/sh/v3` v3.15.0, new here, and whose v0.0.32 gave `background` its other actions where no call is a task.
+- Dependencies: workspace-mcp v0.0.34 (from v0.0.31), whose v0.0.33 reads a bash line with `mvdan.cc/sh/v3` v3.15.0, new here, and whose v0.0.32 gave `background` its other actions where no call is a task.
+- Dependencies: agentworkspace, `mcpworkspace` and `tunnel` v0.0.34 (from v0.0.33), which bring the box's PATH.
 
 ## v0.0.117 - 2026-12-29
 
