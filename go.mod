@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
 	github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229175636-e713e1643c92
 	github.com/ChristopherDavenport/agentconsole v0.0.48
-	github.com/ChristopherDavenport/agentecosystem v0.0.13-0.20261229102026-f2564fda00a0
+	github.com/ChristopherDavenport/agentecosystem v0.0.13-0.20261229191907-bc05f41eb2f4
 	github.com/ChristopherDavenport/agenteval v0.0.23
 	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229181641-d0d66abfd7aa
 	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b
@@ -29,7 +29,7 @@ require (
 	github.com/ChristopherDavenport/openresponses v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.28
-	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229190649-c7d8d160d9d7
+	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229193835-4f9eb427b9a9
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
@@ -50,7 +50,7 @@ require (
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.20.0 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
-	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.13-0.20261229102026-f2564fda00a0 // indirect
+	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.13-0.20261229191907-bc05f41eb2f4 // indirect
 	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b
 	github.com/ChristopherDavenport/agentredact/secrets v0.0.10 // indirect
 	github.com/ChristopherDavenport/agentworkspace/compose v0.0.35-0.20261229102019-0950d48579b1 // indirect

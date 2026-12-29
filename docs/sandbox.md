@@ -593,8 +593,8 @@ What still holds:
   nothing, so only what a rule allows runs.
 - **Your ask rules and the project's.** An ask rule brings the question
   back for what it matches and no more: `"ask": ["Read(ci:.env)"]` asks
-  before `read` or `cat` opens it, while `sh -c 'cat .env'`, or any
-  program, still prints the file. To be asked before every command,
+  before `read`, `cat` or `sh -c 'cat .env'` opens it, while a script, or
+  another program such as `sed`, still prints the file. To be asked before every command,
   write `"ask": ["bash"]`, with `background`, `write` and `edit` beside
   it for the rest of what changes files.
 - **`plan` mode**, which refuses what it refuses anywhere. Under

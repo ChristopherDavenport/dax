@@ -2660,9 +2660,10 @@ decided under its target as well): reading `.env*`, `*.pem`, `*.key`, `id_*`,
 `*.p12`, `*.pfx`, `.npmrc`, `.netrc`, `.pgpass`, `.git-credentials`,
 `credentials*`, `*secret*`, `.aws/**`, `.ssh/**`, `.kube/config` or
 `.docker/config.json` (at the root or in any directory) asks, whether by
-`read`, `grep`, `glob` or `ls` or by `cat`, `head`, `tail`, `wc`, `grep`
-and `git show`, `log`, `diff` or `blame` of the path: the stage is decided
-as a read of it. Name the path to open one, in your own config:
+`read`, `grep`, `glob` or `ls`, by `cat`, `head`, `tail`, `wc`, `grep` and
+`git show`, `log`, `diff` or `blame` of the path, or by `< .env` or
+`source .env`: the line is decided as a read of it. Name the path to open
+one, in your own config:
 `"allow": ["read(.env)"]` (or `Read(config/*.pem)`) allows it for every
 tool, `cat .env` included, and only that. A bare `"allow": ["read"]` does
 not open them: an ask beats an allow. This is a guard on naming a file, not
@@ -2689,6 +2690,14 @@ script, a `trap`, or what any other program starts (`parallel`, `ssh h rm x`,
 line of a here-document that begins with `rm` is met too, whatever reads it, but not
 in `$(cat <<EOF)`, the usual commit message; the rest of what a shell reads
 on its input is not.
+
+A deny or ask rule for `read` reaches a file that a bash line reads in the
+plain ways, wherever they stand: `< file` and `$(< file)`, `source file`,
+the files given to `cat`, `head`, `tail`, `wc` or `grep`, and those git
+names to `diff`, `log`, `show`, `blame` or `grep`, behind `bash -c` or
+`env` too. It does not reach a file that a variable or a glob names, what
+`grep -r`, `find` or `xargs` come to, what `sed`, a script or any other
+program opens, or git output that names no file (`git log -p`).
 
 A redirect to a file is decided as a write of the file it opens, and the
 question names the part it is asking about. The target is read as a file tool's path is: normalised from
