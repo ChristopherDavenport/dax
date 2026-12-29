@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,6 +60,13 @@ func TestMain(m *testing.M) {
 	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	if len(os.Args) == 3 && os.Args[1] == restartableServer {
 		os.Exit(serveRestartable(os.Args[2]))
+	}
+	if len(os.Args) == 3 && os.Args[1] == leaveWaitingArg {
+		if err := leaveWaiting(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 	if len(os.Args) == 3 && os.Args[1] == eventsStdioServer {
 		os.Exit(serveEventsStdio(os.Args[2]))

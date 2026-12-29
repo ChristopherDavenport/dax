@@ -232,7 +232,34 @@ run is steering; `/follow text` is a follow-up.
 A call the policy asks about ends the run with the call pending. The front
 asks the user, the answer is recorded as a person's, and the run is
 resumed. Calls the policy allowed but held because a sibling asks are
-released with the answer. A call a resumed session found unanswered is
+released with the answer.
+
+The rules may change while calls wait: a mode switch, a saved grant, or a
+restart under another config. A waiting call is then decided again, only
+ever more strictly (agentpolicy's `Release` and `Reopen`). One the rules now
+deny does not run, approved or not, and the model reads why. A held call
+they now ask about does not run either, and the model reads that it may call
+it again. An approval of a call they still allow or ask about stands.
+
+A restart reads the waiting calls when the session opens
+(`Kit.ReadAgentOptions`), once the session has its kit: a policy hook that
+came first (`notYet`) leaves them unread while the kit is being built. So
+the question and its reason are today's, a call now denied is no question,
+"yes, always" is offered again, and the call runs with a stamp of this
+process, since the one on the record holds only in the process that made it.
+Nothing runs and no model is called by opening. When no question is left,
+the next prompt releases the calls and steers that run.
+
+In one process nothing reads the calls again at the switch itself. The
+question stays as it was asked, so a trip into plan mode and back keeps it.
+The answer is what meets the new rules.
+
+A sub-agent's question is the exception: it is asked while the sub-agent's
+run goes on, not by a run that ended, and the rules are not read again after
+the answer. A call you approve there runs though a switch made meanwhile
+would deny it.
+
+A call a resumed session found that nobody was asked about is
 answered with text that says what is known: it was cut off and may have
 run; it never reached its tool; it was denied.
 
@@ -477,14 +504,22 @@ included) and a switch rebuilds them and replaces the engine's policy
 with agentpolicy's `SetPolicy`, journaled with the mode as its reason,
 so the sub-agents, which decide through the same engine, follow; a
 switch asked for during a run waits for the run's next `TurnStart`, so
-no batch straddles two policies.
+no batch is decided under two policies. A switch made while a question is
+open changes the rules at once, and the calls that wait are held to them
+when they are answered (see [The run](#the-run)).
 
 A person's "yes, always" is a grant at `policy.RankGrant`, below every
 source: for the session a grant set under the kit's grant scope, kept
 for the project the source `dax:saved` from the user's grants file. It
 answers only an ask made for want of a rule, and dax offers one only
 then (the deferred verdict names no rule), in the words of the tool's
-extension (`GrantRule`).
+extension (`GrantRule`). After a restart the waiting call is decided again
+as the session opens, so the offer is there as before.
+
+A grant can be made while another call is being decided. The policy then
+decides that call again, up to four times, and asks its hooks again. A
+hook of an extension's must bear that. dax-hooks keeps the word of a user's
+PreToolUse hook by call and arguments, so the user's command runs once.
 
 A grant of an MCP server's tool belongs to that server, not to the name.
 `grantServer` (`agent/grantservers.go`) is who declares it and what is

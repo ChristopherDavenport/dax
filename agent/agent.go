@@ -1464,7 +1464,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 			// batch hold reads a sibling of a removed tool as refused and
 			// holds no call for a question nobody is asked; a child's
 			// calls pass it too (childPolicy).
-			agentpolicy.WithHooks(s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
+			// notYet is first: none of the others is asked before the session
+			// has its kit.
+			agentpolicy.WithHooks(s.notYet, s.retiredRefusal, s.peerFloor, s.personOnlyRefusal, s.dontAskRefusal),
 			agentpolicy.WithHooks(decide...),
 			agentpolicy.WithAnsweringHooks(notForCallers(answer)...),
 			agentpolicy.WithObserver(s.childVerdicts),

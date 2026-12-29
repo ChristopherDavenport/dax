@@ -79,7 +79,7 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 	if s.Kit == nil || s.Kit.Engine() == nil {
 		return GrantOffer{}
 	}
-	st := s.ag.State()
+	st := s.State()
 	i := slices.IndexFunc(st.Pending, func(p agentturn.PendingCall) bool { return p.Call != nil && p.Call.CallID == callID })
 	if i < 0 {
 		return GrantOffer{}

@@ -2634,7 +2634,9 @@ run instead. A line outside the subset that writes through a redirect
 rule allows it) it is stamped with the files its redirects write, and it
 runs as typed only while they are still those files: a target that
 became a link to `.env` after your yes is refused the same way. Only dax
-can stamp a call; one the model stamps is refused. `ls` with a glob runs with the
+can stamp a call; one the model stamps is refused. A stamp holds while this
+dax runs: a call that waited through a restart is stamped anew as the
+session opens, on the files as they are then. `ls` with a glob runs with the
 expansion after a `--`, so a file called `-n` is a name.
 
 *Secret-looking files ask* (any case, and under any name: a link to one is
@@ -2739,7 +2741,9 @@ for the session (a skill's) survives a switch. A project's
 `default_mode` may only be stricter than yours (`plan` or `dontAsk`), and
 `--mode` is over both. The policy changes for the next call decided: a
 switch typed during a run waits for the run's next turn, so no batch of
-calls is decided under two policies. Each switch is on the record, as
+calls is decided under two policies. One made while a question is open is in
+force at once: approve the call in plan mode and it is refused, go back to
+the mode you came from first and it runs. Each switch is on the record, as
 agentpolicy's replacement of the policy (`replaced the policy: mode
 acceptEdits (/mode)`) and a `dax.mode` entry, which a session started in
 a mode other than `default` also holds from its start, and the model is
@@ -2872,8 +2876,9 @@ workspace, in the directory dax started in, with the environment every
 child gets, less every secret (see
 [Environment of commands and servers](#environment-of-commands-and-servers)).
 A hook is asked once per call however often the policy decides it
-(a held call, a sibling's reading, dontAsk's probe), its answer kept
-by call ID and arguments.
+(a held call, a sibling's reading, dontAsk's probe, rules that change
+meanwhile), its answer kept by call ID and arguments. After a restart it is
+asked again, as the session opens, about each call still waiting for you.
 
 ### Shadow judging
 
@@ -3189,7 +3194,17 @@ program, the part of a command line. A call the policy only held beside
 the one it asks about is not shown: your answer to the batch decides it.
 A call that was started before it was held says it may have run. A
 session that stopped with a call held for approval opens with it on the
-panel, and a prompt waits until it is answered. Everything that can ask is answered on
+panel, and a prompt waits until it is answered. The question is then the
+one your rules ask today. A call they now deny is not shown: your next
+prompt goes through, and the model reads that the call was refused. The same
+goes for a plan that waited, unless you resume with `--mode plan`: outside
+plan mode there is nothing to approve. If the rules change while a question
+is open, by a mode switch say, your answer is held to the new ones: a call
+they deny does not run even if you approve it, and a call held beside it
+that would now ask does not run, and the model is told to call it again.
+A sub-agent's call is not held to a switch made while you are asked about
+it: your yes runs it.
+Everything that can ask is answered on
 screen; nothing reads standard input once the client has the terminal. Two
 things cannot be a permission, which a run that ended answers, since the
 call that needs the answer is still running; the client asks them as

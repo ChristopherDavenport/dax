@@ -5,6 +5,17 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Security: a call that waited beside a question ran by the rules it was first decided under. With the question open you could switch from `acceptEdits` to `default` or `plan`, answer, and a `write` allowed only by `acceptEdits` was still made. A call you approved in plan mode ran too. The rules in force when you answer count now: a call they deny does not run, approved or not, and a waiting call they would ask you about does not run until the model calls it again and you say yes. The model is told which. A sub-agent's call is not covered yet: your yes to its question runs it, though you switched modes meanwhile.
+- Security: a session resumed after your rules changed kept to the old ones for the calls that waited. A read of a project's skill file that a new `deny` covers was still served. The calls are decided again as the session opens.
+- Fixed: after a restart, a file tool's call or a command with a redirect that you approved failed with "changed since it was allowed; ask again", and so did a read that waited beside it. They run now.
+- Fixed: the question about a call that waited through a restart gives today's reason. A call your rules now deny is not asked about, so your next prompt goes through and the model reads the refusal, where the prompt was refused until you had answered.
+- Fixed: "yes, always" is offered again for a call that waited through a restart.
+- Fixed: a plan that waited through a restart was still put to you in a session resumed outside plan mode, where approving it did nothing. Resume with `--mode plan` to approve it.
+- Changed: a PreToolUse hook of yours is asked again, as a resumed session opens, about each call that still waits for your answer. In one run of dax it is still asked once for a call.
+- Dependencies: agentpolicy v0.0.24 (from v0.0.23), which decides a waiting call again when the rules have changed, and agentkit v0.0.35 (from v0.0.34), which does so for a resumed session.
+
 ## v0.0.117 - 2026-12-29
 
 - Security: a rule that names an MCP server alone, `mcp__gh`, matched nothing and nothing said so: under a `deny` the server's tools were not refused, and under an `ask` with `"fallback": "allow"` they ran unasked. It is now a rule for the server's every tool, as `mcp__gh__*` is. An `allow` of that form, which did nothing before, now lets the server's tools run unasked.
