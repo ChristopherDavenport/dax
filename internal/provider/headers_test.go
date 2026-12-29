@@ -149,6 +149,22 @@ func TestClientsSendSessionAndClient(t *testing.T) {
 	}
 }
 
+// The gemini provider asks the API's v1beta whatever genai defaults to: v1
+// has no -latest models.
+func TestGeminiAsksV1beta(t *testing.T) {
+	srv := newHeaderServer(t)
+	cc := geminiConfig("k", nil, nil)
+	cc.HTTPOptions.BaseURL = srv.URL
+	c, err := genai.NewClient(context.Background(), cc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = gemini.New(c).CreateStream(context.Background(), openresponses.Request{Model: "gemini-flash-latest", Input: openresponses.Items{openresponses.UserText("hi")}}, discard)
+	if path := srv.lastPath(); !strings.HasPrefix(path, "/v1beta/models/gemini-flash-latest:") {
+		t.Errorf("path %q, want one under /v1beta", path)
+	}
+}
+
 func TestVertexRefusesTheHeaders(t *testing.T) {
 	_, err := New(context.Background(), Spec{Provider: "vertex", SessionHeader: "X-Session-Id", Getenv: func(string) string { return "global" }})
 	if err == nil || !strings.Contains(err.Error(), "session_header") {

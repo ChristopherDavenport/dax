@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.
+- Dependencies: every library of this project at its newest release, openresponses v0.0.28, agentturn v0.0.68, agenttool v0.0.52, agentsession v0.0.50 and workspace-mcp v0.0.35 among them. Nothing in them changes what dax does.
+
 ## v0.0.118 - 2026-12-29
 
 - Security: a call that waited beside a question ran by the rules it was first decided under. With the question open you could switch from `acceptEdits` to `default` or `plan`, answer, and a `write` allowed only by `acceptEdits` was still made. A call you approved in plan mode ran too. The rules in force when you answer count now: a call they deny does not run, approved or not, and a waiting call they would ask you about does not run until the model calls it again and you say yes. The model is told which. A sub-agent's call is not covered yet: your yes to its question runs it, though you switched modes meanwhile.
@@ -21,10 +26,8 @@ versions may break flags and the config file.
 - Changed: a PreToolUse hook of yours is asked again, as a resumed session opens, about each call that still waits for your answer. In one run of dax it is still asked once for a call.
 - Changed: a task that a tool of an extension's `Tools` hands back keeps its own ID in the session, where the server gave it a fresh one that the tool's text did not name.
 - Fixed: two running tasks with one ID were one in the session's list, so one of them could not be read or stopped. The later one gets a fresh ID, which the model is told. By that ID it is not found again after a restart, and the model is told it was lost.
-- Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.
 - Dependencies: agentpolicy v0.0.24 (from v0.0.23), which decides a waiting call again when the rules have changed, and agentkit v0.0.35 (from v0.0.34), which does so for a resumed session.
-- Dependencies: workspace-mcp v0.0.34 (from v0.0.31), whose v0.0.33 reads a bash line with `mvdan.cc/sh/v3` v3.15.0, new here, and whose v0.0.32 gave `background` its other actions where no call is a task.
-- Dependencies: agentworkspace, `mcpworkspace` and `tunnel` v0.0.34 (from v0.0.33), which bring the box's PATH.
+- Dependencies: workspace-mcp v0.0.33 (from v0.0.31), which reads a bash line with `mvdan.cc/sh/v3` v3.15.0, new here, and whose v0.0.32 gave `background` its other actions where no call is a task.
 
 ## v0.0.117 - 2026-12-29
 
