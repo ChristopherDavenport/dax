@@ -235,6 +235,10 @@ type Config struct {
 	// one (Ollama's trained length): the compaction budget is sized
 	// from it. A project's file may only lower one.
 	ContextWindow map[string]int64 `json:"context_window,omitempty"`
+	// Compact is the compaction budget, in estimated tokens, of every
+	// model, as --compact gives it for one start: 0 turns compaction off,
+	// and nil sizes the budget from the model's window.
+	Compact *int `json:"compact,omitempty"`
 	// PassEnv names environment variables that look like credentials
 	// (*_API_KEY, *_TOKEN, *_SECRET) which bash commands and MCP
 	// servers are nevertheless given. By default they get none.
@@ -999,6 +1003,12 @@ func SecretInWorkspace(name string) error {
 // context_window may set.
 const MinProjectContextWindow = 4096
 
+// MinCompact is the least compaction budget compact may set. dax's own
+// instructions and tools are about 6200 of the estimated tokens a budget
+// covers, a summary up to 8192 more, and what is over budget with nothing left
+// to fold is folded again on every request.
+const MinCompact = 16384
+
 // The bound on the AGENTS.md files' bytes (agents_md_budget): the
 // default, and the range a setting must be in.
 const (
@@ -1303,6 +1313,9 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("%s: want a number of bytes from %d to %d", name, MinMaxOutput, MaxMaxOutput)
 		}
 	}
+	if n := c.Compact; n != nil && *n != 0 && *n < MinCompact {
+		return fmt.Errorf("compact: %d: want %d tokens or more, as the budget covers the instructions and the tools too and a lower one folds on every request; or 0 to turn compaction off", *n, MinCompact)
+	}
 	for m, n := range c.ContextWindow {
 		if strings.TrimSpace(m) == "" || n <= 0 {
 			return fmt.Errorf("context_window: want a model's name and its window in tokens, more than 0; got %q: %d", m, n)
@@ -1334,7 +1347,7 @@ func (l *Layer) validate() error {
 			{"cache_ttl", c.CacheTTL != ""}, {"subagent_cache_ttl", c.SubagentCacheTTL != ""},
 			{"think", c.Think != nil}, {"show_reasoning", c.ShowReasoning != nil}, {"co_author", c.CoAuthor != nil}, {"effort", c.Effort != ""}, {"instruction_refresh", c.InstructionRefresh != ""}, {"agents", c.Agents != nil}, {"instructions_file", c.InstructionsFile != ""}, {"workspace_name", c.WorkspaceName != ""}, {"workspaces", c.Workspaces != nil},
 			{"skills_dirs", len(c.SkillsDirs) > 0}, {"agents_md_global", len(c.AgentsMDGlobal) > 0}, {"follow_links", c.FollowLinks != nil}, {"allowed", c.Allowed != nil}, {"memory_dir", c.MemoryDir != nil},
-			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0},
+			{"pass_env", len(c.PassEnv) > 0}, {"language_servers", c.LanguageServers != nil}, {"language_servers_max", c.LanguageServersMax != 0}, {"max_read_bytes", c.MaxReadBytes != 0}, {"snapshot_max_bytes", c.SnapshotMaxBytes != 0}, {"compact", c.Compact != nil},
 			{"pricing_file", c.PricingFile != ""}, {"checks_file", c.ChecksFile != ""}, {"project_file", c.ProjectFile != ""}, {"executor", c.Executor != nil}, {"box", c.Box != nil}, {"workspace", c.Workspace != nil}, {"servers_workspace", c.ServersWorkspace != nil}, {"servers_workspaces", len(c.ServersWorkspaces) > 0}, {"peers", len(c.Peers) > 0}, {"status", c.Status != nil}, {"colors", c.Colors != nil}, {"hooks", c.Hooks != nil}, {"memory", c.Memory != nil}, {"shadow", c.Shadow != nil},
 		} {
 			if f.set {
@@ -1487,7 +1500,7 @@ func (l *Layer) validate() error {
 			p.DefaultMode = m
 		}
 		if l.Project && len(p.Allow) > 0 {
-			return fmt.Errorf("policy.allow: a project file may not allow anything; put allow rules in your own config (%s)", Path())
+			return fmt.Errorf("policy.allow: a project file may not allow anything (it asks for %q); put allow rules in your own config (%s)", p.Allow, Path())
 		}
 		for list, rules := range map[string][]string{"allow": p.Allow, "ask": p.Ask, "deny": p.Deny} {
 			for _, r := range rules {
@@ -2659,7 +2672,9 @@ type Settings struct {
 	// user's or the user set none: the session takes the project's only
 	// where it is lower than the window it would otherwise believe.
 	ContextWindow, ProjectContextWindow map[string]int64
-	Policy                              PolicySettings
+	// Compact is the user's compaction budget, nil for the window's.
+	Compact *int
+	Policy  PolicySettings
 	// Status is the terminal client's status line, nil for its default.
 	Status *Status
 	// Colors are the conversation's colors, each key from the last user
@@ -2891,6 +2906,10 @@ func Resolve(layers []Layer, f Flags, defaultMemory string) (Settings, error) {
 		if n := l.SnapshotMaxBytes; n != 0 && !l.Project {
 			// Refused in a project's file when it was read.
 			s.SnapshotMaxBytes = n
+		}
+		if l.Compact != nil {
+			// The user's only (a project's is refused by Parse).
+			s.Compact = l.Compact
 		}
 		for m, n := range l.ContextWindow {
 			switch {

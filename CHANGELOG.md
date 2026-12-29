@@ -7,6 +7,9 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Added: `compact` in your config sets the compaction budget, as `--compact` does for one start: 16384 or more, since the budget covers the instructions and the tools too, or 0 for no compaction. A project's file may not set it.
+- Fixed: `/permissions` printed a rule with a line break in it as two lines, and the second could read as a rule there is not. Each rule is one line now.
+- Changed: when dax refuses the allow rules in a project's `.dax/config.json`, the message names them.
 - Changed: `dax -p` exits 5, not 0, when `--timeout` or an interrupt ends it while it waits for background work or an agent's question after the model's answer, as the README said. `--result` then has `reason` `aborted` and the timeout as its `error`. A script that took 0 for such a run sees 5 now.
 - Fixed: a run that ended well exited 1, and wrote no `--result`, when its `--trajectory` could not be written. That is said on standard error now, and the exit status and the result are the run's.
 - Fixed: after `dax serve --a2a` was killed in the middle of a caller's run, the conversation went on without that turn, though its session held it. The model now reads the message, the calls and their results, and that a call which was running was cut off. A command that ran on this machine is still not stopped by such a kill.

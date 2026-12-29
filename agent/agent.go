@@ -341,9 +341,9 @@ type Options struct {
 	// the transcript is folded before a call.
 	Compact int
 	// CompactFrom says where Compact came from, for the header's
-	// dax.context: "flag" (--compact) or "window" (three quarters of
-	// Window, at most modelinfo.MaxCompactBudget); empty with Compact 0
-	// is "off".
+	// dax.context: "flag" (--compact), "config" (the config's compact) or
+	// "window" (three quarters of Window, at most
+	// modelinfo.MaxCompactBudget); empty with Compact 0 is "off".
 	CompactFrom string
 	// Window is the context window, in tokens, dax believes the model
 	// has, 0 unknown, and WindowFrom where that came from: the vendor's
@@ -2498,7 +2498,7 @@ func (s *Session) Compact(ctx context.Context, instructions string) error {
 	}
 	if err := s.ctl.Compact(ctx, instructions); err != nil {
 		if errors.Is(err, agentkit.ErrNoCompaction) {
-			return fmt.Errorf("compaction is off for this session (--compact 0, or the model's window is not known; give --compact N): %w", err)
+			return fmt.Errorf("compaction is off for this session (a budget of 0 by --compact or the config's compact, or the model's window is not known; give --compact N): %w", err)
 		}
 		return err
 	}

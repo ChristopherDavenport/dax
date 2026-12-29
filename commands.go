@@ -849,7 +849,9 @@ func permissionLines(info agent.Info) []string {
 		list("  ", g.Allow, g.Ask, g.Deny)
 	}
 	for i, l := range lines {
-		lines[i] = view.Clean(l)
+		// A rule may hold a line break, and each entry is one line: none
+		// may add one that reads as another rule.
+		lines[i] = view.CleanLine(l)
 	}
 	return lines
 }

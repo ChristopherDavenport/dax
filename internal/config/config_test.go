@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -462,7 +463,7 @@ func TestValidation(t *testing.T) {
 		{"executor pass_env not a name", `{"executor":{"command":"ssh host dax execute","pass_env":["SSH-AUTH"]}}`, false, `executor.pass_env: "SSH-AUTH" is not a variable name`},
 		{"executor pass_env names the key", `{"provider":"openresponses","base_url":"https://x","api_key_env":"MY_KEY","executor":{"command":"ssh host dax execute","pass_env":["MY_KEY"]}}`, false, "executor.pass_env: MY_KEY holds the model's key"},
 		{"mcp with an open quote", `{"mcp_servers":{"a":{"command":"server \"x"}}}`, false, "mcp_servers.a: command: a double quote is not closed"},
-		{"project allow", `{"policy":{"allow":["bash(curl:*)"]}}`, true, "policy.allow: a project file may not allow anything"},
+		{"project allow", `{"policy":{"allow":["bash(curl:*)"]}}`, true, `policy.allow: a project file may not allow anything (it asks for ["bash(curl:*)"])`},
 		{"project carve-out in deny", `{"policy":{"deny":["bash(!git push:*)"]}}`, true, "may not carve an exception"},
 		{"project carve-out in ask", `{"policy":{"ask":["bash(!go test -race:*)"]}}`, true, "may not carve an exception"},
 		{"bad fallback", `{"policy":{"fallback":"maybe"}}`, false, `policy.fallback "maybe"`},
@@ -2136,6 +2137,37 @@ func TestSnapshotMaxBytesPrecedence(t *testing.T) {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}
+}
+
+// compact is the user's, the last layer's that sets it, 0 a real value; a
+// project's file may not set it.
+func TestCompactPrecedence(t *testing.T) {
+	user := parse(t, `{"compact":60000}`, false)
+	off := parse(t, `{"compact":0}`, false)
+	n := func(v int) *int { return &v }
+	for _, tc := range []struct {
+		name   string
+		layers []Layer
+		want   *int
+	}{
+		{"none", nil, nil},
+		{"the user's", []Layer{user}, n(60000)},
+		{"the last user layer's 0", []Layer{user, off}, n(0)},
+	} {
+		s, err := Resolve(tc.layers, Flags{}, "")
+		if err != nil || (s.Compact == nil) != (tc.want == nil) || tc.want != nil && *s.Compact != *tc.want {
+			t.Errorf("%s: %v (%v), want %v", tc.name, s.Compact, err, tc.want)
+		}
+	}
+	if _, err := Parse([]byte(`{"compact":60000}`), "/p/.dax/config.json", true); err == nil || !strings.Contains(err.Error(), "compact: a project file may only tighten") {
+		t.Errorf("a project's compact: %v, want it refused", err)
+	}
+	for _, low := range []int{-1, 1, MinCompact - 1} {
+		if _, err := Parse(fmt.Appendf(nil, `{"compact":%d}`, low), "/u/c.json", false); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("compact: %d: want %d tokens or more", low, MinCompact)) {
+			t.Errorf("compact %d: %v, want it refused with the least value", low, err)
+		}
+	}
+	parse(t, fmt.Sprintf(`{"compact":%d}`, MinCompact), false)
 }
 
 func TestOutputCapPrecedence(t *testing.T) {

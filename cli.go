@@ -926,7 +926,11 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		info, modelLine = w, w.String()
 	}
 	opts.CompactFrom = "flag"
-	if !given("compact") {
+	switch {
+	case given("compact"):
+	case settings.Compact != nil:
+		opts.Compact, opts.CompactFrom = *settings.Compact, "config"
+	default:
 		// The model's window when the vendor reports one; otherwise
 		// compaction stays off, as before.
 		opts.Compact, opts.CompactFrom = info.CompactBudget(), "window"
