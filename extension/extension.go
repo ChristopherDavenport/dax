@@ -106,7 +106,9 @@ type Extension struct {
 	// error is its text, a result's Details are the wire's. A tool that
 	// starts tasks (agenttool.RunAsTask) must stop their work in Close:
 	// the server ends a session's tasks with the session, and a task's work
-	// the tool leaves running would outlive it. Tools an
+	// the tool leaves running would outlive it. A tool that hands back a
+	// task of its own gives it an ID no other task of the session has: the
+	// session knows the task by it. Tools an
 	// extension adds through Kit (memory, dax-a2a's, skill) are
 	// control: they run where the session does, and never go to the
 	// executor.

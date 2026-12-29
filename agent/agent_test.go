@@ -1186,15 +1186,15 @@ func (m *together) CreateStream(_ context.Context, req openresponses.Request, si
 }
 
 // A call beside one the policy refuses because it cannot evaluate it,
-// here a bash command its splitter refuses, runs: the policy holds
+// here a line that cannot be read as bash, runs: the policy holds
 // nothing beside a call nobody is asked about (agentpolicy v0.0.22), so
 // the run ends done, the read run and the bash call refused with the
-// splitter's reason, and nothing waits.
+// parser's reason, and nothing waits.
 func TestACallBesideARefusalRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	o := options(t, &together{calls: [][2]string{{"read", `{"path":"AGENTS.md"}`}, {"bash", `{"command":"echo 'unterminated"}`}}})
-	// dax's shipped policy, under which a bash command line is split
+	// dax's shipped policy, under which a bash command line is read
 	// and one that cannot be is refused.
 	o.Policy = confirmPolicy(t)
 	s, err := New(ctx, o)
@@ -1213,7 +1213,7 @@ func TestACallBesideARefusalRuns(t *testing.T) {
 			continue
 		}
 		read = read || strings.Contains(o.Output.Text, "Run go test before saying done.")
-		refused = refused || strings.Contains(o.Output.Text, "could not be evaluated: unterminated quote")
+		refused = refused || strings.Contains(o.Output.Text, "could not be evaluated: the command cannot be read as bash, so it was not run; at line:column 1:6")
 	}
 	if !read || !refused {
 		t.Errorf("the read ran %v, the bash call refused %v; want both", read, refused)

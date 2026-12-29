@@ -9,12 +9,19 @@ versions may break flags and the config file.
 
 - Security: a call that waited beside a question ran by the rules it was first decided under. With the question open you could switch from `acceptEdits` to `default` or `plan`, answer, and a `write` allowed only by `acceptEdits` was still made. A call you approved in plan mode ran too. The rules in force when you answer count now: a call they deny does not run, approved or not, and a waiting call they would ask you about does not run until the model calls it again and you say yes. The model is told which. A sub-agent's call is not covered yet: your yes to its question runs it, though you switched modes meanwhile.
 - Security: a session resumed after your rules changed kept to the old ones for the calls that waited. A read of a project's skill file that a new `deny` covers was still served. The calls are decided again as the session opens.
+- Security: a `deny` or `ask` rule for a bash command reaches that command wherever it stands in the line. With `bash(rm:*)` denied and the rest of bash allowed, `echo $(rm x)`, `(rm x)`, `if true; then rm x; fi`, `X=1 rm x` and `"rm" x; true` ran. A command after a word that may be empty is met too, so `$SUDO rm x` is denied, and so is docker's own `$DOCKER rm -f c`. Without a rule that names the command no line asks for more than it did, but for a write inside a quoted substitution (`echo "$(echo x > a)"`), which is now decided as a write.
+- Security: a deny rule is still no wall. It does not reach what another command starts (`env rm x`, `command rm x`, `xargs rm`, `bash -c 'rm x'`), `/bin/rm x`, `$X x`, a script, `time rm x` alone, most of what a shell reads on its input, or a line made to mislead the parser. Use a box where it must hold.
+- Changed: a bash line that cannot be read as bash is refused in every mode, with the place, as an unterminated quote was: `git log |` asked before. A few valid lines are refused with it, and the error says how to write them: `EOF)"` on one line, `$((cmd) | cmd)`, `!(cmd)`, an unquoted `<<EOF` whose text holds a lone backquote.
+- Changed: a commit message given as `$(cat <<'EOF' ...)` is text, so a line of it that starts with `rm` meets no rule for `rm`.
+- Fixed: through an executor over HTTP, the model can list, read, wait for and stop what `background` started. It could only start, and after eight processes no more.
 - Fixed: after a restart, a file tool's call or a command with a redirect that you approved failed with "changed since it was allowed; ask again", and so did a read that waited beside it. They run now.
 - Fixed: the question about a call that waited through a restart gives today's reason. A call your rules now deny is not asked about, so your next prompt goes through and the model reads the refusal, where the prompt was refused until you had answered.
 - Fixed: "yes, always" is offered again for a call that waited through a restart.
 - Fixed: a plan that waited through a restart was still put to you in a session resumed outside plan mode, where approving it did nothing. Resume with `--mode plan` to approve it.
 - Changed: a PreToolUse hook of yours is asked again, as a resumed session opens, about each call that still waits for your answer. In one run of dax it is still asked once for a call.
+- Changed: a task that a tool of an extension's `Tools` hands back keeps its own ID in the session, where the server gave it a fresh one that the tool's text did not name. An extension gives each such task an ID of its own.
 - Dependencies: agentpolicy v0.0.24 (from v0.0.23), which decides a waiting call again when the rules have changed, and agentkit v0.0.35 (from v0.0.34), which does so for a resumed session.
+- Dependencies: workspace-mcp v0.0.33 (from v0.0.31), which reads a bash line with `mvdan.cc/sh/v3` v3.15.0, new here, and whose v0.0.32 gave `background` its other actions where no call is a task.
 
 ## v0.0.117 - 2026-12-29
 

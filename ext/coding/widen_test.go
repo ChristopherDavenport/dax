@@ -3,9 +3,12 @@ package coding
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentturn"
+
+	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // project builds a small project with a git repository.
@@ -87,7 +90,7 @@ func TestTheWideningsStayInsideTheSubset(t *testing.T) {
 		// (c) pipelines
 		"git log | sh", "git log | bash", "git log | cat", "git log | tee x", "git log | xargs rm", "git log | head main.go", "git log | tail -f", "git log | grep -r fix",
 		"git log | grep -f x", "git log | grep fix main.go", "git log | sort -o x", "git log | sort -T /tmp", "git log | sort --compress-program=sh", "git log | uniq x y",
-		"git log | cut -f1 main.go", "git log | wc -l main.go", "git log | head -n x", "git log | grep", "git log || cat", "git log |", "| git log", "git log | | head",
+		"git log | cut -f1 main.go", "git log | wc -l main.go", "git log | head -n x", "git log | grep", "git log || cat",
 		"git log --output=/x | head", "git log | head; rm x", "ls | git status", "cat main.go | sort -o main.go", "git log | awk 1", "git log | sed s/a/b/", "git log | sort -k 1;x",
 		"git log | head -c 99999999999999999999x", "git log | dd of=x", "git log | python", "git log | less", "git log | head `x`", "git log | tail -n $(x)",
 		// (d)
@@ -120,9 +123,32 @@ func TestTheWideningsStayInsideTheSubset(t *testing.T) {
 		"cd sub; ls", "cd sub || ls", "cd sub & ls", "cd sub | ls", "ls | cd sub", "cd sub >/dev/null && ls", "cd sub 2>&1 && ls", "cd nosuchdir && ls", "cd main.go && ls",
 		"cd sub && cat ../main.go", "cd sub && ls ..", "cd sub && cat /etc/passwd", "cd sub/deep && cat ../a.go", "cd sub && cd .. && ls",
 		"cd sub && git log -- ../main.go", "cd sub && ls /etc", "cd inlink && ls /", "cd sub && cd ../.. && ls", "cd sub && cd /", "cd $HOME && ls", "cd sub && ls $(pwd)",
-		"git status && rm -rf x", "git status && curl x", "git status && make", "ls && ./x", "git status &&", "&& git status", "git status && && ls", "ls && ls ;", "pwd && sh",
+		"git status && rm -rf x", "git status && curl x", "git status && make", "ls && ./x", "ls && ls ;", "pwd && sh",
 		"cd sub && sh -c ls", "cd sub && ls && rm x", "cd sub && git -C .. status", "cd sub && git --git-dir=.. status", "git -C sub status && ls", "ls && git -c core.pager=x log",
 	)
+}
+
+// A line that is no bash is refused, with the place, whatever the mode and
+// the rules allow: nobody is asked about a line bash would not run.
+func TestALineThatIsNoBashIsRefusedInEveryMode(t *testing.T) {
+	dir := project(t)
+	for _, tc := range []struct{ line, at string }{
+		{"git log |", "1:9"}, {"| git log", "1:1"}, {"git log | | head", "1:9"},
+		{"git status &&", "1:12"}, {"&& git status", "1:1"}, {"git status && && ls", "1:12"},
+		{"echo 'a", "1:6"},
+		// Valid, and refused with what to write.
+		{"git commit -m \"$(cat <<'EOF'\na (b)\nEOF)\"", "put the ) on a line of its own after EOF"},
+		{"echo $((echo a) | cat)", "put a space after the first parenthesis"},
+		{"!(true)", "put a space after the !"},
+	} {
+		for _, mode := range []string{policy.ModeDefault, policy.ModeAcceptEdits, policy.ModePlan, policy.ModeDontAsk, policy.ModeBypass} {
+			s := Settings{Builtin: true, Fallback: "allow", Mode: mode, User: Rules{Allow: []string{"bash"}}}
+			got, reason := decideIn(t, dir, s, "bash", bash(tc.line))
+			if got != agentturn.Block || !strings.Contains(reason, "the command cannot be read as bash, so it was not run") || !strings.Contains(reason, tc.at) {
+				t.Errorf("%s: %q = %v (%s), want Block with %q", mode, tc.line, got, reason, tc.at)
+			}
+		}
+	}
 }
 
 func TestARedirectFormIsTheWholeToken(t *testing.T) {

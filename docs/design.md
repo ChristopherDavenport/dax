@@ -544,15 +544,23 @@ a resume holds each for its server, in force when that one is there, at
 once or later (ACP's `session/load` starts the editor's servers after it
 resumes), and gives a rule the list names no server for back to none.
 
-`bash` has a subject splitter: the command is cut at unquoted `;`, `&`,
-`|`, `&&`, `||` and newlines, a redirect to a file becomes a subject for
-the write tool on the file it opens (normalised from the directory a
-plain `cd` before it leads to, and from the root, and through the links
-on its way, as a file tool's path is), and command or process
-substitution adds a subject no rule matches. A line with such a redirect
-that the policy lets run is stamped with those subjects and runs as typed
-only while they are the same. Every subject must be allowed for the call to
-be. This is a splitter, not a shell parser, and it errs toward asking.
+`bash` has a subject splitter: a line outside the safe subset is read with
+a parser of bash's grammar (`mvdan.cc/sh`), and every simple command in it
+is a subject, in loops, functions, subshells and substitutions too, its
+words without quotes and leading assignments. The lines of a here-document
+are subjects as they stand, since a shell may read them, except in
+`$(cat <<EOF)`, which is text; they are not parsed, and what they redirect
+to is no write. A redirect to a file becomes a subject for the write tool on
+the file it opens (normalised from the directory a plain `cd` before it
+leads to, and from the root, and through the links on its way, as a file
+tool's path is). A last subject no rule matches keeps any allow rule for a
+command from covering the line. A line with such a redirect that the policy
+lets run is stamped with those subjects and runs as typed only while they
+are the same. Every subject must be allowed for the call to be.
+
+A line that cannot be read, or that the parser is known to read otherwise
+than bash, is refused. Lines made to mislead the parser remain: the box is
+the boundary, a deny rule is not.
 
 ## Security model
 
@@ -564,7 +572,7 @@ sandbox:
    rather than a list of bad syntax. A bash line is allowed only if it
    parses into stages joined by `&&` and `|` in a strict subset of the
    syntax and every stage passes a per-command read-only check (tool.Analyzer),
-   with git's effective config read first; the splitter that reads
+   with git's effective config read first; the parser that reads
    anything else is for the question and for deny and ask rules, and never
    allows.
 2. File tools go through the workspace; on this machine that is an

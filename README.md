@@ -1285,7 +1285,7 @@ servers](#trusting-offered-servers)).
 | `check`, `check_status`, `check_output` | named checks, where the workspace serves them (a box's, from the box host config; an executor's or an ssh remote's `serve --checks`), or your own file's in a local session; see [Checks](#checks). Allowed unasked, but for a derived check's run |
 | `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it, or the box is a `clone` ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)) |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
-| `background` | a long-lived command (a dev server, a watcher) started in the background (`start`); one still running is a task, which `task_output` reads while it runs (the last 16 KiB of what came since the last read) and `task_cancel` stops, and whose end comes by itself; at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks. Through an executor over HTTP, which takes no task, it runs on with nothing that reads it or reports its end. In a workspace that cannot start a process, run the command with `bash` |
+| `background` | a long-lived command (a dev server, a watcher) started in the background (`start`); one still running is a task, which `task_output` reads while it runs (the last 16 KiB of what came since the last read) and `task_cancel` stops, and whose end comes by itself; at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks. Through an executor over HTTP, which takes no task, no message comes when it ends, and the tool itself has `list`, `output`, `wait` and `stop`. In a workspace that cannot start a process, run the command with `bash` |
 
 The file tools are confined to the working directory. A path that is
 absolute outside it, climbs out with `..`, or goes out through a
@@ -2660,17 +2660,31 @@ auto-allow environment, so the repository's `core.fsmonitor`, `hooksPath`,
 `sshCommand`, `pager` and gpg program count as well, and the question names
 the key.
 
-A command outside the subset is still cut into its parts, so a deny or ask
-rule for `rm` reaches `git status; rm x`, a redirect to a file is decided
-as a write of the file it opens, and the question names the part it is
-asking about. The target is read as a file tool's path is: normalised from
+A command outside the subset is still read, with a parser of bash's
+grammar, so a deny or ask rule for `rm` reaches it wherever it stands in the
+line: `git status; rm x`, `echo $(rm x)`, a loop's or a function's body,
+`X=1 rm x`, `$SUDO rm x`, `"rm" x`. It does not reach what another command
+starts (`env rm x`, `command rm x`, `xargs rm`, `bash -c 'rm x'`),
+`/bin/rm x`, `$X x`, a script, or `time rm x` in a line of the subset; a
+deny rule is no wall, so use a box where it must hold. A line of a
+here-document that begins with `rm` is met too, whatever reads it, but not
+in `$(cat <<EOF)`, the usual commit message; the rest of what a shell reads
+on its input is not.
+
+A redirect to a file is decided as a write of the file it opens, and the
+question names the part it is asking about. The target is read as a file tool's path is: normalised from
 the directory the line is in (after a plain `cd DIR`, and from the root as
 well), and through its links, so `"deny": ["write(.env)"]` refuses
 `echo x > notes` when `notes` is a link to `.env`, and
 `cd sub && echo x > ../.env`. A target whose links the workspace cannot
 read, or that leads out of it, adds a subject no rule names; one bash
 expands (`$HOME/x`, `~/x`, a glob) is decided as its text.
-The cut is for the question and for deny and ask rules. Nothing is allowed
+
+A line that cannot be read as bash is refused in every mode, with the place.
+A few valid ones are too, such as `EOF)"` on one line, `$((cmd) | cmd)` and
+`!(cmd)`, and the error says how to write them.
+
+This reading is for the question and for deny and ask rules. Nothing is allowed
 because of it: a command outside the subset is allowed only by a bare
 `bash` allow rule or `"fallback": "allow"`. Inside the subset a command
 the list above does not govern (`make`, `rm`) is for your rules, one stage
