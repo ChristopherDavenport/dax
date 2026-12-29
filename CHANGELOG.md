@@ -62,6 +62,9 @@ versions may break flags and the config file.
 - Changed: `extension.NamedTask` is gone; a task whose owner knows it by other ids implements `Named` of agentturn's `tools/tasks`, whose method is the same.
 - Changed: `tasks` counts, of your own tasks that ended, the last 32 it still answers for and not all there were. A task whose start is not known shows how long it runs by its owner's word, and asking for an id that is not there says that the result of one that ended comes by itself. A task that another conversation of the same agent started says so in the list, and one of those that ended stands there and not in the count. Cancelling one that goes on answers `[cancelled]`, where it added that the end goes to that conversation.
 - Dependencies: a2a-mcp, whose server now has `agent_create` and `agent_close`, and agentturn, whose new `tools/tasks` has the tools `tasks`, `task_output` and `task_cancel`, which were dax's own.
+- Fixed: under `dax serve --a2a`, when a task of one caller, or of yours, had the same ID as a running task of another, it was not kept: `tasks` did not list it and `task_output` and `task_cancel` did not find it. Each caller has its own now.
+- Changed: the reason a cancelled task of an agent has on the record, and in what the model is told of it, goes on with what the agent said of its end: `cancelled: session closed: agent "ay"; task ...`. It was cut to `cancelled: session closed`.
+- Dependencies: agentturn after v0.0.68 (not yet tagged). What you say with an approval, or answering a question while a run goes on, is known as yours, so compaction keeps it. A cancel that reaches `dax serve --a2a` as a task's answer is already recorded no longer reports that task as canceled. What an agent says of a cancelled task's end is one line, 300 bytes at most.
 
 ## v0.0.119 - 2026-12-29
 

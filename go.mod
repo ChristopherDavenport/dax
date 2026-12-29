@@ -20,9 +20,9 @@ require (
 	github.com/ChristopherDavenport/agenttool v0.0.53-0.20261229092625-baa2eaf7cf7a
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.53-0.20261229092625-baa2eaf7cf7a
 	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.53-0.20261229092625-baa2eaf7cf7a
-	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229100834-9b181847bc7a
-	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229100834-9b181847bc7a
-	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229100834-9b181847bc7a
+	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229184547-325912591130
+	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229184547-325912591130
+	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229184547-325912591130
 	github.com/ChristopherDavenport/agentworkspace v0.0.35-0.20261229102019-0950d48579b1
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.35-0.20261229102019-0950d48579b1
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.35-0.20261229102019-0950d48579b1

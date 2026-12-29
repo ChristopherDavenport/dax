@@ -237,7 +237,8 @@ const endedWithAgent = "the task of the agent that began it ended"
 // endedWith is record, a made agent's agentturn.Config.ToolRecorder, but that a task
 // cancelled as the agent's own task ended is recorded as that. front/a2a closes the
 // tasks of an agent whose task ends as agentturn closes a session's, whose reason then
-// says that the session closed. While the session does close, it is so.
+// says that the session closed, before what the agent the work was given to said of its
+// end, which is kept. While the session does close, it is so.
 func (c *hub) endedWith(record agenttool.RecordFunc) agenttool.RecordFunc {
 	if record == nil {
 		return nil
@@ -246,15 +247,19 @@ func (c *hub) endedWith(record agenttool.RecordFunc) agenttool.RecordFunc {
 	return func(ctx context.Context, rec *agenttool.Record) error {
 		var b agenttool.Background
 		if rec == nil || rec.NS != agenttool.BackgroundNS || json.Unmarshal(rec.Data, &b) != nil ||
-			b.Phase != agenttool.BackgroundEnded || b.Kind != agenttool.BackgroundKindTask || b.Reason != closed || c.ended() != nil {
+			b.Phase != agenttool.BackgroundEnded || b.Kind != agenttool.BackgroundKindTask || c.ended() != nil {
 			return record(ctx, rec)
 		}
-		b.Reason = string(agenttool.TaskCancelled) + ": " + endedWithAgent
-		said, err := agenttool.RecordOf(b)
+		said, ok := strings.CutPrefix(b.Reason, closed)
+		if !ok || said != "" && !strings.HasPrefix(said, ": ") {
+			return record(ctx, rec)
+		}
+		b.Reason = string(agenttool.TaskCancelled) + ": " + endedWithAgent + said
+		again, err := agenttool.RecordOf(b)
 		if err != nil {
 			return err
 		}
-		return record(ctx, said)
+		return record(ctx, again)
 	}
 }
 

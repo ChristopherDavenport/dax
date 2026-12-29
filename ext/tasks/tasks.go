@@ -114,8 +114,11 @@ type registry struct {
 
 	mu   sync.Mutex
 	all  []*entry
-	byID map[string]*entry
+	byID map[taskKey]*entry
 }
+
+// taskKey is a task of one caller's: two callers' tasks may have one ID.
+type taskKey struct{ caller, id string }
 
 // entry is a task, and the A2A caller's conversation whose call handed it back
 // (extension.Env.Caller), "" the person's: the agents of each see their own alone.
@@ -162,9 +165,10 @@ func (r *registry) add(ctx context.Context, t tasks.Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byID == nil {
-		r.byID = map[string]*entry{}
+		r.byID = map[taskKey]*entry{}
 	}
-	if had, ok := r.byID[t.Task.ID()]; ok {
+	key := taskKey{caller, t.Task.ID()}
+	if had, ok := r.byID[key]; ok {
 		if sameTask(had.Task.Task, t.Task) || !had.ended() {
 			return
 		}
@@ -173,7 +177,7 @@ func (r *registry) add(ctx context.Context, t tasks.Task) {
 	}
 	e := &entry{t, caller, session.SessionIDFromContext(ctx)}
 	r.all = append(r.all, e)
-	r.byID[t.Task.ID()] = e
+	r.byID[key] = e
 	r.trim(caller)
 }
 
@@ -195,7 +199,7 @@ func (r *registry) drop(most int, of func(*entry) bool) {
 	}
 	for ; ended > most; ended-- {
 		i := slices.IndexFunc(r.all, of)
-		delete(r.byID, r.all[i].Task.Task.ID())
+		delete(r.byID, taskKey{r.all[i].caller, r.all[i].Task.Task.ID()})
 		r.all = slices.Delete(r.all, i, i+1)
 	}
 }

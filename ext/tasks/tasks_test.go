@@ -93,7 +93,7 @@ func TestEndedTasksAreTrimmed(t *testing.T) {
 		id   string
 		kept bool
 	}{{"running", true}, {"ended-04", false}, {"ended-05", true}, {"failed", false}} {
-		if _, ok := r.byID[c.id]; ok != c.kept {
+		if _, ok := r.byID[taskKey{id: c.id}]; ok != c.kept {
 			t.Errorf("%s kept = %v, want %v", c.id, ok, c.kept)
 		}
 	}

@@ -131,9 +131,9 @@ func TestEndedTasksAreBoundedOverAllCallers(t *testing.T) {
 	if len(r.all) != keepEndedAll+1 {
 		t.Fatalf("kept %d, want %d", len(r.all), keepEndedAll+1)
 	}
-	for id, kept := range map[string]bool{"running": true, "00-31": false, "01-00": true} {
-		if _, ok := r.byID[id]; ok != kept {
-			t.Errorf("%s kept = %v, want %v", id, ok, kept)
+	for key, kept := range map[taskKey]bool{{"first", "running"}: true, {"caller-00", "00-31"}: false, {"caller-01", "01-00"}: true} {
+		if _, ok := r.byID[key]; ok != kept {
+			t.Errorf("%s kept = %v, want %v", key.id, ok, kept)
 		}
 	}
 }
@@ -171,5 +171,41 @@ func TestAnotherHandleOfATaskIsReadFromThen(t *testing.T) {
 	env.shared[0].Task = second
 	if got := run(t, r, tasks.ListTool, nil); !strings.HasPrefix(got, "1 running\n  one  background") {
 		t.Errorf("tasks = %q, want the new handle's state", got)
+	}
+}
+
+// printed is a running task that has printed text.
+type printed struct {
+	cancellable
+	text string
+}
+
+func (p printed) Output(_ context.Context, since int64) ([]byte, int64, error) {
+	return []byte(p.text[min(since, int64(len(p.text))):]), int64(len(p.text)), nil
+}
+
+// The session's agent and the A2A callers' hold one set of tools, and two
+// callers' calls and tasks can have the same IDs: each is kept, and each caller
+// reads its own from the start and on from where it had got to.
+func TestCallersReadApartThroughOneToolSet(t *testing.T) {
+	env := &sharedEnv{}
+	r := &registry{env: env}
+	tools := tasks.Tools(r.view)
+	for who, text := range map[string]string{"alice": "said for alice", "bob": "said for bob, which is longer"} {
+		env.who = who
+		handBack(r, "c1", "background", printed{cancellable{"one", make(chan struct{})}, text})
+	}
+	for i, read := range []struct{ who, want string }{
+		{"alice", "\nsaid for alice"},
+		{"bob", "\nsaid for bob, which is longer"},
+		{"alice", "\n[no new output]"},
+		{"bob", "\n[no new output]"},
+	} {
+		env.who = read.who
+		at := slices.IndexFunc(tools, func(tl agenttool.Tool) bool { return tl.Name() == tasks.OutputTool })
+		res, err := tools[at].Execute(t.Context(), agenttool.Call{ID: "c", Args: json.RawMessage(`{"id":"c1"}`)})
+		if err != nil || !strings.HasSuffix(res.Output.Text, read.want) {
+			t.Errorf("read %d, %s = %q, %v, want it to end %q", i, read.who, res.Output.Text, err, read.want)
+		}
 	}
 }
