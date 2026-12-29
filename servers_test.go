@@ -20,7 +20,7 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/authn"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/offer"
+	"github.com/ChristopherDavenport/workspace-mcp/servers"
 )
 
 // testSecret is testSecretEnv's value in the tests that give it.
@@ -91,7 +91,7 @@ func TestIdentifyTellsTheTruth(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer local.Close()
-	offering, err := offer.Offer(local, []offer.Server{{Name: "p", Command: testServer()}}, os.LookupEnv)
+	offering, err := servers.Offer(local, []servers.Server{{Name: "p", Args: strings.Fields(testServer())}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestOfferingServersRefuses(t *testing.T) {
 		{append([]string{"--servers", plain, "--scopes", "servers,write"}, hub...), "--scopes: write without read"},
 		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["` + testSecretEnv + `"]},"sh":{"command":"sh-mcp"}}}`), "--scopes", "servers", "--listen", "127.0.0.1:0"}, "server p holds secrets (secret_env), and a secret holder is offered alone"},
 		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["` + testSecretEnv + `"]},"p":{"command":"y"}}}`), "--scopes", "servers"}, `"p" is given twice`},
-		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["DAX_SHORT_SECRET"]}}}`), "--scopes", "servers", "--listen", "127.0.0.1:0"}, "server p: secret_env DAX_SHORT_SECRET is shorter than 8 bytes"},
+		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["DAX_SHORT_SECRET"]}}}`), "--scopes", "servers", "--listen", "127.0.0.1:0"}, "server p: secret DAX_SHORT_SECRET is shorter than 8 bytes"},
 		{[]string{"--servers", holding, "--scopes", "read,servers,exec"}, "granted exec could take"},
 		{[]string{"--servers", holding, "--scopes", "read,write,servers"}, "granted write could take"},
 		{[]string{"--servers", holding, "--scopes", "read,servers"}, "granted read could take"},
@@ -280,7 +280,7 @@ func TestOfferingServersRefuses(t *testing.T) {
 		{append([]string{"--servers", holding, "--scopes", "read,servers,exec"}, hub...), "granted exec could take"},
 		{[]string{"--servers", holding, "--scopes", "servers", "--pass-env", testSecretEnv}, "--pass-env: " + testSecretEnv + " is server p's secret (secret_env)"},
 		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["DAX_WORKSPACE_TOKEN"]}}}`), "--scopes", "servers"}, "DAX_WORKSPACE_TOKEN is a served workspace's token"},
-		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["DAX_UNSET_SECRET"]}}}`), "--scopes", "servers", "--listen", "127.0.0.1:0"}, "server p: secret_env DAX_UNSET_SECRET is not set"},
+		{[]string{"--servers", file(`{"mcp_servers":{"p":{"command":"x","secret_env":["DAX_UNSET_SECRET"]}}}`), "--scopes", "servers", "--listen", "127.0.0.1:0"}, "server p: secret DAX_UNSET_SECRET is not set"},
 		{[]string{"--scopes", "read,admin"}, `--scopes: no scope "admin"; want read, write, exec and servers`},
 	} {
 		// Bounded, so a grant wrongly taken fails here rather than
@@ -366,7 +366,7 @@ func TestAGrantWithoutReadKeepsTheProjectsRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		o, err := offer.Offer(local, offered, os.LookupEnv)
+		o, err := servers.Offer(local, offered)
 		if err != nil {
 			t.Fatal(err)
 		}

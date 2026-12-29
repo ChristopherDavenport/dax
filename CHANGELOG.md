@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Security: a `secret_env` value of several lines, such as a key file, passed the redaction whole. Each line of 8 bytes or more is redacted by itself now. A shorter line is not, as it would be found inside the server's own messages, and a value with no line that long is refused at the start; the white space around a line does not count.
 - Changed: a subscription to an MCP server's events is one watch for the session's life. An outage of the server no longer ends it in the record and starts another: dax goes on polling, at most a minute apart, and says a failure in the same words at most once in ten minutes.
 - Changed: where a subscription left off is kept in `~/.dax/mcp-events`, a file each. The first start of this version goes on from `~/.dax/mcp-events.json`, which is then not used: once each server you subscribe to has been polled you can remove it and its `.lock`. A cursor that cannot be read, or that another user could write, is said, and its events wait until it can be. If you go back to an earlier dax, it goes on from `~/.dax/mcp-events.json`, which this one does not write, so it tells you again what this one already delivered (a resumed session skips those among the last 256 in its record); without that file it starts from now.
 - Added: `compact` in your config sets the compaction budget, as `--compact` does for one start: 16384 or more, since the budget covers the instructions and the tools too, or 0 for no compaction. A project's file may not set it.
@@ -67,6 +68,9 @@ versions may break flags and the config file.
 - Fixed: under `dax serve --a2a`, when a task of one caller, or of yours, had the same ID as a running task of another, it was not kept: `tasks` did not list it and `task_output` and `task_cancel` did not find it, and a task another agent left running was not listed when its ID was one of yours. Each caller has its own now, and both are listed.
 - Changed: the reason a cancelled task of an agent has on the record, and in what the model is told of it, goes on with what the agent said of its end: `cancelled: session closed: agent "ay"; task ...`. It was cut to `cancelled: session closed`.
 - Dependencies: agentturn after v0.0.68 (not yet tagged). What you say with an approval, or answering a question while a run goes on, is known as yours, so compaction keeps it. A cancel that reaches `dax serve --a2a` as a task's answer is already recorded no longer reports that task as canceled. What an agent says of a cancelled task's end is one line, 300 bytes at most.
+- Changed: an MCP server's command starts through workspace-mcp's `servers`, one way on this machine, in a box, over ssh and in a served workspace. What a secret holder writes to standard error is shown as it comes, no longer a line at a time; only an end that may be the start of a secret waits.
+- Changed: an unset or too short `secret_env` is reported as `secret_env: secret NAME is not set`.
+- Changed: `agent.Executor`'s workspace is workspace-mcp's `connect.Workspace` under dax's descriptor; its writes fail with `connect.ErrReadOnly`.
 
 ## v0.0.119 - 2026-12-29
 

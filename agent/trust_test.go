@@ -120,7 +120,7 @@ func TestMCPServersGetAScrubbedEnvironment(t *testing.T) {
 	h, err := s.hostStarter()
 	must(t, err)
 	ws := &starter{Local: h}
-	dial, err := mcpCommand(ws, "srv", "true --flag  arg")
+	dial, err := mcpCommand(ws, MCPServer{Name: "srv", Command: "true --flag  arg"})
 	must(t, err)
 	runOnce(t, dial)
 	if len(ws.started) != 1 || strings.Join(ws.started[0].Args, "|") != "true|--flag|arg" || ws.started[0].Env != nil {
@@ -129,8 +129,8 @@ func TestMCPServersGetAScrubbedEnvironment(t *testing.T) {
 	if got := strings.Join(h.Env(), " "); got != "PATH=/bin X_TOKEN=t" {
 		t.Errorf("env: %v", got)
 	}
-	if _, err := mcpCommand(ws, "srv", "  "); err == nil {
-		t.Error("an empty command should be an error")
+	if _, err := mcpCommand(ws, MCPServer{Name: "srv", Command: "  "}); err == nil || strings.Contains(err.Error(), "secret_env") {
+		t.Errorf("an empty command: %v, want an error that says nothing of secrets", err)
 	}
 }
 

@@ -2,10 +2,8 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -118,7 +116,7 @@ func connectExecutor(ctx context.Context, dial connect.Dialer, o connect.Connect
 	// executor names beside it (a box's name beside its image's
 	// digest). The env entry records the descriptor as served.
 	d := named(r.Descriptor(), r.Project())
-	return &Executor{r: r, view: &executorView{d: d, fsys: r.FS(), r: r}}, nil
+	return &Executor{r: r, view: &executorView{Workspace: r.Workspace(), d: d}}, nil
 }
 
 // named is d with project as its ref when project is set: the project is the
@@ -186,7 +184,7 @@ func (e *Executor) Call(ctx context.Context, c connect.Call) (agenttool.Result, 
 func (e *Executor) String() string {
 	name, version := e.Server()
 	// The project's identity: a box by its name, not its image's digest.
-	d := e.view.descriptor()
+	d := e.view.Descriptor()
 	where := d.Kind
 	if d.Ref != "" {
 		where += " " + d.Ref
@@ -194,35 +192,15 @@ func (e *Executor) String() string {
 	return fmt.Sprintf("%s %s · %s · %s", name, version, where, d.Root)
 }
 
-// errViewOnly is what the executor's view says to anything that would
-// act through it.
-var errViewOnly = fmt.Errorf("the tools act in the executor, not through this view: %w", errors.ErrUnsupported)
-
-// executorView is an executor's workspace as the session holds it:
-// the root and descriptor it records and tells the model, the files it
-// reads through the executor, the commands it runs there (Exec) and the
-// processes it starts there; nothing it can write.
+// executorView is the executor's workspace (connect.Workspace) as the session
+// holds it: under the descriptor dax gives it, and with a failed start's cause.
 type executorView struct {
+	*connect.Workspace
 	// mu guards d, which Executor.Adopt sets once a box has made its place.
-	mu   sync.Mutex
-	d    workspace.Descriptor
-	fsys fs.FS
-	r    *connect.Remote
+	mu sync.Mutex
+	d  workspace.Descriptor
 	// failure is Workspace.ServerFailure.
 	failure func(string) error
-}
-
-var (
-	_ workspace.Starter        = (*executorView)(nil)
-	_ workspace.Connector      = (*executorView)(nil)
-	_ workspace.ServerProvider = (*executorView)(nil)
-)
-
-// descriptor is the descriptor the view reports now.
-func (v *executorView) descriptor() workspace.Descriptor {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.d
 }
 
 // setDescriptor sets the descriptor the view reports from now on.
@@ -232,54 +210,15 @@ func (v *executorView) setDescriptor(d workspace.Descriptor) {
 	v.d = d
 }
 
-func (v *executorView) Root() string                     { return v.descriptor().Root }
-func (v *executorView) FS() fs.FS                        { return v.fsys }
-func (v *executorView) Env() []string                    { return nil }
-func (v *executorView) Descriptor() workspace.Descriptor { return v.descriptor() }
-func (v *executorView) Close() error                     { return nil }
-
-func (v *executorView) WriteFile(context.Context, string, []byte, fs.FileMode) error {
-	return errViewOnly
+func (v *executorView) Descriptor() workspace.Descriptor {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.d
 }
 
-func (v *executorView) Remove(context.Context, string) error { return errViewOnly }
+func (v *executorView) Root() string { return v.Descriptor().Root }
 
-// Exec runs cmd in the executor's workspace, over the connection
-// (connect.Remote.Exec), at the start capability's bounds. An executor
-// without the process methods refuses it as unsupported, and nothing is
-// run on this machine in its place.
-func (v *executorView) Exec(ctx context.Context, cmd workspace.Command) (*workspace.Output, error) {
-	return v.r.Exec(ctx, cmd)
-}
-
-// Start starts cmd in the executor, at its root, with its environment
-// and cmd's: an MCP server the user configured or added. An executor
-// without the process methods refuses it, as unsupported, with what to
-// do; it is never started here instead.
-func (v *executorView) Start(ctx context.Context, cmd workspace.Command) (workspace.Process, error) {
-	return v.r.Start(ctx, cmd)
-}
-
-// Connect opens a stream to port on the executor's loopback, over the
-// connection (agentworkspace's Connector), so the session forwards a
-// server started where the tools act; an executor without the process
-// methods refuses it as unsupported.
-func (v *executorView) Connect(ctx context.Context, port int) (workspace.PortConn, error) {
-	return v.r.Connect(ctx, port)
-}
-
-// ServersDigest is the digest of the declaration of those servers, ""
-// when the executor gives none.
-func (v *executorView) ServersDigest() string { return v.r.ServersDigest() }
-
-// Servers lists the MCP servers the executor's workspace offers: a box
-// place's units for the session, those of another executor's, or none.
-func (v *executorView) Servers(ctx context.Context) ([]workspace.Server, error) {
-	return v.r.Servers(ctx)
-}
-
-// StartServer starts one of them in the executor, or wherever its
-// workspace runs it (a unit's container), over the connection. A start that
+// StartServer starts a server the executor's workspace offers. A start that
 // fails says why when the executor, served in process, has it
 // (Workspace.ServerFailure).
 func (v *executorView) StartServer(ctx context.Context, name string, stderr io.Writer) (workspace.Process, error) {
@@ -288,7 +227,7 @@ func (v *executorView) StartServer(ctx context.Context, name string, stderr io.W
 		// before the server answered it, is not this start's.
 		v.failure(name)
 	}
-	p, err := v.r.StartServer(ctx, name, stderr)
+	p, err := v.Workspace.StartServer(ctx, name, stderr)
 	if err != nil && v.failure != nil {
 		if cause := v.failure(name); cause != nil {
 			return nil, fmt.Errorf("executor: start server %s: %w", name, cause)

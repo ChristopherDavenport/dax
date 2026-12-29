@@ -37,9 +37,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/internal/authn"
+	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/offer"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/servers"
 )
 
 // workspaceListen is where dax workspace serves by default: loopback,
@@ -125,7 +126,7 @@ func runWorkspace(ctx context.Context, f *workspaceFlags, given func(string) boo
 			return err
 		}
 		for _, o := range w.offered {
-			for _, v := range o.SecretEnv {
+			for _, v := range o.Secrets {
 				if slices.Contains(pass, v) {
 					return fmt.Errorf("workspace: --pass-env: %s is server %s's secret (secret_env), which only that server is given", v, o.Name)
 				}
@@ -200,24 +201,28 @@ type workspaceServer struct {
 	// (--scopes); nil is the default (settle).
 	scopes []wsremote.Scope
 	// offered are the MCP servers the workspace offers (--servers).
-	offered []offer.Server
+	offered []servers.Server
 }
 
 // readOffered is --servers: the file's servers, as config.ParseOffered
 // checks them, in name order.
-func readOffered(file string) ([]offer.Server, error) {
+func readOffered(file string) ([]servers.Server, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("workspace: --servers: %w", err)
 	}
-	servers, err := config.ParseOffered(data, file)
+	parsed, err := config.ParseOffered(data, file)
 	if err != nil {
 		return nil, fmt.Errorf("workspace: --servers: %w", err)
 	}
-	var out []offer.Server
-	for _, name := range slices.Sorted(maps.Keys(servers)) {
-		m := servers[name]
-		out = append(out, offer.Server{Name: name, Description: m.Description, Command: m.Command, SecretEnv: m.SecretEnv})
+	var out []servers.Server
+	for _, name := range slices.Sorted(maps.Keys(parsed)) {
+		m := parsed[name]
+		args, err := cmdline.Split(m.Command)
+		if err != nil {
+			return nil, fmt.Errorf("workspace: --servers: server %s: command: %w", name, err)
+		}
+		out = append(out, servers.Server{Name: name, Description: m.Description, Args: args, Secrets: m.SecretEnv})
 	}
 	return out, nil
 }
@@ -258,7 +263,7 @@ func (w *workspaceServer) settle() error {
 		return errors.New("workspace: --servers: --scopes does not grant servers, so no session could start them; add servers to --scopes")
 	}
 	for _, o := range w.offered {
-		if len(o.SecretEnv) == 0 {
+		if len(o.Secrets) == 0 {
 			continue
 		}
 		if len(w.offered) > 1 {
@@ -285,7 +290,7 @@ func (w *workspaceServer) serversOnly() bool {
 // open is the workspace served: the directory as a workspace.Local
 // whose processes get this machine's environment less its credentials
 // and the offered servers' secrets, but those --pass-env names; with
-// servers offered, an Offering over it (internal/offer), each server
+// servers offered, an Offering over it (workspace-mcp's servers), each server
 // given its secret_env from this process's environment and its output
 // redacted of their values here, before any of it is served.
 func (w *workspaceServer) open() (workspace.Workspace, error) {
@@ -298,7 +303,7 @@ func (w *workspaceServer) open() (workspace.Workspace, error) {
 	}
 	var secrets []string
 	for _, o := range w.offered {
-		secrets = append(secrets, o.SecretEnv...)
+		secrets = append(secrets, o.Secrets...)
 	}
 	local, err := workspace.NewLocal(dir, tool.DefaultEnv(w.pass, secrets...))
 	if err != nil {
@@ -307,7 +312,7 @@ func (w *workspaceServer) open() (workspace.Workspace, error) {
 	if len(w.offered) == 0 {
 		return local, nil
 	}
-	o, err := offer.Offer(local, w.offered, os.LookupEnv)
+	o, err := servers.Offer(local, w.offered)
 	if err != nil {
 		local.Close()
 		return nil, fmt.Errorf("workspace: --servers: %w", err)
@@ -332,8 +337,8 @@ func (w *workspaceServer) sayOffered(out io.Writer) {
 		if o.Description != "" {
 			line += ": " + o.Description
 		}
-		if len(o.SecretEnv) > 0 {
-			line += " (given $" + strings.Join(o.SecretEnv, ", $") + ", redacted from its output)"
+		if len(o.Secrets) > 0 {
+			line += " (given $" + strings.Join(o.Secrets, ", $") + ", redacted from its output)"
 		}
 		fmt.Fprintln(out, view.Clean(line))
 	}

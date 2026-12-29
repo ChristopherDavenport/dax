@@ -73,6 +73,9 @@ func TestBoxUnitDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(config, "box-host.json"), string(host))
+	// A server of the person's that the place has no program for: the session
+	// says so and goes on without it.
+	write(t, filepath.Join(config, "config.json"), `{"mcp_servers": {"gone": {"command": "no-such-server"}}}`)
 	const value = "the-units-own-value"
 	t.Setenv("DAX_UNIT_VALUE", value)
 	write(t, filepath.Join(project, "of-the-project"), "here\n")
@@ -102,6 +105,9 @@ func TestBoxUnitDocker(t *testing.T) {
 	got := model.got()
 	if len(got) != 2 || !strings.Contains(got[1], "pong value=[REDACTED VALUE]") {
 		t.Errorf("the calls gave %q, want the unit's pong with its value redacted\n%s", got, out)
+	}
+	if !strings.Contains(out, "mcp gone: did not start: ") || !strings.Contains(out, "no-such-server") || !strings.Contains(out, "the session goes on without it") {
+		t.Errorf("dax did not say that the server gone did not start:\n%s", out)
 	}
 	if strings.Contains(out, value) || strings.Contains(strings.Join(got, "\n"), value) {
 		t.Error("the unit's value was said")

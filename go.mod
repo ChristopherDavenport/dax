@@ -13,7 +13,6 @@ require (
 	github.com/ChristopherDavenport/agentmonitor v0.0.3
 	github.com/ChristopherDavenport/agentpolicy v0.0.25
 	github.com/ChristopherDavenport/agentredact v0.0.10
-	github.com/ChristopherDavenport/agentredact/secrets v0.0.10
 	github.com/ChristopherDavenport/agentsession v0.0.50
 	github.com/ChristopherDavenport/agentskill v0.0.15
 	github.com/ChristopherDavenport/agentsmd v0.0.6
@@ -53,6 +52,7 @@ require (
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.12 // indirect
 	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b
+	github.com/ChristopherDavenport/agentredact/secrets v0.0.10 // indirect
 	github.com/ChristopherDavenport/agentworkspace/compose v0.0.35-0.20261229102019-0950d48579b1 // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect

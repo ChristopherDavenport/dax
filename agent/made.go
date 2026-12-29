@@ -21,6 +21,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 )
 
 // madeName keeps a name fit for a tool's name and a rule.
@@ -247,10 +248,12 @@ func (f *madeFiles) Env() []string                    { return nil }
 func (f *madeFiles) Descriptor() workspace.Descriptor { return workspace.Descriptor{} }
 func (f *madeFiles) Close() error                     { return nil }
 
-func (f *madeFiles) WriteFile(context.Context, string, []byte, fs.FileMode) error { return errViewOnly }
-func (f *madeFiles) Remove(context.Context, string) error                         { return errViewOnly }
+func (f *madeFiles) WriteFile(context.Context, string, []byte, fs.FileMode) error {
+	return connect.ErrReadOnly
+}
+func (f *madeFiles) Remove(context.Context, string) error { return connect.ErrReadOnly }
 func (f *madeFiles) Exec(context.Context, workspace.Command) (*workspace.Output, error) {
-	return nil, errViewOnly
+	return nil, connect.ErrReadOnly
 }
 
 // Occupy implements extension.Workspaces.

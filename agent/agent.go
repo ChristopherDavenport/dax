@@ -44,7 +44,6 @@ import (
 	"github.com/ChristopherDavenport/agentturn/compact"
 	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/ChristopherDavenport/agentworkspace/mcpworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -52,11 +51,11 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/offer"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
+	"github.com/ChristopherDavenport/workspace-mcp/servers"
 )
 
 // Version is what the session header names as the harness version.
@@ -2874,27 +2873,6 @@ func scopeNames(scopes []remote.Scope) string {
 	return view.Clean(strings.Join(names, ","))
 }
 
-// mcpCommand is the dial of an MCP server started from a command line,
-// split as a shell splits words with nothing expanded (cmdline.Split),
-// in ws, at its root and with its environment, over the process's pipes
-// (mcpworkspace.CommandTransport), with its diagnostics on dax's stderr.
-// An executor's view is such a workspace, so with --executor a restart
-// starts the server in the executor again, over the executor's
-// connection of the moment.
-func mcpCommand(ws workspace.Starter, name, command string) (mcpDial, error) {
-	fields, err := splitCommand(command)
-	if err != nil {
-		return nil, err
-	}
-	// A server's diagnostics are text from a program the model may have
-	// chosen; they get the same cleaning as its output, through a
-	// cleaner of each start's own, so a character one start's output
-	// ends inside never joins the next's.
-	return func(context.Context) (mcp.Transport, error) {
-		return mcpworkspace.CommandTransport(ws, workspace.Command{Args: fields, Stream: render.CleanWriter(mcpWarnings(name))}), nil
-	}, nil
-}
-
 // mcpWarnings is where the diagnostics of the MCP server the person knows
 // as name go: dax's warnings, each line starting "mcp <name>: ". The name
 // is cleaned, since a workspace or a config chose it.
@@ -2902,29 +2880,15 @@ func mcpWarnings(name string) warnings {
 	return warnings{label: "mcp " + view.CleanLine(name)}
 }
 
-// mcpOffered is the dial of the server called name that the workspace
-// offers (workspace.ServerProvider): a box's unit, started where the box
-// runs it, its diagnostics cleaned onto dax's stderr, each line labelled
-// with label, the name the person knows the server by (which is not name
-// for a secret holder's one-server Offering, or when the session renamed
-// a server whose name another had).
-func mcpOffered(sp workspace.ServerProvider, name, label string) mcpDial {
-	// A cleaner of each start's own, as mcpCommand's.
-	return func(context.Context) (mcp.Transport, error) {
-		return mcpworkspace.ServerTransport(sp, name, render.CleanWriter(mcpWarnings(label))), nil
-	}
-}
-
 // mcpDialOf is the dial of m wherever it runs, and m as Info.MCP lists
 // it, placed by the same choice: one the workspace offers, by name
-// there; at its URL; a command in the session's workspace when that can
-// start a process (workspace.Starter), and otherwise, or placed on the
-// host, on this machine (onHost), through an Offering of its own when it
-// holds secrets (mcpHolding). A
-// project's command server is placed in the workspace or not at all:
-// in a workspace elsewhere that cannot start a process (a served one
-// whose token lacks exec), it is refused rather than moved to this
-// machine, as an executor that cannot start one fails it. Your own
+// there; at its URL; and a command, which is started the same way wherever
+// it runs (mcpCommand), in the session's workspace when that can start a
+// process (workspace.Starter), and otherwise, or placed on the host, on
+// this machine. A project's command server is placed in the workspace or
+// not at all: in a workspace elsewhere that cannot start a process (a
+// served one whose token lacks exec), it is refused rather than moved to
+// this machine, as an executor that cannot start one fails it. Your own
 // servers keep the rule that they run here then.
 func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 	info := MCPServerInfo{Name: m.Name, Description: m.Description, Secrets: len(m.SecretEnv) > 0, HoldsSecrets: m.offeredSecrets, deferSet: m.Defer}
@@ -2938,13 +2902,11 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 	case m.URL != "":
 		dial, err := s.mcpURL(context.Background(), m)
 		return placed(PlacedURL, urlPlace(m.URL), dial, err)
-	case len(m.SecretEnv) > 0:
-		dial, err := s.mcpHolding(m)
-		return placed(PlacedHost, "", dial, err)
 	}
+	// A server that holds secrets is placed on the host (checkSecretEnv).
 	starter, starts := s.ws.(workspace.Starter)
-	if starts && !m.Host {
-		dial, err := mcpCommand(starter, m.Name, m.Command)
+	if starts && !m.Host && len(m.SecretEnv) == 0 {
+		dial, err := mcpCommand(starter, m)
 		return placed(PlacedWorkspace, where(s.ws.Descriptor()), dial, err)
 	}
 	if !m.Host && m.Project {
@@ -2952,63 +2914,37 @@ func (s *Session) mcpDialOf(m MCPServer) (mcpDial, MCPServerInfo, error) {
 			return nil, info, fmt.Errorf("the project's server would run on this machine, since its workspace, %s, cannot start a process; a project's servers run in its workspace or not at all: serve the workspace with a token that may run commands (dax workspace's does), or leave this server out of the project's config", where(d))
 		}
 	}
-	dial, err := s.onHost(func(h workspace.Starter) (mcpDial, error) { return mcpCommand(h, m.Name, m.Command) })
+	host, err := s.hostStarter()
+	if err != nil {
+		// The server's start fails, so that it is skipped and the session goes on.
+		return placed(PlacedHost, "", func(context.Context) (mcp.Transport, error) { return nil, err }, nil)
+	}
+	dial, err := mcpCommand(host, m)
 	return placed(PlacedHost, "", dial, err)
 }
 
-// heldServer is the name a secret-holding server is offered under in
-// the one-server Offering that starts it (mcpHolding): its tools take
-// the configured name's prefix, never this.
-const heldServer = "server"
-
-// mcpHolding is the dial of a command's server that holds secrets
-// (MCPServer.SecretEnv), which runs on this machine alone, placed on
-// the host (checkSecretEnv): a secret stays on the machine whose
-// environment holds it, and is never sent to a workspace, where the
-// session's own bash would run beside the server as its user. It is
-// started as a workspace's offered server is, by internal/offer, the
-// path dax workspace --servers offers its servers through, in this
-// machine's working directory (onHost): given the variables from
-// this process's environment, which no other child gets, and read
-// through the secrets filter, so what it writes reaches the session,
-// the model and the record redacted of their values. A variable that
-// is not set, or is too short to redact, fails the session before
-// anything starts.
-func (s *Session) mcpHolding(m MCPServer) (mcpDial, error) {
-	for _, v := range m.SecretEnv {
-		value := os.Getenv(v)
-		if m.secretValues != nil {
-			value = m.secretValues[v]
-		}
-		switch {
-		case value == "":
-			return nil, fmt.Errorf("secret_env %s is not set; the server is not started without it", v)
-		case len(value) < offer.MinSecretBytes:
-			return nil, fmt.Errorf("secret_env %s is shorter than %d bytes, too short to redact without breaking the server's own messages", v, offer.MinSecretBytes)
-		}
-	}
-	lookup := os.LookupEnv
-	if m.secretValues != nil {
-		lookup = func(k string) (string, bool) { v, ok := m.secretValues[k]; return v, ok }
-	}
-	return s.onHost(func(h workspace.Starter) (mcpDial, error) {
-		o, err := offer.Offer(h, []offer.Server{{Name: heldServer, Command: m.Command, SecretEnv: m.SecretEnv}}, lookup)
-		if err != nil {
-			return nil, err
-		}
-		return mcpOffered(o, heldServer, m.Name), nil
-	})
-}
-
-// onHost is the dial that dial makes over this machine's directory
-// (hostStarter). A directory that cannot be opened fails the server's
-// start, so that the server is skipped and the session goes on.
-func (s *Session) onHost(dial func(workspace.Starter) (mcpDial, error)) (mcpDial, error) {
-	h, err := s.hostStarter()
+// mcpCommand is the dial of m's command in ws (workspace-mcp's servers), its
+// diagnostics dax's warnings. One that holds secrets is given them from this
+// process's environment, or what a front gave, and what it writes reaches the
+// session, the model and the record redacted of them; one that is not set, or
+// is too short to redact, fails the session before anything starts.
+func mcpCommand(ws workspace.Starter, m MCPServer) (mcpDial, error) {
+	args, err := splitCommand(m.Command)
 	if err != nil {
-		return func(context.Context) (mcp.Transport, error) { return nil, err }, nil
+		return nil, err
 	}
-	return dial(h)
+	srv := servers.Server{Args: args, Secrets: m.SecretEnv}
+	if m.secretValues != nil {
+		srv.Lookup = func(name string) (string, bool) { v, ok := m.secretValues[name]; return v, ok }
+	}
+	t, err := servers.Transport(ws, srv, mcpWarnings(m.Name))
+	if errors.Is(err, servers.ErrSecret) {
+		err = fmt.Errorf("secret_env: %w", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return func(context.Context) (mcp.Transport, error) { return t, nil }, nil
 }
 
 // hostStarter is this machine's working directory as a workspace whose

@@ -101,12 +101,11 @@ package's shape.
   client (`agent/executor.go`, `agent.Executor`). dax's tool sets for
   them are `agent/toolsets.go`. A session given no executor serves them
   with the same `offer` server in its own process and reaches it over MCP
-  in memory: no tool of an extension is called directly.
+  in memory: no tool of an extension is called directly. An MCP server's
+  command starts through workspace-mcp's `servers`, never in dax itself.
 - `internal/boxconfig`: the box host config and its validation, a session's request of it and what it resolves to; the standard library alone.
 - `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options (its checks too, and a return's check lines), the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, the names of containers an older dax's box host left, and the harness's lifecycle client.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
-- `internal/offer`: MCP servers that hold secrets, and those `dax
-  workspace --servers` offers.
 - `internal/authn`: dax's bearer tokens and the tunnel's proof.
 - `internal/acp`: ACP's JSON-RPC wire and v1 messages.
 - `internal/cmdline`: `Split`, a command line as a program and its

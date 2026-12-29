@@ -263,7 +263,7 @@ func OpenWorkspace(ctx context.Context, w Workspace, c Client) (*Executor, error
 		// no ref, or another machine's, would be taken for a directory of this
 		// one, with its trust and its memory. The root is the remote's, and is
 		// held to what a directory's path is.
-		d := ex.view.descriptor()
+		d := ex.view.Descriptor()
 		moved, err := checkRemoteRoot(w.target, d.Root)
 		if err != nil {
 			ex.Close()
