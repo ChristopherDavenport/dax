@@ -749,6 +749,10 @@ type Env interface {
 	// call the policy asks about put to the user from inside the run.
 	// Nil when the session has no policy.
 	ChildPolicy(name string) func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
+	// ChildRelease is the Config.BeforeRelease of a sub-agent whose calls
+	// ChildPolicy decides: a call the user approved is held to the rules in
+	// force when the answer comes. Nil when the session has no policy.
+	ChildRelease() func(context.Context, *agentturn.RunEnd, []agentturn.Answer) ([]agentturn.Answer, func(*agentturn.RunEnd), error)
 	// Tool is the session's tool called name, whoever added it: an
 	// extension's, the kit's own (skill, a memory tool, a sub-agent) or
 	// an MCP server's, one of a server held back until tool_search

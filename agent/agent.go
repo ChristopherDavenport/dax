@@ -3280,7 +3280,8 @@ func splitCommand(command string) ([]string, error) {
 // hold in it as for the main agent's calls: under the sub-agent's own grant
 // scope and, but for an A2A caller's, whose conversation is not the
 // session's, under what the main conversation was granted, which answers
-// only an ask for want of a rule. With the policy off it decides nothing.
+// only an ask for want of a rule. It is for a session with a policy
+// (sessionEnv.ChildPolicy), so a missing engine is an error.
 //
 // The facts of the sub-agent's model response are held in set for the
 // decisions about its calls (connect.Set.PinBatch) and let go before a
@@ -3290,7 +3291,7 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 	return func(ctx context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 		e := eng.Load()
 		if e == nil {
-			return nil, nil
+			return nil, errNoEngine
 		}
 		// A sub-agent's own grants for the session, which a new message
 		// of the person's may have ended, are in force again: read before

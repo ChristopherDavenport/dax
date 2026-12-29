@@ -16,6 +16,8 @@ versions may break flags and the config file.
 - Fixed: `task_cancel` and `task_output` told an agent that a task's end comes to it when another of its conversations had started the task. They say now that it does not.
 - Fixed: every start of dax filled two tables of character widths, a megabyte each, whether it drew anything or not: some 45 ms, half of a start with no Windows directory on `PATH`. They are filled when a width is first asked for.
 - Dependencies: `github.com/mattn/go-runewidth` v0.0.34 (from v0.0.27), which does so.
+- Security: a sub-agent's call you approved and one an A2A caller approved under `--a2a-escalate` ran by the rules in force when it was asked about, though you had switched to `plan` or `dontAsk` meanwhile. The rules in force when the answer comes count now, as they do for the main agent's own calls: a call they deny does not run, approved or not, and the model is told why.
+- Changed: the public API of `extension`: `Env` gains `ChildRelease`, the `BeforeRelease` of an agent whose calls `ChildPolicy` decides.
 
 ## v0.0.119 - 2026-12-29
 

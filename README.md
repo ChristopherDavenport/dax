@@ -3224,8 +3224,7 @@ plan mode there is nothing to approve. If the rules change while a question
 is open, by a mode switch say, your answer is held to the new ones: a call
 they deny does not run even if you approve it, and a call held beside it
 that would now ask does not run, and the model is told to call it again.
-A sub-agent's call is not held to a switch made while you are asked about
-it: your yes runs it.
+A sub-agent's call and one an A2A caller approves are held to them too.
 Everything that can ask is answered on
 screen; nothing reads standard input once the client has the terminal. Two
 things cannot be a permission, which a run that ended answers, since the

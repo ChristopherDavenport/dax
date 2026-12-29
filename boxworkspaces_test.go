@@ -553,7 +553,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	}
 	r.model.child = [][2]string{bashCall("w", "touch peer-came-back && ls")}
 	r.run(t, send)
-	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, `unknown tool "mcp__w__bash"`) {
+	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "mcp__w__bash call could not be evaluated: no tool of that name is known") {
 		t.Errorf("after the close the peer's call answered %q", saw)
 	}
 }
