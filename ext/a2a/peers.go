@@ -943,11 +943,7 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
-	calls, err := cutCalls(ctx, child, agentturn.Transcript(items), rec.ReadOptions())
-	if err != nil {
-		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
-	}
-	return calls, heard, nil
+	return cutCalls(ctx, child, agentturn.Transcript(items), rec.ReadOptions()), heard, nil
 }
 
 // cutCalls is items with an output for each call that has none. A call cut
@@ -957,24 +953,23 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 // not run again what may have run; front/a2a would else take the call for the
 // caller's and refuse every later message. The output is not written on the
 // record, so each dax that reads the conversation gives it again.
-func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.Transcript, opts []session.ReadOption) (agentturn.Transcript, error) {
+func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.Transcript, opts []session.ReadOption) agentturn.Transcript {
 	answered := map[string]bool{}
 	for _, item := range items {
 		if o, ok := item.(*openresponses.FunctionCallOutput); ok {
 			answered[o.CallID] = true
 		}
 	}
-	pending, err := session.Pending(child, append(slices.Clone(opts), session.WithContext(ctx))...)
-	if err != nil {
-		return nil, err
-	}
+	// A record that cannot say what is pending says nothing of any call: that
+	// must not refuse the conversation for ever.
+	pending, _ := session.Pending(child, append(slices.Clone(opts), session.WithContext(ctx))...)
 	known := map[string]agentturn.PendingCall{}
 	for _, p := range pending {
 		known[p.Call.CallID] = p
 	}
 	out := make(agentturn.Transcript, 0, len(items))
-	// owed are the outputs of the calls just read, which go after the last of
-	// a response's calls and outputs.
+	// owed are the outputs of the calls just read, which go after the whole
+	// response, before the next message that is not the model's.
 	var owed []openresponses.Item
 	for _, item := range items {
 		switch c := item.(type) {
@@ -982,13 +977,14 @@ func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.
 			if !answered[c.CallID] {
 				owed = append(owed, cutOutput(c, known[c.CallID]))
 			}
-		case *openresponses.FunctionCallOutput:
-		default:
-			out, owed = append(out, owed...), nil
+		case *openresponses.Message:
+			if c.Role != openresponses.RoleAssistant {
+				out, owed = append(out, owed...), nil
+			}
 		}
 		out = append(out, item)
 	}
-	return append(out, owed...), nil
+	return append(out, owed...)
 }
 
 // cutOutput is the output of the call c, which p says what the record knows

@@ -154,3 +154,6 @@ func (w *Watch) Made() int {
 	defer c.mu.Unlock()
 	return len(c.defs)
 }
+
+// CutCalls is cutCalls.
+var CutCalls = cutCalls
