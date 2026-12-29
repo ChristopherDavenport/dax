@@ -459,8 +459,8 @@ stands.
   sub-agent cost about a twentieth of a Pro one at the same pass rate.
 
 Sub-agents see the memory block as the main agent does, rendered
-again for each of their requests, and can search memory with
-`memory_search`. One is offered no tool that writes memory unless its
+again for each of their requests, and can search and read memory with
+`memory_search` and `memory_read`. One is offered no tool that writes memory unless its
 creation names one. Their sessions record the block
 as memory parts, each entry with its trust, so a sub-agent's record
 says where that text came from.
@@ -503,18 +503,21 @@ in. The memory block in the system prompt shows both, rendered again
 each turn. The model saves, patches and forgets entries with
 `memory_save`, `memory_patch` and `memory_forget`, each of which asks,
 and finds them with `memory_search`, which runs unasked. `memory_read`
-reads one entry whole by its scope and name, unasked too; it is offered
-when the block lists entries without their content: a scope your
+reads one entry whole by its scope and name, unasked too, which it needs
+for an entry the block shows without its content: in a scope your
 config's `memory.index_scopes` renders as an index (`["user"]`,
 `["project"]` or both), where each entry shows its heading and its
-description or first line alone, and a request whose block the budget
-left out.
+description or first line alone, and in a request whose block the budget
+left out. A save or a forget of an entry another session changed since
+the model was shown it is refused, and the model is told to read it
+first.
 
 Beside each scope is an archive, `user-archive` and the project's
 `project-…-archive`: passages worth finding again and not worth reading
 every turn. The model adds one with `memory_insert`, which asks as every
 memory write does and names the entry itself, and finds it with
-`memory_search`. The block never shows an archive, however much it
+`memory_search`; it cannot `memory_save` over one, since it was not shown
+it. The block never shows an archive, however much it
 holds; its usage paragraph names the archives as searchable and not
 shown.
 
@@ -524,9 +527,9 @@ The sub-agents see the block and can search and read it, but not write.
 said: the messages holding every word of a query, newest sessions
 first, with the session, the time and who wrote each. It reads this
 project's top-level sessions, those recorded in the workspace the
-tools act in (a box at `/work` is not another box at `/work`), never
-the calling session, which the model has in context, and never another
-project's. It runs unasked, as `memory_search` does, and its results
+tools act in (a box at `/work` is not another box at `/work`), of the
+calling session only what compaction took out of the model's context, and
+never another project's. It runs unasked, as `memory_search` does, and its results
 are marked as untrusted text, since earlier models, tools and pages
 wrote them. It is dax-memory's, so `--memory off` and `--bare` leave it
 out; a caller from outside cannot use it, nor any memory tool, and its
@@ -567,8 +570,8 @@ nobody is there to answer, is not made. Under `-p` and `dax serve` no
 pass runs at all, `auto` or `propose`: memory is updated in the
 background only from your own interactive sessions (the terminal
 client, the REPL, an editor over ACP), and you are told once. `/memory undo` reverts the latest
-pass of this project's, entry by entry, leaving any entry changed
-since; again, the pass before. `off` is the default, since a pass
+pass of this project's, entry by entry, leaving and naming any entry
+written since; again, the pass before. `off` is the default, since a pass
 spends your tokens. The `memory` block is your file's alone.
 
 ## Skills the model writes

@@ -61,10 +61,10 @@ func (s *Session) PeerConfig() agentturn.Config {
 	// Nor is the session's record where a conversation's late result is
 	// queued: PeerRecord.Attach names the conversation's own.
 	cfg.RedeliverLate = nil
-	// The person's memory is not a caller's: the store reads empty on
-	// a caller's context (extension.Env.Caller), so the kit renders
-	// each of its requests with no memory block, and the text a run
-	// starts with, which its record keeps, holds none either.
+	// The person's memory is not a caller's: dax-memory has the kit keep
+	// it from a caller's context (extension.Env.Caller), so each of its
+	// requests carries none, and the text a run starts with, which its
+	// record keeps and which the kit does not filter, holds none either.
 	cfg.Instructions = s.callerPrompt(agentsession.JoinInstructions(s.callerMD.parts(withoutMemory(s.Kit.Parts()))))
 	// Nor the tools the person keeps to themselves: a caller is not
 	// offered them, and the agent card does not name them.

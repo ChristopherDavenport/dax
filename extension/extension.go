@@ -654,9 +654,9 @@ type Env interface {
 	// its sub-agents' (dax serve --a2a), and names it: who and the
 	// session that records it. A caller is not the person: an extension
 	// that holds the person's own data beyond the workspace shows a
-	// caller none of it, as dax-memory's store does, which reads empty
-	// on a caller's context, so a caller's requests carry no memory
-	// block (PersonOnly refuses the tools).
+	// caller none of it, as dax-memory has the kit do with the memory
+	// (agentkit's WithMemoryFilter), so a caller's requests carry no
+	// memory block (PersonOnly refuses the tools).
 	Caller(ctx context.Context) (who string, ok bool)
 	// CarryCaller is to, made the context of the same A2A caller as from
 	// when from is a caller's (Caller), and to as it is otherwise. It

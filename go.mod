@@ -8,8 +8,8 @@ require (
 	github.com/ChristopherDavenport/agentconsole v0.0.48
 	github.com/ChristopherDavenport/agentecosystem v0.0.12
 	github.com/ChristopherDavenport/agenteval v0.0.23
-	github.com/ChristopherDavenport/agentkit v0.0.36
-	github.com/ChristopherDavenport/agentmemory v0.0.17
+	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229082008-0c81abc61cca
+	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b
 	github.com/ChristopherDavenport/agentmonitor v0.0.3
 	github.com/ChristopherDavenport/agentpolicy v0.0.25
 	github.com/ChristopherDavenport/agentredact v0.0.10
@@ -52,6 +52,7 @@ require (
 	cloud.google.com/go/auth v0.20.0 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.12 // indirect
+	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b
 	github.com/ChristopherDavenport/agentworkspace/compose v0.0.34 // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect

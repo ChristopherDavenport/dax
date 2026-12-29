@@ -172,7 +172,8 @@ Where dax does not keep to this yet, and what each needs:
 | Allow, ask, deny | `agentpolicy` | `policy` merges one source per extension with the user's and the project's; dax-coding's rules, matchers and the bash splitter's use are in `ext/coding` |
 | The session record | `agentsession` | `Options.Store` or the store at `Root`, `dax sessions list`, `dax sessions verify`, `--resume`, `dax sessions gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
-| Skills, memory | `agentskill`, `agentmemory` | dax-skills and dax-memory: directories, trust, scopes |
+| Skills | `agentskill` | dax-skills: directories, trust |
+| Memory | `agentmemory` and its MCP `server`, which the kit reaches (`WithMemoryServer`) as any harness reaches one, in memory here; agentkit's `memorypass` | dax-memory: where the store is, the scopes, that it is the person's, when a pass runs and who is asked |
 | Settings | dax | `internal/config` |
 | Presentation | dax (REPL); agentconsole (the terminal client) | `front.go`, `internal/render`; `toolrender` draws dax-coding's and dax-a2a's calls, and the removed sub-agent tools', in the terminal client |
 | The command line | dax | `dax.Main`; `cmd/dax` calls it with no options |
@@ -414,7 +415,7 @@ the line mentions (`@S:uri`, `agent/mcpresource.go`), is marked with
 agentturn's `WithProvenance`: the prompt or the resource as
 its instructions layer, and untrusted, so the record never reads a
 server's text as the person's words. Of the memory tools a made agent has
-`memory_search` alone by default (dax-memory's `Extension.Agent`); another
+`memory_search` and `memory_read` alone by default (dax-memory's `Extension.Agent`); another
 extension's kit tool reaches it only when its `agent_create` names it.
 
 ## Tools
@@ -662,9 +663,11 @@ own beyond the workspace is not a caller's either: an extension's
 `PersonOnly` tools (dax-memory's memory tools, dax-skills'
 `skill_manage`) are refused to a caller and its sub-agents outright by
 a hook beside the default-mode floor (`personOnlyRefusal`), asking no
-one; dax-memory's store reads empty on a caller's context
-(`Env.Caller`), so the kit renders a caller's requests with no memory
-block; and dax-skills serves a caller only installed skills, and
+one; dax-memory has the kit keep the memory from a caller's context
+(agentkit's `WithMemoryFilter`, on `Env.Caller`), so a caller's requests
+carry no memory block and no note of a change to it, and
+`Session.PeerConfig` leaves the block out of the instructions a caller's
+record starts with; and dax-skills serves a caller only installed skills, and
 leaves the learned ones out of its catalogue (agentkit's
 `WithSkillFilter`, on `Env.Caller`).
 A front's input is
@@ -805,7 +808,7 @@ is:
   the configured executor's address recorded, without connecting to
   it; dax-memory's project scope is the workspace's (this machine's
   stays the directory's, so older memory is kept), with an archive
-  beside it and beside the user's (`ArchiveScope`), searched and never
+  beside it and beside the user's (agentmemory's `ArchiveScope`), searched and never
   rendered.
 - A directory over ssh is never one of this machine's. Its descriptor is
   kind `local`, the host as the URL writes it, and a ref
@@ -1388,11 +1391,11 @@ own, where under `auto` its own source (`dax:memory-pass`, at
 `policy.RankGrant`) allows the memory writers, below every ask and deny
 the user and the extensions have. It asks, through the question path a
 sub-agent's asked call takes, before it changes an entry no pass wrote
-(the journal's `Change.Session` against the passes' ledger), and
-every write it makes is conditional on the entry as it read it when it
-decided the call, before any question (`IfHash` on that hash, kept by
-call ID; a forget compares the entry again just before it, the store
-having no conditional forget). Under
+last. The run itself is agentkit's `memorypass`: the excerpt, the token
+cap, who wrote an entry (the journal's `Change.Batch`), and every write
+conditional on the entry as the pass read it when it decided the call,
+before any question; and the undo is agentmemory's, from the journal alone.
+dax decides when a pass runs, on which model, and who is asked. Under
 `propose`, and after a run that reached an open world, the pass waits
 for the person: an extension's `BeforePrompt` runs at the start of the
 person's prompt (`Session.Prompt`), before it is sent, and the prompt

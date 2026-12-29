@@ -19,6 +19,16 @@ versions may break flags and the config file.
 - Security: a sub-agent's call you approved and one an A2A caller approved under `--a2a-escalate` ran by the rules in force when it was asked about, though you had switched to `plan` or `dontAsk` meanwhile. The rules in force when the answer comes count now, as they do for the main agent's own calls: a call they deny does not run, approved or not, and the model is told why.
 - Changed: the public API of `extension`: `Env` gains `ChildRelease`, the `BeforeRelease` of an agent whose calls `ChildPolicy` decides.
 - Security: a `deny` or `ask` rule for a bash command reaches it where another command starts it and it stands in the line. With `bash(rm:*)` denied and the rest of bash allowed, `env rm x`, `sudo rm x`, `time rm x`, `xargs rm`, `find . -exec rm {} +`, `bash -c 'rm x'` and `/bin/rm x` ran. A `Read` rule for `.env` reaches `sh -c 'cat .env'` in the same way, in a clone box too. No line asks because of this unless a rule names the command, and an allow of the line as it stands (`bash(timeout 5 go test)`) still runs it. Still out of reach: `$X x`, a script, a `trap`, and what any other program starts. A deny rule is no wall: use a box where it must hold.
+- Changed: `memory_save` and `memory_forget` of an entry that changed since the model was shown it are refused, and the model is told to read it first. A save replaced what another session had written in the meantime.
+- Changed: `memory_save` does not write an archive: it could replace a passage the model was never shown. `memory_patch`, `memory_forget` and `memory_insert` do.
+- Changed: `memory_read` is always offered, to sub-agents too, and runs unasked as before. It was offered only for a scope shown as an index and when the block was left out. It adds about 200 tokens to a request's cached start.
+- Changed: `conversation_search` finds what compaction took out of the conversation it is called in.
+- Changed: `/memory undo` leaves an entry that was written since the pass also when it holds the same text again, and names the entries it does not put back.
+- Changed: a memory pass made by an earlier dax cannot be undone, and `/memory undo` says so. The journal now says which writes were one pass, so `.dax-passes.jsonl` in `memory_dir` is no longer read or written. You can delete it. A pass asks before it changes an entry an earlier dax's pass wrote.
+- Changed: do not run an earlier dax beside this one on one `memory_dir`: the earlier one still saves over an entry that changed since its model was shown it, without a word.
+- Security: the memory's `journal.jsonl`, which holds every entry's text, was readable by the machine's other users where `memory_dir` let them in, which dax does not. It is private like the entries now, an older one from the next write on.
+- Changed: the public API of `ext/memory`: `ArchiveScope` is gone; agentmemory's `ArchiveScope` is the same.
+- Dependencies: agentmemory and `agentmemory/server`, new here, and agentkit, at the releases with `Undo`, `WithMemoryFilter` and `memorypass`. dax-memory reaches its store through agentmemory's MCP server, in this process.
 
 ## v0.0.119 - 2026-12-29
 

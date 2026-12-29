@@ -2,6 +2,7 @@ package memory_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +87,86 @@ func TestConversationSearchReadsThisProjectsSessions(t *testing.T) {
 	}
 	if f, ok := agenttool.FlowOf(tl); !ok || len(f.Reads) != 1 || f.Reads[0] != agenttool.LabelUntrusted {
 		t.Errorf("conversation_search's flow %+v, want reads untrusted", f)
+	}
+}
+
+// turns answers each request with the next of its texts, and one that begins
+// with "{" as a call of conversation_search.
+type turns struct {
+	kept
+	texts []string
+}
+
+func (m *turns) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	m.mu.Lock()
+	m.reqs = append(m.reqs, req)
+	text := m.texts[min(len(m.reqs), len(m.texts))-1]
+	m.mu.Unlock()
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	if strings.HasPrefix(text, "{") {
+		call, err := em.FunctionCall("", agentkit.ConversationSearchTool)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(call.Arguments(text), call.Close()); err != nil {
+			return err
+		}
+		return em.Complete()
+	}
+	msg, err := em.Message(openresponses.PhaseFinalAnswer)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(msg.Text(text), msg.Close()); err != nil {
+		return err
+	}
+	return em.Complete()
+}
+
+// What compaction took out of the conversation is found again from inside it.
+func TestConversationSearchReachesWhatCompactionFolded(t *testing.T) {
+	ctx := context.Background()
+	m := &turns{texts: []string{"We settled on okapi for the retries.", "2", "3", "4", "5", "A summary.", `{"query":"okapi"}`, "done"}}
+	o, _ := session(t, m)
+	o.Root = filepath.Join(filepath.Dir(o.UserDir), "sessions")
+	// Under budget, with an older part over the eighth of it a fold needs.
+	o.Compact = 20_000
+	s, err := agent.New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for range 5 {
+		if _, err := prompt(ctx, s, strings.Repeat("word ", 800), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Compact(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prompt(ctx, s, "what was it again?", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, req := range m.reqs {
+		var said, found string
+		for _, it := range req.Input {
+			switch v := it.(type) {
+			case *openresponses.Message:
+				said += v.Text()
+			case *openresponses.FunctionCallOutput:
+				found += v.Output.Text
+			}
+		}
+		if i == 6 && strings.Contains(said, "okapi") {
+			t.Fatalf("the word is still in context: %s", said)
+		}
+		if i == 7 && (!strings.Contains(found, "settled on okapi") || !strings.Contains(found, "earlier in this conversation")) {
+			t.Errorf("the search found %q", found)
+		}
+	}
+	if len(m.reqs) != 8 {
+		t.Errorf("%d requests, want 8", len(m.reqs))
 	}
 }

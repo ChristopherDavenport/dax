@@ -34,7 +34,7 @@ func (m *kept) CreateStream(ctx context.Context, req openresponses.Request, sink
 func TestTheArchiveIsSearchedAndNeverShown(t *testing.T) {
 	ctx := context.Background()
 	o, _ := session(t, nil)
-	project := memory.ArchiveScope(memory.ProjectScope(o.Dir))
+	project := agentmemory.ArchiveScope(memory.ProjectScope(o.Dir))
 	passage := "The retry backoff settled on 250ms doubling to 8s."
 	model := &kept{scripted: scripted{calls: [][2]string{
 		{"memory_insert", `{"scope":"` + string(project) + `","content":"` + passage + `"}`},
@@ -80,19 +80,5 @@ func TestTheArchiveIsSearchedAndNeverShown(t *testing.T) {
 				t.Errorf("request %d's usage paragraph does not name %s as an archive:\n%s", i, sc, req.Instructions)
 			}
 		}
-	}
-}
-
-// An archive's name is a scope however long the project's directory
-// name is.
-func TestAnArchiveIsAScope(t *testing.T) {
-	for _, dir := range []string{"/", "/home/u/p", "/x/" + strings.Repeat("very-long-directory-name-", 8)} {
-		sc := memory.ArchiveScope(memory.ProjectScope(dir))
-		if !agentmemory.ValidScope(sc) {
-			t.Errorf("ArchiveScope(ProjectScope(%q)) = %q, not a scope", dir, sc)
-		}
-	}
-	if sc := memory.ArchiveScope("user"); sc != "user-archive" {
-		t.Errorf("the user's archive is %q", sc)
 	}
 }
