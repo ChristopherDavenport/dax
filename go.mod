@@ -29,7 +29,7 @@ require (
 	github.com/ChristopherDavenport/openresponses v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.28
-	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229193835-4f9eb427b9a9
+	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229195632-c0b1f4fcfaf3
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0

@@ -2695,9 +2695,11 @@ A deny or ask rule for `read` reaches a file that a bash line reads in the
 plain ways, wherever they stand: `< file` and `$(< file)`, `source file`,
 the files given to `cat`, `head`, `tail`, `wc` or `grep`, and those git
 names to `diff`, `log`, `show`, `blame` or `grep`, behind `bash -c` or
-`env` too. It does not reach a file that a variable or a glob names, what
-`grep -r`, `find` or `xargs` come to, what `sed`, a script or any other
-program opens, or git output that names no file (`git log -p`).
+`env` and in what `background` starts too. It does not reach a file that a
+variable, a glob or braces (`.{env,x}`) name, what `grep -r`, `find` or
+`xargs` come to, what a script (`bash .env` is one) or any other program
+opens, such as `sed`, `sort` or `cp`, or git output that names no file
+(`git log -p`).
 
 A redirect to a file is decided as a write of the file it opens, and the
 question names the part it is asking about. The target is read as a file tool's path is: normalised from
