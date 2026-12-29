@@ -213,9 +213,8 @@ func TestACloneBoxsToolsRunUnasked(t *testing.T) {
 		{name: "the person's asks", edit: func(o *Options) {
 			o.Policy.User.Ask = []string{"Read(ci:.env)", "Read(ci:*/.env)", "bash(rm:*)", "fetch"}
 		},
-			// sh -c prints the file all the same: a rule asks for what it
-			// matches.
-			want: with(boxed, map[string]agentturn.ToolAction{"read .env": ask, "cat .env": ask, "skill .env": ask, "rm": ask, "fetch": ask})},
+			// The rule reaches the cat that sh -c starts.
+			want: with(boxed, map[string]agentturn.ToolAction{"read .env": ask, "cat .env": ask, "sh -c .env": ask, "skill .env": ask, "rm": ask, "fetch": ask})},
 		{name: "the person's denies", edit: func(o *Options) { o.Policy.User.Deny = []string{"bash(rm:*)", "edit", "fetch", "check"} },
 			want: with(boxed, map[string]agentturn.ToolAction{"rm": deny, "edit ci": deny, "fetch": deny, "check": deny})},
 		{name: "the project's asks and denies", edit: func(o *Options) {

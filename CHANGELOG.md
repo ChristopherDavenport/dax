@@ -18,6 +18,7 @@ versions may break flags and the config file.
 - Dependencies: `github.com/mattn/go-runewidth` v0.0.34 (from v0.0.27), which does so.
 - Security: a sub-agent's call you approved and one an A2A caller approved under `--a2a-escalate` ran by the rules in force when it was asked about, though you had switched to `plan` or `dontAsk` meanwhile. The rules in force when the answer comes count now, as they do for the main agent's own calls: a call they deny does not run, approved or not, and the model is told why.
 - Changed: the public API of `extension`: `Env` gains `ChildRelease`, the `BeforeRelease` of an agent whose calls `ChildPolicy` decides.
+- Security: a `deny` or `ask` rule for a bash command reaches it where another command starts it and it stands in the line. With `bash(rm:*)` denied and the rest of bash allowed, `env rm x`, `sudo rm x`, `time rm x`, `xargs rm`, `find . -exec rm {} +`, `bash -c 'rm x'` and `/bin/rm x` ran. A `Read` rule for `.env` reaches `sh -c 'cat .env'` in the same way, in a clone box too. No line asks because of this unless a rule names the command, and an allow of the line as it stands (`bash(timeout 5 go test)`) still runs it. Still out of reach: `$X x`, a script, a `trap`, and what any other program starts. A deny rule is no wall: use a box where it must hold.
 
 ## v0.0.119 - 2026-12-29
 

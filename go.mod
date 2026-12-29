@@ -17,9 +17,9 @@ require (
 	github.com/ChristopherDavenport/agentsession v0.0.50
 	github.com/ChristopherDavenport/agentskill v0.0.15
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.52
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.52
-	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.52
+	github.com/ChristopherDavenport/agenttool v0.0.53-0.20261229084250-8f0eb8962944
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.53-0.20261229084250-8f0eb8962944
+	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.53-0.20261229084250-8f0eb8962944
 	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229083918-b32d1624c239
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229083918-b32d1624c239
 	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229083918-b32d1624c239
@@ -30,7 +30,7 @@ require (
 	github.com/ChristopherDavenport/openresponses v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.28
-	github.com/ChristopherDavenport/workspace-mcp v0.0.35
+	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229092933-d61910c4358e
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0

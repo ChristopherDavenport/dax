@@ -64,13 +64,20 @@ func mapUnit(s boxconfig.Settings, image string, secrets map[string]string) (uni
 	default:
 		return unit.Unit{}, fmt.Errorf("box: unit %s: internet %q: want off, on or allow", s.Unit, s.Rules.Internet)
 	}
+	var values map[string]unit.Secret
+	for name, v := range secrets {
+		if values == nil {
+			values = make(map[string]unit.Secret, len(secrets))
+		}
+		values[name] = unit.Value(v)
+	}
 	runtime, runtimeName := unitRuntime(s.Runtime)
 	return unit.Unit{
 		Name:        s.Unit,
 		Description: s.Description,
 		Image:       image,
 		Command:     slices.Clone(s.Command),
-		Secrets:     secrets,
+		Secrets:     values,
 		Hosts:       hosts,
 		Runtime:     runtime,
 		RuntimeName: runtimeName,

@@ -63,7 +63,10 @@ func Subjects(t agenttool.Tool, own, held []string) agentpolicy.Subjects {
 // the claiming tool's calls are held to (extension.Extension.HeldTo),
 // is a constraint (agentpolicy's Subject.Constrain): that tool's ask
 // and deny rules can make the call ask or refuse it, and its allow
-// rules never allow it. One that names any other tool is decided as a
+// rules never allow it. So is a call the claim marks Implied, one that
+// another call of the claim makes: the rm x of env rm x is held to the
+// rules for rm, and a line the person allowed does not ask because of
+// it. One that names any other tool is decided as a
 // tool no rule names, so it asks, whatever the rules for the tool it
 // named say.
 func SubjectsOf(calls []agenttool.FactCall, args json.RawMessage, own, held []string) []agentpolicy.Subject {
@@ -72,7 +75,7 @@ func SubjectsOf(calls []agenttool.FactCall, args json.RawMessage, own, held []st
 	}
 	out := make([]agentpolicy.Subject, 0, len(calls))
 	for _, c := range calls {
-		out = append(out, confine(agentpolicy.Subject{Args: c.Args, Tool: c.Tool, Text: c.Text}, own, held))
+		out = append(out, confine(agentpolicy.Subject{Args: c.Args, Tool: c.Tool, Text: c.Text, Constrain: c.Implied}, own, held))
 	}
 	return out
 }

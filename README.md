@@ -2669,11 +2669,14 @@ the key.
 A command outside the subset is still read, with a parser of bash's
 grammar, so a deny or ask rule for `rm` reaches it wherever it stands in the
 line: `git status; rm x`, `echo $(rm x)`, a loop's or a function's body,
-`X=1 rm x`, `$SUDO rm x`, `"rm" x`. It does not reach what another command
-starts (`env rm x`, `command rm x`, `xargs rm`, `bash -c 'rm x'`),
-`/bin/rm x`, `$X x`, a script, or `time rm x` in a line of the subset; a
-deny rule is no wall, so use a box where it must hold. A line of a
-here-document that begins with `rm` is met too, whatever reads it, but not
+`X=1 rm x`, `$SUDO rm x`, `"rm" x`, `/bin/rm x`. It reaches it behind a
+command that starts another, too, when it stands in the line: `env rm x`,
+`sudo rm x`, `timeout 5 rm x`, `xargs rm`, `find . -exec rm {} +`,
+`bash -c 'rm x'`. Such a command needs no allow of its own, so an allow of
+the line as it stands still runs it. The rule does not reach `$X x`, a
+script, a `trap`, or what any other program starts (`parallel`, `ssh h rm x`,
+`python3 -c`); a deny rule is no wall, so use a box where it must hold. A
+line of a here-document that begins with `rm` is met too, whatever reads it, but not
 in `$(cat <<EOF)`, the usual commit message; the rest of what a shell reads
 on its input is not.
 
