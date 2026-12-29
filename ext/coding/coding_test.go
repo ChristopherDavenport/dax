@@ -19,6 +19,7 @@ import (
 // prompt names them, the ones that only look marked so, aliases and
 // matchers for its own tools alone.
 func TestDaxCodingIsAnExtensionOfItsOwnTools(t *testing.T) {
+	t.Parallel()
 	ws, files := local(t, t.TempDir())
 	e := New(0)
 	env := extension.ToolEnv{Workspace: ws, Files: files}
@@ -104,6 +105,7 @@ func TestDaxCodingIsAnExtensionOfItsOwnTools(t *testing.T) {
 // the policy's verdict. It is the session's generic hook over the tools'
 // facts claims; dax-coding ships no hook of its own.
 func TestTheStampBindsEveryClaimingCall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ws, files := local(t, dir)
 	hook := factspolicy.Hook(New(0).Tools(extension.ToolEnv{Workspace: ws, Files: files}))

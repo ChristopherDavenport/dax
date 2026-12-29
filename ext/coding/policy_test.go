@@ -144,6 +144,7 @@ var testDir = func() string {
 var defaults = Settings{Builtin: true, Fallback: "ask"}
 
 func TestDefaultPolicy(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		tool, args string
 		want       agentturn.ToolAction
@@ -220,6 +221,7 @@ func TestDefaultPolicy(t *testing.T) {
 }
 
 func TestAnUnbalancedQuoteBlocks(t *testing.T) {
+	t.Parallel()
 	got, _ := decide(t, defaults, "bash", bash("git status 'x"))
 	if got != agentturn.Block {
 		t.Errorf("= %v, want Block", got)
@@ -227,6 +229,7 @@ func TestAnUnbalancedQuoteBlocks(t *testing.T) {
 }
 
 func TestUserRulesOverrideTheDefault(t *testing.T) {
+	t.Parallel()
 	user := func(r Rules) Settings {
 		s := defaults
 		s.User = r
@@ -269,6 +272,7 @@ func TestUserRulesOverrideTheDefault(t *testing.T) {
 }
 
 func TestTheProjectsRulesAreNotTrusted(t *testing.T) {
+	t.Parallel()
 	s := defaults
 	s.Project = Rules{
 		Allow: []string{"bash(curl:*)", "write"},
@@ -300,6 +304,7 @@ func TestTheProjectsRulesAreNotTrusted(t *testing.T) {
 }
 
 func TestBadRulesAreErrorsNotSilence(t *testing.T) {
+	t.Parallel()
 	// A specifier for a tool with no matcher does not build.
 	s := defaults
 	s.User = Rules{Allow: []string{"mcp__x(foo:*)"}}
@@ -319,6 +324,7 @@ func TestBadRulesAreErrorsNotSilence(t *testing.T) {
 // dax-coding's lists parse, and pass the ownership check: every rule
 // names one of its tools or aliases.
 func TestTheShippedListsParseAndAreItsOwn(t *testing.T) {
+	t.Parallel()
 	if _, err := agentpolicy.ParseRules(allowRules); err != nil {
 		t.Fatal(err)
 	}
@@ -332,6 +338,7 @@ func TestTheShippedListsParseAndAreItsOwn(t *testing.T) {
 
 // Its verdicts are recorded as dax-coding's.
 func TestAVerdictOfItsRulesNamesDaxCoding(t *testing.T) {
+	t.Parallel()
 	eng := engine(t, testDir, defaults)
 	for _, tc := range []struct{ tool, args string }{
 		{"read", `{"path":"x"}`},
@@ -349,6 +356,7 @@ func TestAVerdictOfItsRulesNamesDaxCoding(t *testing.T) {
 // can set too) the secret-path asks stay: dropping the list loosens
 // nothing.
 func TestNoBuiltinDropsTheAllowListButKeepsTheAsks(t *testing.T) {
+	t.Parallel()
 	s := Settings{Fallback: "allow"}
 	if got, why := decide(t, s, "read", `{"path":".env"}`); got != agentturn.Defer {
 		t.Errorf("read .env without the allow list = %v (%s), want asked", got, why)
@@ -367,6 +375,7 @@ func TestNoBuiltinDropsTheAllowListButKeepsTheAsks(t *testing.T) {
 // line by its worst part; listing, reading and stopping the session's
 // own processes run (#153).
 func TestTheBackgroundToolsDecisions(t *testing.T) {
+	t.Parallel()
 	start := func(cmd string) string {
 		b, _ := json.Marshal(map[string]string{"action": "start", "command": cmd})
 		return string(b)

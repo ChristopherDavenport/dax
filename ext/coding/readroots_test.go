@@ -39,6 +39,7 @@ func rootedDirs(t *testing.T) (dir, root string) {
 // decided as it was before roots: a read of a root through bash is no
 // file tool's, so a compound command with it still asks.
 func TestTheShippedRulesOverAReadRoot(t *testing.T) {
+	t.Parallel()
 	dir, root := rootedDirs(t)
 	eng := engineOver(t, dir, defaults, workspace.WithReadRoots(root))
 	plain := engine(t, dir, defaults)

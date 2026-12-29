@@ -36,6 +36,7 @@ func table(t *testing.T, dir string, want agentturn.ToolAction, cmds ...string) 
 
 // Everything the second review found asking that people do all day.
 func TestTheUsualReadOnlyCommandsRunWithoutAsking(t *testing.T) {
+	t.Parallel()
 	dir := project(t)
 	table(t, dir, agentturn.Allow,
 		// (a) combined short flags and space-separated values
@@ -71,6 +72,7 @@ func TestTheUsualReadOnlyCommandsRunWithoutAsking(t *testing.T) {
 
 // Each widening keeps every earlier exploit asking.
 func TestTheWideningsStayInsideTheSubset(t *testing.T) {
+	t.Parallel()
 	dir := project(t)
 	os.Symlink("/etc", filepath.Join(dir, "etclink"))
 	os.MkdirAll(filepath.Join(dir, "d"), 0o755)
@@ -131,6 +133,7 @@ func TestTheWideningsStayInsideTheSubset(t *testing.T) {
 // A line that is no bash is refused, with the place, whatever the mode and
 // the rules allow: nobody is asked about a line bash would not run.
 func TestALineThatIsNoBashIsRefusedInEveryMode(t *testing.T) {
+	t.Parallel()
 	dir := project(t)
 	for _, tc := range []struct{ line, at string }{
 		{"git log |", "1:9"}, {"| git log", "1:1"}, {"git log | | head", "1:9"},
@@ -152,6 +155,7 @@ func TestALineThatIsNoBashIsRefusedInEveryMode(t *testing.T) {
 }
 
 func TestARedirectFormIsTheWholeToken(t *testing.T) {
+	t.Parallel()
 	dir := project(t)
 	table(t, dir, agentturn.Allow, "git status 2>&1", "git status 2>&1 | head", "git log 2>/dev/null | head -n 2", "git status >/dev/null")
 	table(t, dir, agentturn.Defer, "git status2>&1", "git status x2>&1", "git status 22>&1", "git status 2>&12", "git status 2>/dev/null2", "git status -2>&1")

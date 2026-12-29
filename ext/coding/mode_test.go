@@ -19,6 +19,7 @@ func writeArgs(path string) string {
 // still asks, a compound one and one that writes through a redirect
 // included, and a deny stays.
 func TestAcceptEditsRunsEditsAndAsksTheRest(t *testing.T) {
+	t.Parallel()
 	s := defaults
 	s.Mode = policy.ModeAcceptEdits
 	s.User = Rules{Deny: []string{"write(vendor/**)"}}

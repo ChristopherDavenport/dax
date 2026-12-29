@@ -77,6 +77,7 @@ func boundEngine(t *testing.T, dir string, s Settings) *agentpolicy.Engine {
 // they did when the policy read the tools directly; every verdict,
 // reason and subject is the one the tools themselves give.
 func TestTheReviewsExploitsAskThroughTheExecutor(t *testing.T) {
+	t.Parallel()
 	user := defaults
 	user.User = Rules{Allow: []string{"bash(git status:*)", "bash(git log:*)", "bash(git diff:*)", "bash(ls:*)"}}
 	asks := []string{

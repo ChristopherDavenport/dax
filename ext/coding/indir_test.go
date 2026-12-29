@@ -8,6 +8,7 @@ import (
 // A call made from a peer's directory has its relative paths joined to it and its
 // command started there; an absolute path and a call of any other tool are left.
 func TestACallMadeFromADirectory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool, args, want string
 	}{
