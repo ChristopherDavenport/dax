@@ -21,6 +21,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses/echo"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -106,57 +107,57 @@ type fakePlace struct {
 	copied bool
 }
 
-func (p *fakePlace) made() workspace.Made {
+func (p *fakePlace) made() connect.BoxPlace {
 	kind := p.m.kind
 	if kind == "" {
 		kind = workspace.KindContainer
 	}
-	return workspace.Made{ID: p.id, Descriptor: workspace.Descriptor{Kind: kind},
+	return connect.BoxPlace{Made: workspace.Made{ID: p.id, Descriptor: workspace.Descriptor{Kind: kind},
 		Repos: []workspace.Repo{{Path: ".", Head: "abcdef0123456789", Branch: "main"}},
 		Notes: append([]string{".env is not in the place: it looks like a secret"}, make([]string, 20)...),
-		Place: workspace.Place{Network: &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkNone}}}
+		Place: workspace.Place{Network: &workspace.Network{Source: workspace.SourceMade, Mode: workspace.NetworkNone}}}}
 }
 
 // in is a group a place was asked for, in words, "" for none.
-func in(g *workspace.PlaceGroup) string {
-	if g == nil {
+func in(group, member string) string {
+	if group == "" && member == "" {
 		return ""
 	}
-	return " in " + g.Name + " as " + g.Member
+	return " in " + group + " as " + member
 }
 
-func (p *fakePlace) Make(_ context.Context, group *workspace.PlaceGroup) (workspace.Made, error) {
-	if err := p.m.do("make", "make "+p.id+in(group)); err != nil {
-		return workspace.Made{}, err
+func (p *fakePlace) Make(_ context.Context, o connect.BoxMake) (connect.BoxPlace, error) {
+	if err := p.m.do("make", "make "+p.id+in(o.Group, o.Member)); err != nil {
+		return connect.BoxPlace{}, err
 	}
 	return p.made(), nil
 }
 
-func (p *fakePlace) Derive(_ context.Context, from string, group *workspace.PlaceGroup) (workspace.Made, error) {
+func (p *fakePlace) Derive(_ context.Context, o connect.BoxDerive) (connect.BoxPlace, error) {
 	p.copied = true
-	if err := p.m.do("derive", "derive "+p.id+" from "+from+in(group)); err != nil {
-		return workspace.Made{}, err
+	if err := p.m.do("derive", "derive "+p.id+" from "+o.From+in(o.Group, o.Member)); err != nil {
+		return connect.BoxPlace{}, err
 	}
 	return p.made(), nil
 }
 
-func (p *fakePlace) returned() workspace.Returned {
+func (p *fakePlace) returned() connect.BoxReturned {
 	repo := workspace.ReturnedRepo{Path: ".", Branch: "workspace/" + p.id + "/main", Head: "0123456789abcdef", Commits: 1}
 	if p.copied {
 		repo = workspace.ReturnedRepo{Path: ".", Head: "0123456789abcdef", Held: true}
 	}
-	return workspace.Returned{Repos: []workspace.ReturnedRepo{repo}}
+	return connect.BoxReturned{Returned: workspace.Returned{Repos: []workspace.ReturnedRepo{repo}}}
 }
 
-func (p *fakePlace) Return(context.Context) (workspace.Returned, error) {
+func (p *fakePlace) Return(context.Context) (connect.BoxReturned, error) {
 	if err := p.m.do("return", "return "+p.id); err != nil {
-		return workspace.Returned{}, err
+		return connect.BoxReturned{}, err
 	}
 	return p.returned(), nil
 }
 
-func (p *fakePlace) Abandon(context.Context) (workspace.Returned, error) {
-	kept := workspace.Returned{Repos: []workspace.ReturnedRepo{{Path: ".", Err: "dropped", Bundle: "/kept/" + p.id}}}
+func (p *fakePlace) Abandon(context.Context) (connect.BoxReturned, error) {
+	kept := connect.BoxReturned{Returned: workspace.Returned{Repos: []workspace.ReturnedRepo{{Path: ".", Err: "dropped", Bundle: "/kept/" + p.id}}}}
 	return kept, p.m.do("abandon", "abandon "+p.id)
 }
 
@@ -167,14 +168,16 @@ func (p *fakePlace) Bring(_ context.Context, from, as string) (workspace.Brought
 	return workspace.Brought{Repos: []workspace.BroughtRepo{{Path: ".", Refs: []workspace.BroughtRef{{Name: "refs/heads/brought/" + as + "/main", OID: "fedcba9876543210"}}}}}, nil
 }
 
-func (p *fakePlace) Land(_ context.Context, id string) (workspace.Returned, error) {
+func (p *fakePlace) Land(_ context.Context, id string) (connect.BoxReturned, error) {
 	if err := p.m.do("land", "land "+id); err != nil {
-		return workspace.Returned{Repos: []workspace.ReturnedRepo{{Path: ".", Err: "conflict"}}}, err
+		return connect.BoxReturned{Returned: workspace.Returned{Repos: []workspace.ReturnedRepo{{Path: ".", Err: "conflict"}}}}, err
 	}
-	return workspace.Returned{Repos: []workspace.ReturnedRepo{{Path: ".", Branch: "workspace/" + id + "/main", Head: "0123456789abcdef", Commits: 1}}}, nil
+	return connect.BoxReturned{Returned: workspace.Returned{Repos: []workspace.ReturnedRepo{{Path: ".", Branch: "workspace/" + id + "/main", Head: "0123456789abcdef", Commits: 1}}}}, nil
 }
 
-func (p *fakePlace) Drop(_ context.Context, id string) error { return p.m.do("drop", "drop "+id) }
+func (p *fakePlace) Drop(_ context.Context, id string) (workspace.Dropped, error) {
+	return workspace.Dropped{}, p.m.do("drop", "drop "+id)
+}
 
 // coded is a refusal of the box's with its code.
 type coded struct{ code string }

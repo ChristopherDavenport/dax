@@ -175,8 +175,8 @@ func newSpacesRig(t *testing.T, own bool, edit func(*agent.Options)) *spacesRig 
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close() })
-		lc := link.Bind(ctx, c).(boxPlace).Lifecycle
-		made, _, err := lc.Make(ctx, workspace.ModeClone, false, nil)
+		lc := link.Bind(ctx, c).(*connect.Box)
+		made, err := lc.Make(ctx, connect.BoxMake{Mode: workspace.ModeClone})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -831,7 +831,7 @@ func TestOpeningAPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := link.Bind(ctx, c).Make(ctx, nil); err != nil {
+		if _, err := link.Bind(ctx, c).Make(ctx, connect.BoxMake{Mode: workspace.ModeClone}); err != nil {
 			t.Fatal(err)
 		}
 		c.Close()
@@ -847,7 +847,7 @@ func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
-	connected := func() *boxplace.Lifecycle {
+	connected := func() *connect.Box {
 		link, err := b.Open(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -857,24 +857,24 @@ func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close() })
-		return link.Bind(ctx, c).(boxPlace).Lifecycle
+		return link.Bind(ctx, c).(*connect.Box)
 	}
 	own, copied := connected(), connected()
-	made, _, err := own.Make(ctx, workspace.ModeClone, false, nil)
+	made, err := own.Make(ctx, connect.BoxMake{Mode: workspace.ModeClone})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := copied.Derive(ctx, made.ID, nil)
+	child, err := copied.Derive(ctx, connect.BoxDerive{From: made.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := copied.Return(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := own.Drop(ctx, child.ID); err != nil {
+	if _, err := own.Drop(ctx, child.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := own.Drop(ctx, child.ID); connect.Reason(err) != wsbox.ReasonGone {
+	if _, err := own.Drop(ctx, child.ID); connect.Reason(err) != wsbox.ReasonGone {
 		t.Errorf("a place dropped twice: reason %q of %v, want %q", connect.Reason(err), err, wsbox.ReasonGone)
 	}
 }

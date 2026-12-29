@@ -338,68 +338,6 @@ func TestPlan(t *testing.T) {
 	}
 }
 
-// TestSummary is what a return carried back, in the lines a session shows.
-func TestSummary(t *testing.T) {
-	const head = "0123456789abcdef0123"
-	for _, tc := range []struct {
-		name string
-		r    agentworkspace.Returned
-		want string
-	}{
-		{name: "nothing", want: "nothing to return"},
-		{
-			name: "a repository landed",
-			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Branch: "workspace/abc/main", Head: head, Commits: 3}}},
-			want: "app: landed on workspace/abc/main at 0123456789ab (3 commits)",
-		},
-		{
-			name: "a short head is shown whole",
-			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: ".", Branch: "b", Head: "abc", Commits: 1}}},
-			want: ".: landed on b at abc (1 commit)",
-		},
-		{
-			name: "a repository with no new work",
-			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: ".", Head: head}}},
-			want: ".: no new work (at 0123456789ab)",
-		},
-		{
-			name: "a repository not landed, retryable, its bundle kept",
-			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Err: "ref moved", Retryable: true, Bundle: "/state/app.bundle"}}},
-			want: "app: not landed: ref moved (retryable) bundle kept at /state/app.bundle",
-		},
-		{
-			name: "a repository not landed, its clone kept",
-			r:    agentworkspace.Returned{Repos: []agentworkspace.ReturnedRepo{{Path: "app", Err: "pack failed", Clone: "/state/app"}}},
-			want: "app: not landed: pack failed clone kept at /state/app",
-		},
-		{
-			name: "discards",
-			r:    agentworkspace.Returned{Discards: agentworkspace.DiscardList{Total: 2, Bytes: 4096}},
-			want: "discarded 2 files outside the repositories (4096 bytes)",
-		},
-		{
-			name: "no discards is not said",
-			r:    agentworkspace.Returned{Discards: agentworkspace.DiscardList{Items: []agentworkspace.Discard{{Path: "x"}}}},
-			want: "nothing to return",
-		},
-		{
-			name: "lost worktrees, review and notes in order",
-			r: agentworkspace.Returned{
-				LostWorktrees: []string{"a", "b"},
-				Review:        []agentworkspace.ReviewItem{{Path: ".gitmodules", Reason: "a gitlink"}},
-				Notes:         []string{"the resume branch is gone"},
-			},
-			want: "lost worktrees: a, b\nreview: .gitmodules: a gitlink\nthe resume branch is gone",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := Summary(tc.r); got != tc.want {
-				t.Errorf("Summary = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestParseMemory(t *testing.T) {
 	for _, tc := range []struct {
 		in   string

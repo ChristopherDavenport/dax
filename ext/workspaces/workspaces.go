@@ -26,7 +26,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -71,19 +70,18 @@ type Link struct {
 	Bind func(ctx context.Context, r *mcpclient.Remote) Place
 }
 
-// Place is what is called over a connection that holds a place (boxplace.Lifecycle).
+// Place is what is called over a connection that holds a place (connect.Box).
 type Place interface {
-	// Make makes the connection's place from the directory, as a clone, in group, nil for
-	// none, as Derive does.
-	Make(ctx context.Context, group *workspace.PlaceGroup) (workspace.Made, error)
-	Derive(ctx context.Context, from string, group *workspace.PlaceGroup) (workspace.Made, error)
-	Return(ctx context.Context) (workspace.Returned, error)
-	Abandon(ctx context.Context) (workspace.Returned, error)
+	// Make makes the connection's place from the directory.
+	Make(ctx context.Context, o connect.BoxMake) (connect.BoxPlace, error)
+	Derive(ctx context.Context, o connect.BoxDerive) (connect.BoxPlace, error)
+	Return(ctx context.Context) (connect.BoxReturned, error)
+	Abandon(ctx context.Context) (connect.BoxReturned, error)
 	// Bring writes the held work of the place from into this one.
 	Bring(ctx context.Context, from, as string) (workspace.Brought, error)
 	// Land and Drop act on a place nobody holds.
-	Land(ctx context.Context, id string) (workspace.Returned, error)
-	Drop(ctx context.Context, id string) error
+	Land(ctx context.Context, id string) (connect.BoxReturned, error)
+	Drop(ctx context.Context, id string) (workspace.Dropped, error)
 }
 
 // row is one workspace of the session's.
@@ -163,9 +161,10 @@ func ofSession(ctx context.Context) bool {
 // create makes the workspace a asks for.
 func (t *table) create(ctx context.Context, a createArgs) (agenttool.Result, error) {
 	name, from := a.Name, a.From
-	var group *workspace.PlaceGroup
+	// The group's name for the place is the workspace's.
+	member := ""
 	if a.Group != "" {
-		group = &workspace.PlaceGroup{Name: a.Group, Member: name}
+		member = name
 	}
 	working, machine := t.env.WorkspaceNames()
 	own, ownID := t.maker.Own()
@@ -210,7 +209,7 @@ func (t *table) create(ctx context.Context, a createArgs) (agenttool.Result, err
 		t.remove(r)
 		return agenttool.Result{}, err
 	}
-	var made workspace.Made
+	var made connect.BoxPlace
 	var at Place
 	var tools []string
 	var statement string
@@ -220,12 +219,15 @@ func (t *table) create(ctx context.Context, a createArgs) (agenttool.Result, err
 			at = link.Bind(ctx, c)
 			var err error
 			if r.into != nil {
-				made, err = at.Derive(ctx, sourceID, group)
+				made, err = at.Derive(ctx, connect.BoxDerive{From: sourceID, Group: a.Group, Member: member})
 			} else {
-				made, err = at.Make(ctx, group)
+				made, err = at.Make(ctx, connect.BoxMake{Mode: workspace.ModeClone, Group: a.Group, Member: member})
 			}
 			if err != nil {
-				return extension.Joined{}, plainly(err, r.into != nil || group != nil)
+				// A place beside the error is one the box could not undo, as the error
+				// says. No connection holds it, so nothing here can end it: the box's
+				// next sweep does.
+				return extension.Joined{}, plainly(err, r.into != nil || a.Group != "")
 			}
 			// Its tools run unasked, which only a container's copy may.
 			if made.Descriptor.Kind != workspace.KindContainer {
@@ -258,7 +260,7 @@ func (t *table) create(ctx context.Context, a createArgs) (agenttool.Result, err
 	if n := made.Place.Network; n != nil {
 		r.network = strings.Replace("; network "+string(n.Mode), "network none", "no network", 1)
 	}
-	if group != nil {
+	if a.Group != "" {
 		r.network += fmt.Sprintf("; %s.internal in the group %s", name, a.Group)
 	}
 	t.mu.Unlock()
@@ -371,12 +373,12 @@ func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
 	if len(who) > 0 {
 		return "", fmt.Errorf("%s is not closed: working in it: %s; wait for that work, or cancel its task", name, strings.Join(who, ", "))
 	}
-	var back workspace.Returned
+	var back connect.BoxReturned
 	var err error
 	said := "its work is dropped"
 	switch {
 	case drop && returned:
-		err = r.at.Drop(ctx, r.id)
+		_, err = r.at.Drop(ctx, r.id)
 	case drop:
 		back, err = r.at.Abandon(ctx)
 	case !returned:
@@ -392,11 +394,11 @@ func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
 	case drop:
 		said += after(back)
 	case r.into == nil:
-		said = boxplace.Summary(back)
+		said = back.Summary()
 	default:
 		var brought string
 		if brought, err = t.bringBack(ctx, r); err == nil {
-			said = boxplace.Summary(back) + "\n" + brought
+			said = back.Summary() + "\n" + brought
 		}
 	}
 	// A held place that is gone was ended by a call whose answer was lost.
@@ -418,8 +420,8 @@ func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
 }
 
 // after is what a return or an abandon answered, on lines of its own, "" for nothing.
-func after(r workspace.Returned) string {
-	if s := boxplace.Summary(r); s != "nothing to return" {
+func after(r connect.BoxReturned) string {
+	if s := r.Summary(); s != "nothing to return" {
 		return "\n" + s
 	}
 	return ""

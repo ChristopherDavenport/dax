@@ -402,18 +402,20 @@ newer dax wrote:
 ### What an older dax's box host left
 
 Up to v0.0.81, `dax --box` also ran a box through a "box host". That is
-gone. At the start of a box session dax names the containers it left, if
-any, with the command that removes them; it removes none:
+gone, and dax removes nothing it left. These list its containers:
 
-```
-box: containers of an older dax's box host are still here, and dax does not remove them. The project's files are not in them, and dax's docs/sandbox.md says how to remove their networks and state directories. Once no older dax uses them, remove them with: docker rm -f dax-app-1a2b3c4d dax-app-1a2b3c4d-proxy
+```sh
+docker ps -a --filter label=dax.box
+docker ps -a --filter label=dax.box.proxy
+docker ps -a --filter label=dax.box.of
 ```
 
 The project's files are not in these containers: the box host mounted
-them from this machine. An older dax may still use them, so run the
-command once none does. Read the names first: a container of your own,
-made from an image you committed out of an old box, carries its labels
-and is named too.
+them from this machine. An older dax may still use them, so remove them
+(`docker rm -f <name>`) once none does. Read the names first: a
+container of your own, made from an image you committed out of an old
+box, carries its labels and is listed too, and so is a place dax makes
+now over such an image (its name starts with `agentworkspace-`).
 
 Its networks and files are left too. After removing the containers,
 `docker network prune --filter label=dax.box=1` removes its networks,

@@ -2,9 +2,8 @@
 // maker, as workspace-mcp's box server (NewServer) makes it in process: Plan
 // turns the box host's config and a session's request into the maker's options
 // and the place's request, prepare checks the place can be made over the
-// project, NewServer runs the profile's MCP units beside the place, and
-// Lifecycle is the harness's client of the box's sweep, make, return and
-// abandon tools.
+// project, and NewServer runs the profile's MCP units beside the place. The
+// harness's client of the box is connect.Box.
 package boxplace
 
 import (
@@ -358,57 +357,4 @@ func OfferArgs(made agentworkspace.Made, project string, maxRead int64) []string
 		args = append(args, "--max-read="+strconv.FormatInt(maxRead, 10))
 	}
 	return args
-}
-
-// Summary is what a return or abandon carried back, a few plain lines: each
-// repository's landing or failure, the discards, the lost worktrees, the
-// review items and the notes. "nothing to return" when there is none.
-func Summary(r agentworkspace.Returned) string {
-	var lines []string
-	for _, rp := range r.Repos {
-		var line string
-		if rp.Err == "" {
-			head := rp.Head
-			if len(head) > 12 {
-				head = head[:12]
-			}
-			switch {
-			case rp.Held:
-				line = fmt.Sprintf("%s: held at %s", rp.Path, head)
-			case rp.Branch == "":
-				// Nothing landed: the repository's work is where it began.
-				line = fmt.Sprintf("%s: no new work (at %s)", rp.Path, head)
-			case rp.Commits == 1:
-				line = fmt.Sprintf("%s: landed on %s at %s (1 commit)", rp.Path, rp.Branch, head)
-			default:
-				line = fmt.Sprintf("%s: landed on %s at %s (%d commits)", rp.Path, rp.Branch, head, rp.Commits)
-			}
-		} else {
-			line = fmt.Sprintf("%s: not landed: %s", rp.Path, rp.Err)
-			if rp.Retryable {
-				line += " (retryable)"
-			}
-		}
-		if rp.Bundle != "" {
-			line += " bundle kept at " + rp.Bundle
-		}
-		if rp.Clone != "" {
-			line += " clone kept at " + rp.Clone
-		}
-		lines = append(lines, line)
-	}
-	if r.Discards.Total > 0 {
-		lines = append(lines, fmt.Sprintf("discarded %d files outside the repositories (%d bytes)", r.Discards.Total, r.Discards.Bytes))
-	}
-	if len(r.LostWorktrees) > 0 {
-		lines = append(lines, "lost worktrees: "+strings.Join(r.LostWorktrees, ", "))
-	}
-	for _, item := range r.Review {
-		lines = append(lines, fmt.Sprintf("review: %s: %s", item.Path, item.Reason))
-	}
-	lines = append(lines, r.Notes...)
-	if len(lines) == 0 {
-		return "nothing to return"
-	}
-	return strings.Join(lines, "\n")
 }

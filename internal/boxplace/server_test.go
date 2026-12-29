@@ -309,7 +309,7 @@ func (p foundPlaceMaker) Persistent(context.Context, string) (agentworkspace.Mad
 }
 
 // A make over a found place whose dax serves other tools fails through the
-// box server and its lifecycle client, and Explain says what to do with the
+// box server and its client, and Explain says what to do with the
 // place, the cause after it.
 func TestAMakeOverAnotherDaxsPlaceSaysWhatToDo(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -337,7 +337,7 @@ func TestAMakeOverAnotherDaxsPlaceSaysWhatToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	_, _, err = NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, true, nil)
+	_, err = connect.NewBox(r).Make(ctx, connect.BoxMake{Mode: agentworkspace.ModeClone, Persistent: true})
 	if err == nil {
 		t.Fatal("the make succeeded")
 	}
@@ -352,10 +352,10 @@ func TestAMakeOverAnotherDaxsPlaceSaysWhatToDo(t *testing.T) {
 	}
 }
 
-// TestTheLifecycleClientDrivesABoxServer is the box server built by serverOptions
-// and served in process, driven through Lifecycle over a connected client: the
+// TestABoxServerIsDrivenByItsClient is the box server built by serverOptions
+// and served in process, driven through connect.Box over a connected client: the
 // sweep, a make, and a return that reaches the place maker's Return.
-func TestTheLifecycleClientDrivesABoxServer(t *testing.T) {
+func TestABoxServerIsDrivenByItsClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	p := newPlaceMaker(t)
@@ -376,11 +376,11 @@ func TestTheLifecycleClientDrivesABoxServer(t *testing.T) {
 	}
 	defer r.Close()
 
-	l := NewLifecycle(r)
+	l := connect.NewBox(r)
 	if _, err := l.Sweep(ctx); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
-	made, _, err := l.Make(ctx, agentworkspace.ModeClone, false, nil)
+	made, err := l.Make(ctx, connect.BoxMake{Mode: agentworkspace.ModeClone})
 	if err != nil {
 		t.Fatalf("Make: %v", err)
 	}

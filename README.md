@@ -1599,9 +1599,9 @@ with dax in it, each launcher, the config, what to
 check and what does not work yet.
 
 Up to v0.0.81, `--box` also ran a box through a "box host". That is
-gone. At the start of a box session dax names any containers it left,
-with the `docker rm` command that removes them, and removes none; see
-[docs/sandbox.md](docs/sandbox.md#what-an-older-daxs-box-host-left).
+gone. dax does not remove what it left;
+[docs/sandbox.md](docs/sandbox.md#what-an-older-daxs-box-host-left) says
+how to find and remove it.
 
 A box over ssh (`box.host: ssh://…`) is gone too. Use `--workspace
 ssh://user@host/path`, which runs the tools on that machine, without a

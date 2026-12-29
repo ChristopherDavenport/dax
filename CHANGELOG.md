@@ -71,6 +71,8 @@ versions may break flags and the config file.
 - Changed: an MCP server's command starts through workspace-mcp's `servers`, one way on this machine, in a box, over ssh and in a served workspace. What a secret holder writes to standard error is shown as it comes, no longer a line at a time; only an end that may be the start of a secret waits.
 - Changed: an unset or too short `secret_env` is reported as `secret_env: secret NAME is not set`.
 - Changed: `agent.Executor`'s workspace is workspace-mcp's `connect.Workspace` under dax's descriptor; its writes fail with `connect.ErrReadOnly`.
+- Removed: at the start of a box session dax no longer looks for the containers a box host of v0.0.81 or older left. docs/sandbox.md says how to find and remove them.
+- Changed: a box's places are made and ended through workspace-mcp's `connect.Box`, whose methods `ext/workspaces`' `Place` has now. dax's own client of them is gone. `--box` connects to the box as the executor opens, and a call's own errors are worded as the library's: "executor: ... this client does not wait for", "the server has no tool ...".
 
 ## v0.0.119 - 2026-12-29
 

@@ -104,7 +104,7 @@ func TestBoxChecksAreTheConfigsPlans(t *testing.T) {
 // A check of the host config reaches the model through the box server: the
 // tool descriptions and the place statement name it and its description, a
 // run is the maker's, and a return says whether the tree it carried is the tree
-// the check ran on, in words Summary shows the person.
+// the check ran on, in the words the person.
 func TestChecksReachTheModelAndTheReturnSaysTheirState(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -141,8 +141,8 @@ func TestChecksReachTheModelAndTheReturnSaysTheirState(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close()
-			l := NewLifecycle(r)
-			if _, _, err := l.Make(ctx, agentworkspace.ModeClone, false, nil); err != nil {
+			l := connect.NewBox(r)
+			if _, err := l.Make(ctx, connect.BoxMake{Mode: agentworkspace.ModeClone}); err != nil {
 				t.Fatalf("Make: %v", err)
 			}
 
@@ -198,46 +198,10 @@ func TestChecksReachTheModelAndTheReturnSaysTheirState(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Return: %v", err)
 			}
-			if sum := Summary(ret); !strings.Contains(sum, tc.want) {
+			if sum := ret.Summary(); !strings.Contains(sum, tc.want) {
 				t.Errorf("the summary %q does not say %q", sum, tc.want)
 			}
 		})
-	}
-}
-
-// What a return says of a check that was never run, one that failed and one
-// whose tree it cannot compare, and of heads no check covers.
-func TestCheckLines(t *testing.T) {
-	cs := []returnedCheck{
-		{Check: "lint", State: "none", TreeIsRun: "unknown"},
-		{Check: "test", State: "failed", LastRun: 2, TreeIsRun: "true"},
-		{Check: "vet", State: "passed", LastRun: 3, TreeIsRun: "unknown", Note: "carried, not covered by the check", Unnamed: []struct {
-			Path string   `json:"path"`
-			Refs []string `json:"refs"`
-		}{{Path: "sub\x1b[2J", Refs: []string{"refs/x"}}}},
-	}
-	got := strings.Join(checkLines(cs), "\n")
-	for _, want := range []string{
-		"check lint: not run, so the returned work is not verified by it",
-		"check test: failed (run 2) on the tree returned",
-		"check vet: passed (run 3); whether the tree returned is the tree it ran on is not known",
-		"carried but not covered by any check: sub [2J",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("lines %q lack %q", got, want)
-		}
-	}
-	if strings.ContainsRune(got, 0x1b) {
-		t.Errorf("a control character reached the lines: %q", got)
-	}
-	more := strings.Join(checkLines([]returnedCheck{
-		{Check: "go-test", State: "passed", LastRun: 2, TreeIsRun: "true", Manifests: []string{"go.mod", "go.sum"}},
-	}), "\n")
-	if want := "check go-test: passed (run 2) on the tree returned; go.mod, go.sum changed since the session started, so a pass may rest on that"; more != want {
-		t.Errorf("lines = %q, want %q", more, want)
-	}
-	if checkLines(nil) != nil {
-		t.Error("no checks, no lines")
 	}
 }
 
@@ -305,7 +269,7 @@ func TestTheOfferingIsStartedWithTheLanguageServers(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close()
-			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false, nil); err != nil {
+			if _, err := connect.NewBox(r).Make(ctx, connect.BoxMake{Mode: agentworkspace.ModeClone}); err != nil {
 				t.Fatalf("Make: %v", err)
 			}
 			argv := p.lastArgv()
@@ -367,7 +331,7 @@ func TestABoxWithLanguageServersMakesItsPlace(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer r.Close()
-			if _, _, err := NewLifecycle(r).Make(ctx, agentworkspace.ModeClone, false, nil); err != nil {
+			if _, err := connect.NewBox(r).Make(ctx, connect.BoxMake{Mode: agentworkspace.ModeClone}); err != nil {
 				t.Fatalf("Make: %v", err)
 			}
 			offered := false

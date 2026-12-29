@@ -13,7 +13,6 @@ import (
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
-	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/internal/config"
 )
 
@@ -64,7 +63,7 @@ func TestEndPlace(t *testing.T) {
 			e := &placeEnd{}
 			e.set(c.how)
 			var out bytes.Buffer
-			endPlace(context.Background(), boxplace.NewLifecycle(f), "p1", e, c.persistent, &out)
+			endPlace(context.Background(), connect.NewBox(f), "p1", e, c.persistent, &out)
 			want := []string{}
 			if c.tool != "" {
 				want = []string{c.tool}
@@ -149,7 +148,7 @@ func TestStartPlace(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeBox{res: map[string]agenttool.Result{"sweep": swept, "make": answerJSON(t, c.answer)}}
 			var out bytes.Buffer
-			placed, err := startPlace(context.Background(), boxplace.NewLifecycle(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: c.lifetime}, &out)
+			placed, err := startPlace(context.Background(), connect.NewBox(f), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: c.lifetime}, &out)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -15,6 +15,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses/echo"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -132,7 +133,7 @@ func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
 			}
 			defer ex.Close()
 			var out strings.Builder
-			if _, err := startPlace(ctx, boxplace.NewLifecycle(ex), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out); err != nil {
+			if _, err := startPlace(ctx, connect.NewBox(ex), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out); err != nil {
 				t.Fatalf("startPlace: %v\nthe offering said: %s", err, stderr.String())
 			}
 			if b, err := fs.ReadFile(ex.Workspace().FS(), "hello.txt"); err != nil || string(b) != "from the place" {
@@ -208,7 +209,7 @@ func TestTheSessionGoesByThePlacesIdentity(t *testing.T) {
 		t.Errorf("before the place is made the workspace is %+v, want the box's own", got)
 	}
 
-	lc := boxplace.NewLifecycle(ex)
+	lc := connect.NewBox(ex)
 	var out strings.Builder
 	placed, err := startPlace(ctx, lc, config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out)
 	if err != nil {
