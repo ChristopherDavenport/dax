@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -385,9 +386,14 @@ func TestTheLimitIsOverAllWatchersUntilThePersonWrites(t *testing.T) {
 	}
 	prompt := func(by agentturn.Trigger) {
 		t.Helper()
-		if _, err := agent.Drive(agentturn.ContextWithTrigger(t.Context(), by), sess, accepting(t), openresponses.UserText("hello")); err != nil {
-			t.Fatal(err)
-		}
+		// A late result may have the agent in a run of its own.
+		eventually(t, "the prompt's run", func() bool {
+			_, err := agent.Drive(agentturn.ContextWithTrigger(t.Context(), by), sess, accepting(t), openresponses.UserText("hello"))
+			if err != nil && !errors.Is(err, agentturn.ErrRunning) {
+				t.Fatal(err)
+			}
+			return err == nil
+		})
 	}
 	prompt(agentturn.Trigger{Kind: "control", Ref: "ci"})
 	if got := w.Runs(); got < daxa2a.MaxWatchRuns {

@@ -41,6 +41,8 @@ versions may break flags and the config file.
 - Changed: the public API of `ext/workspaces`: `Place`'s `Make` and `Derive` take the group, and `Maker.Limits` says whether groups are allowed.
 - Dependencies: agentworkspace and workspace-mcp, whose releases with groups bring the above.
 - Security: a memory pass under `auto` that asked to change an entry no pass wrote wrote it on your yes, though you had switched to `plan` or `dontAsk` meanwhile. In those modes it is refused now, and not asked about, as any call that would ask is.
+- Fixed: `dax serve --a2a` lost a message a caller had sent into a working task when it was stopped before the agent read it. The conversation's next run reads it now. One sent into a task that its caller then cancels, or that fails first, goes with the task.
+- Changed: the public API of `agent`: `PeerRecord` gains `Withdraw`, which takes back what an agent was sent and has not read.
 
 ## v0.0.119 - 2026-12-29
 

@@ -12,3 +12,5 @@ import (
 func lockFile(*os.File) error {
 	return errors.New("dax serve --a2a needs a Unix system's file locks")
 }
+
+func unlockFile(f *os.File) { f.Close() }

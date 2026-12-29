@@ -321,6 +321,13 @@ func (p *a2aPeers) recorderFor(ctx context.Context, contextID string, a *agenttu
 	return rctx, func() {
 		unhook()
 		cancel()
+		// What the caller sent into a task that is over goes with it. One cut by
+		// serve's end, or waiting on its caller, leaves it for the next run.
+		if p.stop.Err() == nil && len(a.State().Pending) == 0 {
+			if err := rec.Withdraw(context.WithoutCancel(ctx), a); err != nil {
+				fmt.Fprintf(os.Stderr, "dax serve: what a caller sent into a task that is over may reach the conversation's next run: %s\n", view.Clean(err.Error()))
+			}
+		}
 		detach()
 		p.runs.Done()
 	}, nil
@@ -494,7 +501,7 @@ func (s *a2aStore) close() {
 	defer s.mu.Unlock()
 	s.closed = true
 	if s.lock != nil {
-		s.lock.Close()
+		unlockFile(s.lock)
 		s.lock = nil
 	}
 }

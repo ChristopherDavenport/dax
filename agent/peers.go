@@ -20,6 +20,7 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
 	"github.com/ChristopherDavenport/openresponses"
 )
@@ -172,6 +173,10 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	run, caller := ctx, who+" (session "+id+")"
 	ctx = agentkit.ContextWithRecorder(ctx, p.rec)
 	ctx = session.ContextWithSessionID(ctx, id)
+	// A message into a working task is written before a holds it, and one that
+	// no turn took when dax last stopped is handed back, for this run to take.
+	ctx = fronta2a.ContextWithRedeliverer(ctx, p.rec)
+	p.rec.Requeue(ctx, a)
 	ctx = agentmemory.WithSession(ctx, id)
 	ctx = context.WithValue(ctx, peerKey{}, caller)
 	p.s.pinCaller(ctx, cfg.ModelName)
@@ -197,6 +202,14 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 			p.s.opts.log("[A2A conversation in session %s: a revocation was not recorded: %v]", id, err)
 		}
 	}, nil
+}
+
+// Withdraw takes back what a, attached here, was sent and has not read, on the
+// record too, so that no later run is handed it: for a task that is over, and not
+// for one cut by the host's own end, whose message is still owed.
+func (p *PeerRecord) Withdraw(ctx context.Context, a *agentturn.Agent) error {
+	_, err := p.rec.Control(a).DropQueued(ctx)
+	return err
 }
 
 // callerModel is the model, and its reasoning, the next run of an A2A
