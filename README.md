@@ -43,6 +43,11 @@ The darwin binaries are not signed: macOS refuses one downloaded with
 a browser until you clear its quarantine (`xattr -d
 com.apple.quarantine dax_...`).
 
+The model's command tools (`bash`, `background`) run `bash`, which such an
+image often lacks; there is no fallback to `sh`. Install it, or, where only
+plain `sh` lines will run, put a script named `bash` on the `PATH` of
+`dax execute` that hands its arguments to `sh`.
+
 Go 1.26 or later. With no flags dax talks to Ollama on
 `localhost:11434` and runs `qwen3.5:9b`.
 
@@ -1256,7 +1261,7 @@ servers](#trusting-offered-servers)).
 | `--no-policy` | the old name of `--mode bypassPermissions`: every call no deny rule refuses runs without asking. The deny rules hold, and `/mode` can leave it |
 | `--front tui\|repl` | the front end; default `tui` when standard input and output are both terminals and a session is recorded, `repl` otherwise (so `--sessions ""` gives the REPL); `--front tui` without a terminal or a session store is refused; `-p` always prints |
 | `--timeout D` | with `-p`, abort the run after `D` (`12m`, `90s`): it ends aborted, its cause the timeout, on the record and in the end line, so a harness can set it below its own kill |
-| `--trajectory PATH` | with `-p`, write the session as an ATIF trajectory to `PATH` once the run ends (agentsession's export, the RFC 0001 projection), each sub-agent's session embedded and priced by the pricing file when there is one; needs a session store |
+| `--trajectory PATH` | with `-p`, write the session as an ATIF trajectory to `PATH` once the run ends (agentsession's export, the RFC 0001 projection), each sub-agent's session embedded and priced by the pricing file when there is one; needs a session store. One that cannot be written is said on standard error, and changes neither the exit status nor `--result` |
 | `--result PATH` | with `-p`, write how the run ended to `PATH` as JSON and exit 0 however it ended (see [Exit status](#exit-status)) |
 | `--snapshot` | with `-p`, in a git work tree, record the workspace's change when the run ends, against the commit it started from, as a snapshot entry the session keeps (see [The workspace a run left](#the-workspace-a-run-left)); on by default, `--snapshot=false` records none |
 | `-v`, `--verbose` | the terminal client prints its start lines before it takes the screen and what dax noted during the run after it exits; without it, only the executor's line and warnings before, and warnings that came while it had the screen and the resume command after |
@@ -3716,7 +3721,9 @@ dax serve --a2a --listen 127.0.0.1:7878
   in the same sessions. One `dax serve --a2a` at a time keeps a
   directory: a second in the same place refuses to start. When dax
   serve stops it refuses new A2A requests (503) before it ends the
-  conversations' runs. The tasks themselves are not kept:
+  conversations' runs. A conversation whose run was cut by a kill or a
+  crash goes on from what its session recorded, with a call that was
+  running then marked as cut off. The tasks themselves are not kept:
   after a restart a task's ID is unknown, and the caller goes on with a
   new message in the same context.
 - **The same agent, the same workspace.** A conversation runs under the
@@ -3918,7 +3925,7 @@ project; `-p` takes them too.
 | 1 | failed, or dax could not start it (the error is on standard error) |
 | 3 | stopped: the loop ended it (the end line says why, `[stopped: max_turns]`) |
 | 4 | requires input: a call waits on an answer nobody gave |
-| 5 | was aborted: Ctrl-C, SIGTERM or `--timeout` (`[timeout: --timeout 12m0s reached]`) |
+| 5 | was aborted: Ctrl-C, SIGTERM or `--timeout` (`[timeout: --timeout 12m0s reached]`), also while dax waited for background work after the model's answer |
 | 6 | was refused: the provider's content filter stopped the response; dax prints the refusal and its category, `[refused: cyber] ...`, and ends `[refused · ...]` |
 | 7 | was cut: the model's output limit cut its final answer (`max_output_tokens`), printed as far as it went; the end line is `[cut · ...]` |
 

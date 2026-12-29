@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn/session"
 	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -90,14 +91,45 @@ func TestOtherAgentsTasksFollowTheReadersOwn(t *testing.T) {
 	}
 }
 
+// Two conversations of one made agent share its registry. A task's end is told
+// to the one whose call started it, so the other is not promised it. A reader
+// whose session is not known is not taken for another.
+func TestATaskOfAnotherConversationPromisesItNoEnd(t *testing.T) {
+	r := &registry{}
+	tasks := map[string]cancellable{}
+	for _, id := range []string{"cancelled-here", "cancelled-there", "cancelled-unknown"} {
+		tasks[id] = cancellable{id, make(chan struct{})}
+		r.add(session.ContextWithSessionID(t.Context(), "here"), "c1", "background", nil, tasks[id])
+	}
+	for id, in := range map[string]string{"cancelled-here": "here", "cancelled-there": "there", "cancelled-unknown": ""} {
+		ctx := session.ContextWithSessionID(t.Context(), in)
+		got, err := r.cancelTool(ctx, cancelArgs{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if comes := strings.Contains(got, "comes to you"); comes != (in != "there") {
+			t.Errorf("cancelled from %s: %q", in, got)
+		}
+		read, err := r.outputTool(ctx, outputArgs{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if comes := strings.HasSuffix(read, endedNote); comes != (in != "there") {
+			t.Errorf("read from %s: %q", in, read)
+		}
+	}
+}
+
 // The ended tasks of all callers together are bounded, the oldest dropped
 // first; a running one stays.
 func TestEndedTasksAreBoundedOverAllCallers(t *testing.T) {
-	r := &registry{}
-	r.add("first", "call_run", "t", nil, opaque2("running"))
+	env := &sharedEnv{who: "first"}
+	r := &registry{env: env}
+	r.add(context.Background(), "call_run", "t", nil, opaque2("running"))
 	for c := range keepEndedAll/keepEnded + 1 {
+		env.who = fmt.Sprintf("caller-%02d", c)
 		for i := range keepEnded {
-			r.add(fmt.Sprintf("caller-%02d", c), "call", "t", nil, ended(fmt.Sprintf("%02d-%02d", c, i)))
+			r.add(context.Background(), "call", "t", nil, ended(fmt.Sprintf("%02d-%02d", c, i)))
 		}
 	}
 	if len(r.all) != keepEndedAll+1 {

@@ -1309,6 +1309,44 @@ func TestAnEscalatedQuestionGoesToTheCaller(t *testing.T) {
 	}
 }
 
+// A restart forgets the task a call was put to its caller in, so a yes sent
+// after it runs nothing: neither under the old rules nor past a deny added
+// meanwhile.
+func TestAnApprovalAfterARestartRunsNothing(t *testing.T) {
+	t.Parallel()
+	for name, rules := range map[string]policy.Rules{"the same rules": {}, "a deny added": {Deny: []string{"write"}}} {
+		t.Run(name, func(t *testing.T) {
+			s := startA2A(t, &steps{parent: [][2]string{{"write", `{"path":"PEER","content":"x"}`}}}, policy.Rules{}, true)
+			task, err := send(t, s.client(aliceToken), say("c1", "make it"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			esc, _ := task.Status.Message.Metadata[fronta2a.MetaEscalatedCalls].([]any)
+			if len(esc) != 1 {
+				t.Fatalf("escalated calls = %v", esc)
+			}
+			yes := fronta2a.ApprovalPart(fronta2a.Approval{CallID: esc[0].(map[string]any)["call_id"].(string), Approve: true})
+			s.close()
+			s.rig.sess.Close()
+
+			next := startRig(t, &steps{}, rules, func(o *agent.Options) { o.Root, o.Dir = s.rig.o.Root, s.rig.dir }, nil, false)
+			alice := serveA2A(t, next, true, s.dir).client(aliceToken)
+			if _, err := send(t, alice, a2a.NewMessageForTask(a2a.MessageRoleUser, task, yes)); !errors.Is(err, a2a.ErrTaskNotFound) {
+				t.Errorf("an approval in the old task = %v, want not found", err)
+			}
+			msg := a2a.NewMessage(a2a.MessageRoleUser, yes)
+			msg.ContextID = "c1"
+			done, err := send(t, alice, msg)
+			if err != nil || done.Status.State != a2a.TaskStateInputRequired {
+				t.Errorf("an approval in a new task: %+v, %v; want it refused as input-required", done, err)
+			}
+			if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
+				t.Error("the call ran")
+			}
+		})
+	}
+}
+
 // A caller that cancels a task waiting on its approval leaves nothing
 // held: the call is refused in the conversation's session, under the
 // caller's principal, the conversation keeps no unanswered call and

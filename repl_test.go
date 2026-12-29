@@ -367,8 +367,7 @@ var opened = func() chan struct{} { c := make(chan struct{}); close(c); return c
 
 // -p asks about a peer's call after the run that sent the message ended too,
 // and what the person types answers it; with nobody answering, --timeout ends -p
-// where it waits, with the end of its own run, which was over, and the call does
-// not run.
+// where it waits, aborted though its own run was done, and the call does not run.
 func TestPrintAsksAfterItsRunEnded(t *testing.T) {
 	t.Parallel()
 	t.Run("answered true", func(t *testing.T) {
@@ -379,8 +378,9 @@ func TestPrintAsksAfterItsRunEnded(t *testing.T) {
 	t.Run("answered false", func(t *testing.T) {
 		outlasted(t, func(timeout time.Duration) bool {
 			asked, err := asksAfterItsRun(t, false, timeout)
-			if asked && err != nil {
-				t.Errorf("-p ended %v, want its run's end, done", err)
+			var ended *runEnded
+			if asked && (!errors.As(err, &ended) || ended.status != exitAborted) {
+				t.Errorf("-p ended %v, want exit %d", err, exitAborted)
 			}
 			return asked
 		})

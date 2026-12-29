@@ -15,6 +15,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentconsole/client"
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -328,3 +329,83 @@ func TestPrintTimeoutEndsAWaitOnStdin(t *testing.T) {
 		return true
 	})
 }
+
+// A trajectory that cannot be written is said, and is not the run's failure:
+// -p exits as the run ended, and its result is written.
+func TestAnUnwritableTrajectoryIsNotTheRunsFailure(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, result := range []string{"", filepath.Join(dir, "result.json")} {
+		sess, _ := sessionOver(t, &steps{})
+		var stderr strings.Builder
+		// A directory is in the file's place.
+		f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Trajectory: dir, Result: result}, in: bufio.NewScanner(strings.NewReader("")), stderr: &stderr}
+		if err := f.run(t.Context(), sess, sess); err != nil {
+			t.Errorf("run: %v, want exit 0", err)
+		}
+		if !strings.Contains(stderr.String(), "dax: trajectory: ") {
+			t.Errorf("standard error does not say it was not written: %q", stderr.String())
+		}
+		if result == "" {
+			continue
+		}
+		if _, err := os.Stat(result); err != nil {
+			t.Errorf("no result: %v", err)
+		}
+	}
+}
+
+// --timeout that runs out while -p waits for what its run left at work, the
+// run itself done, ends -p aborted: the work is cut.
+func TestPrintTimeoutWhileATaskGoesOn(t *testing.T) {
+	t.Parallel()
+	outlasted(t, func(timeout time.Duration) bool {
+		model := &flow{steps: []flowStep{{name: "slow", args: `{}`}}}
+		a := agentturn.New(agentturn.Config{Model: model, Tasks: true, Tools: []agenttool.Tool{
+			agenttool.New("slow", "d", func(context.Context, agenttool.NoArgs) (agenttool.Result, error) {
+				res := agenttool.Text("it runs as a task")
+				res.Task = endless{}
+				return res, nil
+			}),
+		}})
+		var done atomic.Bool
+		a.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+			if e, ok := ev.(*agentturn.RunEnd); ok && e.Reason == agentturn.ReasonDone {
+				done.Store(true)
+			}
+			return nil
+		})
+		path := filepath.Join(t.TempDir(), "result.json")
+		for _, result := range []string{"", path} {
+			f := &printFront{info: frontInfo{Name: "dax", Prompt: "go", Timeout: timeout, Result: result}, in: bufio.NewScanner(strings.NewReader("")), stderr: io.Discard}
+			err := f.run(t.Context(), bareControl{a, a}, bareControls{})
+			if !done.Load() {
+				return false
+			}
+			var ended *runEnded
+			if result == "" && (!errors.As(err, &ended) || ended.status != exitAborted) {
+				t.Errorf("run: %v, want exit %d", err, exitAborted)
+			}
+		}
+		var got runResult
+		if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &got) != nil || got.Exit != exitAborted || !strings.Contains(got.Error, "timeout") {
+			t.Errorf("result %+v (%v), want aborted by the timeout", got, err)
+		}
+		return true
+	})
+}
+
+// endless is a task that never ends.
+type endless struct{}
+
+func (endless) ID() string                   { return "endless-1" }
+func (endless) Done() <-chan struct{}        { return nil }
+func (endless) Cancel(context.Context) error { return nil }
+func (endless) State(context.Context) (agenttool.TaskState, error) {
+	return agenttool.TaskState{ID: "endless-1", Status: agenttool.TaskWorking}, nil
+}
+
+// bareControls are a session's controls that say nothing.
+type bareControls struct{ agent.Controls }
+
+func (bareControls) Info() agent.Info { return agent.Info{} }

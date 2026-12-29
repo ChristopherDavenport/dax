@@ -5,6 +5,13 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Changed: `dax -p` exits 5, not 0, when `--timeout` or an interrupt ends it while it waits for background work or an agent's question after the model's answer, as the README said. `--result` then has `reason` `aborted` and the timeout as its `error`. A script that took 0 for such a run sees 5 now.
+- Fixed: a run that ended well exited 1, and wrote no `--result`, when its `--trajectory` could not be written. That is said on standard error now, and the exit status and the result are the run's.
+- Fixed: after `dax serve --a2a` was killed in the middle of a caller's run, the conversation went on without that turn, though its session held it. The model now reads the message, the calls and their results, and that a call which was running was cut off. A command that ran on this machine is still not stopped by such a kill.
+- Fixed: `task_cancel` and `task_output` told an agent that a task's end comes to it when another of its conversations had started the task. They say now that it does not.
+
 ## v0.0.119 - 2026-12-29
 
 - Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.

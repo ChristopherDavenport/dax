@@ -690,7 +690,8 @@ token.
 
 ## Getting dax into the sandbox
 
-Releases are tags with notes, not binaries, so build it with `go
+Each release carries static binaries for linux and darwin on amd64 and
+arm64, which run in an image without glibc too; or build it with `go
 install`. The sandbox needs the dax that carries workspace-mcp's offering
 for MCP servers and to connect at all: an older one is refused when the
 session connects, with a message to upgrade it. The tools need `bash`,

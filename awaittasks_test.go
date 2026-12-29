@@ -2,6 +2,7 @@ package dax
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,23 @@ func TestAwaitTasksAsksOnceTheRunIsOver(t *testing.T) {
 	}
 	if asked != 1 {
 		t.Errorf("asked %d times, want once", asked)
+	}
+}
+
+// A wait that failed while its context lives is an error beside the run's own
+// end; one its context ended makes the end aborted, with the context's cause.
+func TestAFailedWaitIsNoAbort(t *testing.T) {
+	t.Parallel()
+	end, failed, timeout := &agentturn.RunEnd{Reason: agentturn.ReasonDone}, errors.New("broken"), errors.New("timeout")
+	if got, err := waitEnded(t.Context(), end, failed); got != end || !errors.Is(err, failed) {
+		t.Errorf("a failed wait: %+v, %v; want the run's end and the error", got, err)
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(timeout)
+	if got, err := waitEnded(ctx, end, ctx.Err()); err != nil || got.Reason != agentturn.ReasonAborted || !errors.Is(got.Err, timeout) {
+		t.Errorf("a wait its context ended: %+v, %v; want aborted by it", got, err)
+	}
+	if end.Reason != agentturn.ReasonDone {
+		t.Error("the run's own end was changed")
 	}
 }
