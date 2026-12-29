@@ -335,7 +335,10 @@ provider, and record it. So what a unit's server writes, standard
 output and error, is redacted before any of it is passed on: each value
 of a variable its `secrets` name becomes `[REDACTED NAME]`. A value is
 matched as written and as JSON encoders write it inside a string, and
-output is redacted a line at a time.
+so is each line of 8 bytes or more of a value that has several, such as
+a key file. A shorter line is not found, and a value with no line that
+long, the white space around it not counted, is refused: replacing it
+would break the server's own messages.
 
 It is a backstop, not a guarantee. A value the server encodes another
 way (base64, reversed, hashed), splits across two messages or two

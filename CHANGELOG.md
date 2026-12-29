@@ -73,6 +73,8 @@ versions may break flags and the config file.
 - Changed: `agent.Executor`'s workspace is workspace-mcp's `connect.Workspace` under dax's descriptor; its writes fail with `connect.ErrReadOnly`.
 - Removed: at the start of a box session dax no longer looks for the containers a box host of v0.0.81 or older left. docs/sandbox.md says how to find and remove them.
 - Changed: a box's places are made and ended through workspace-mcp's `connect.Box`, whose methods `ext/workspaces`' `Place` has now. dax's own client of them is gone. `--box` connects to the box as the executor opens, and a call's own errors are worded as the library's: "executor: ... this client does not wait for", "the server has no tool ...".
+- Changed: a box unit's secrets are read at each start, given and redacted by workspace-mcp's `unit`. dax keeps a value only as long as the process that was given it, where it kept every one until the session ended. A secret with no line of 8 bytes is refused at the start: a short one was replaced inside the unit's own messages too.
+- Changed: some words about box units are workspace-mcp's now: the sweep says "a dead session left" and "the next start sweeps again", and a unit started after the session's end "the set of units is closed".
 
 ## v0.0.119 - 2026-12-29
 

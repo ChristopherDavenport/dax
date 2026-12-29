@@ -221,8 +221,8 @@ type hasImages struct{}
 
 func (hasImages) Docker(context.Context, ...string) ([]byte, error) { return []byte(testImage), nil }
 
-// unitOptions are a session's options over d, for a unit of the box host.
-func unitOptions(t *testing.T, d container.Docker) Options {
+// sessionOptions are a session's options over d, for a unit of the box host.
+func sessionOptions(t *testing.T, d container.Docker) Options {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -344,7 +344,7 @@ func TestNewUnitsRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &unitDocker{}
-			_, err := unitsOf(t, unitOptions(t, d), tc.unit)
+			_, err := unitsOf(t, sessionOptions(t, d), tc.unit)
 			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "gh") {
 				t.Fatalf("newUnits = %v, want one naming %q and the unit", err, tc.err)
 			}
@@ -361,7 +361,7 @@ func TestNewUnitsRefusals(t *testing.T) {
 func TestAUnitsSecretsAreReadAtItsStart(t *testing.T) {
 	ctx := context.Background()
 	d := &unitDocker{}
-	o := unitOptions(t, d)
+	o := sessionOptions(t, d)
 	marker := filepath.Join(t.TempDir(), "ran")
 	token := filepath.Join(t.TempDir(), "value")
 	write := func(v string) {
@@ -477,7 +477,7 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &unitDocker{failCreate: tc.fail}
-			o := unitOptions(t, d)
+			o := sessionOptions(t, d)
 			o.Environ = append(o.Environ, tc.env...)
 			o.PassEnv, o.Never = tc.pass, []string{"ANTHROPIC_API_KEY"}
 			u, err := unitsOf(t, o, boxconfig.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{"TOKEN": tc.ref}})
@@ -511,7 +511,7 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 // An earlier start's cause, never taken, is not there once another begins.
 func TestAStartDropsTheCauseBeforeIt(t *testing.T) {
 	d := &unitDocker{failCreate: "the first cause"}
-	u, err := unitsOf(t, unitOptions(t, d), boxconfig.Unit{})
+	u, err := unitsOf(t, sessionOptions(t, d), boxconfig.Unit{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +594,7 @@ func TestCommandEnviron(t *testing.T) {
 // directory, or in / when that is unknown: never in this process's directory.
 func TestACommandRunsAwayFromTheProject(t *testing.T) {
 	ctx := context.Background()
-	o := unitOptions(t, &unitDocker{})
+	o := sessionOptions(t, &unitDocker{})
 	tools, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -633,42 +633,13 @@ func TestACommandRunsAwayFromTheProject(t *testing.T) {
 	}
 }
 
-// The sweep says what failed, and is cut short without a word.
-func TestSweep(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		d    *unitDocker
-		cut  bool
-		want string
-	}{
-		{name: "nothing left", d: &unitDocker{}},
-		{name: "docker fails", d: &unitDocker{failList: "cannot connect\nto docker"}, want: "box: sweep: the units: "},
-		{name: "cut short", d: &unitDocker{hangList: true}, cut: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			o := unitOptions(t, tc.d)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if tc.cut {
-				time.AfterFunc(50*time.Millisecond, cancel)
-			}
-			var said []string
-			sweep(ctx, o, "dax", func(line string) { said = append(said, line) })
-			got := strings.Join(said, "|")
-			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) || strings.ContainsRune(got, '\n') {
-				t.Errorf("said %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 // The box server offers the units before a place is made: each listed with its
 // statement, read without a start. A start that fails reaches the client as a
 // refusal with no cause, which the server's StartFailure has, with no value.
 func TestTheServerOffersTheUnitsBesideThePlace(t *testing.T) {
 	ctx := context.Background()
 	d := &unitDocker{failCreate: "no such runtime for s3cr3t-value"}
-	o := unitOptions(t, d)
+	o := sessionOptions(t, d)
 	o.Environ = append(o.Environ, "UNIT_TOKEN=s3cr3t-value")
 	o.PassEnv = []string{"UNIT_TOKEN"}
 	o.Host = boxconfig.HostConfig{

@@ -104,7 +104,7 @@ package's shape.
   in memory: no tool of an extension is called directly. An MCP server's
   command starts through workspace-mcp's `servers`, never in dax itself.
 - `internal/boxconfig`: the box host config and its validation, a session's request of it and what it resolves to; the standard library alone.
-- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options (its checks too), and the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones. The client that makes and ends places, and the words of a return, are workspace-mcp's `connect.Box`.
+- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options (its checks too), and the MCP units beside the place (workspace-mcp's `unit`, which starts, redacts and sweeps them) and how a secret reference is resolved. The client that makes and ends places, and the words of a return, are workspace-mcp's `connect.Box`.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
 - `internal/authn`: dax's bearer tokens and the tunnel's proof.
 - `internal/acp`: ACP's JSON-RPC wire and v1 messages.

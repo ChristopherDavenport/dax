@@ -14,6 +14,7 @@ import (
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
+	"github.com/ChristopherDavenport/workspace-mcp/unit"
 
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 )
@@ -81,7 +82,7 @@ func NewServer(ctx context.Context, o Options, s ServerSettings) (*Server, error
 	}
 	go func() {
 		defer close(srv.swept)
-		sweep(sctx, o, s.Name, warn)
+		unit.Sweep(sctx, unitOptions(o, s.Name), func(line string) { warn("box: sweep: " + line) })
 	}()
 	return srv, nil
 }
