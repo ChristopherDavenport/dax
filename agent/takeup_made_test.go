@@ -15,14 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agentturn/session"
 	"github.com/ChristopherDavenport/openresponses"
 
 	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/ext/agents"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/cutcall"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -46,7 +49,9 @@ func madeAgentOptions(base string, model openresponses.Streamer) Options {
 
 // leaveAgent runs the scripts base/scripts.json holds, and ends the process as
 // a kill would, closing nothing: once a command has made project/stalled, or
-// once a person is asked. It prints the session's ID.
+// once a person is asked. With the file base/quit it quits instead, and ends
+// that way in the middle of its close, after the agent's tasks and before the
+// tools. It prints the session's ID.
 func leaveAgent(base string) error {
 	data, err := os.ReadFile(filepath.Join(base, "scripts.json"))
 	if err != nil {
@@ -57,14 +62,32 @@ func leaveAgent(base string) error {
 		return err
 	}
 	ctx := context.Background()
-	s, err := New(ctx, madeAgentOptions(base, scripts))
-	if err != nil {
-		return err
-	}
+	var s *Session
 	stop := sync.OnceFunc(func() {
 		fmt.Println(s.ID())
 		os.Exit(0)
 	})
+	o := madeAgentOptions(base, scripts)
+	quit := fileExists(filepath.Join(base, "quit"))
+	if quit {
+		o.Extensions = append(o.Extensions, extension.Extension{Name: "cut", Kit: func(env extension.Env) ([]agentkit.Option, error) {
+			env.OnClose(stop)
+			return nil, nil
+		}})
+	}
+	if s, err = New(ctx, o); err != nil {
+		return err
+	}
+	if quit {
+		if _, err := s.Prompt(ctx, openresponses.UserText("go")); err != nil {
+			return err
+		}
+		// Until the agent's command is on the list and open on its record.
+		for !commandOpen(ctx, s) {
+			time.Sleep(time.Millisecond)
+		}
+		return fmt.Errorf("the close ran to its end: %v", s.Close())
+	}
 	defer s.Answering()()
 	s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
 		if _, ok := ev.(*agentturn.Question); ok {
@@ -82,6 +105,20 @@ func leaveAgent(base string) error {
 	// A question may be the run's end rather than an event.
 	time.Sleep(patience)
 	return fmt.Errorf("nothing stopped the process: the run ended %+v, %v", end, err)
+}
+
+// commandOpen says a task of s's list is open on its agent's record.
+func commandOpen(ctx context.Context, s *Session) bool {
+	all := s.shared.visible(ctx, func(string) bool { return true })
+	if len(all) == 0 {
+		return false
+	}
+	child, err := s.peek(ctx, all[0].session)
+	if err != nil {
+		return false
+	}
+	open, err := session.OpenTasks(child)
+	return err == nil && len(open) > 0
 }
 
 // killedWithAgent runs scripts in another process, which is killed at work,
@@ -282,10 +319,51 @@ func leftCommands() perPrompt {
 	}
 }
 
+// A close that is cut before the tools are closed, by a second interrupt or a
+// kill, has written no end of an agent's command: the next dax finds it, ends
+// it and tells of it.
+func TestAResumeAfterAQuitThatWasCutEndsAnAgentsCommand(t *testing.T) {
+	t.Parallel()
+	base := waitingBase(t)
+	write(t, filepath.Join(base, "quit"), "")
+	id := killedWithAgent(t, base, perPrompt{
+		"go":   askPeer("work", map[string]any{"tools": []string{"background"}}),
+		"work": {{"background", `{"action":"start","command":"echo $$ > bg.pid; exec sleep 300"}`}},
+	})
+	data, err := os.ReadFile(filepath.Join(base, "project", "bg.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatal("the command did not outlive the process, so nothing is tested")
+	}
+	model := &seenBy{perPrompt: perPrompt{"first": nil}}
+	s, err := Resume(t.Context(), madeAgentOptions(base, model), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitCond(t, "the command to end", func() bool { return syscall.Kill(pid, 0) != nil })
+	// Not promptOn: the close ended the main agent's message, whose answer
+	// never comes.
+	if _, err := s.Prompt(t.Context(), openresponses.UserText("first")); err != nil {
+		t.Fatal(err)
+	}
+	if told := toldOf(model.last("first"), lostHeader); len(told) != 1 || !ofGroup(told[0], pid) {
+		t.Errorf("the main agent is told %q, want once, of the process group %d", told, pid)
+	}
+}
+
 // A command an agent left running when dax was killed is ended on the resume,
 // and the main agent is told of it once, by a delivery that starts no run. The
 // agent's call that was running is answered as the main agent's is, when its
-// conversation goes on. So for an agent an agent made.
+// conversation goes on. So for an agent an agent made, and the message the
+// first agent had sent it is told too, as work that was not followed.
 func TestAResumeTakesUpWhatAMadeAgentLeftRunning(t *testing.T) {
 	t.Parallel()
 	work, tools := leftCommands()["work"], []string{"background", "bash"}
@@ -350,8 +428,14 @@ func TestAResumeTakesUpWhatAMadeAgentLeftRunning(t *testing.T) {
 			}
 			sendAgain(t, s)
 			told := toldOf(model.last("again"), lostHeader)
-			if len(told) != 1 || !strings.Contains(told[0], "the agent "+tc.agent) || !ofGroup(told[0], pid) || strings.Contains(told[0], daxa2a.AgentSendTool) {
+			if len(told) != 1 || !strings.Contains(told[0], "the agent "+tc.agent) || !ofGroup(told[0], pid) {
 				t.Errorf("the main agent is told %q, want once, of the agent %s and the process group", told, tc.agent)
+			}
+			sent := "the agent worker: its " + daxa2a.AgentSendTool + " call "
+			if got := strings.Contains(strings.Join(told, ""), sent); got != (tc.agent == "inner") {
+				t.Errorf("the main agent is told %q; a line on the agent's own message %v, want %v", told, got, !got)
+			} else if got && !strings.Contains(told[0], "not followed after a restart of dax") {
+				t.Errorf("the main agent is told %q, want that the message was not followed", told)
 			}
 			said := "more"
 			if tc.agent == "inner" {

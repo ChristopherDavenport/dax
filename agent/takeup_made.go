@@ -1,11 +1,11 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -15,7 +15,6 @@ import (
 	"github.com/ChristopherDavenport/agentturn/session"
 	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 
-	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/extension"
 )
 
@@ -23,10 +22,10 @@ import (
 // sub-agent, as well as for the main one: each has a session of its own,
 // linked from the session that made it, and agentkit's TakeUp reads the
 // kit's own session alone (background.go). takeUpChildren does for theirs
-// what that does for the main one's tasks, on a resume: each goes to its
-// call's tool, which ends a command whose dax has ended. The main agent,
-// which answers for its agents, is told once of all that was lost, in a
-// delivery that starts no run.
+// what that does for the main one's tasks, on a resume: a task of a tool
+// served in this process goes to its tool, which ends a command whose dax
+// has ended. The main agent, which answers for its agents, is told once of
+// all that was lost, in a delivery that starts no run.
 func (s *Session) takeUpChildren(ctx context.Context) {
 	root := s.Kit.Session()
 	if s.store == nil || root == nil {
@@ -34,16 +33,18 @@ func (s *Session) takeUpChildren(ctx context.Context) {
 	}
 	var lost []string
 	var trigger agentturn.Trigger
+	served := s.servedHere()
 	seen := map[string]bool{root.ID(): true}
 	// A level at a time, agents' agents after them.
 	for level := agentLinks(root, seen); len(level) > 0; {
 		var next []agentLink
-		for i, r := range s.peekAll(ctx, level) {
-			l, child := level[i], r.sess
-			if r.err != nil {
+		read, errs := s.peekAll(ctx, level)
+		for i, l := range level {
+			child := read[i]
+			if errs[i] != nil {
 				// A link written before its session was made has none.
-				if !errors.Is(r.err, agentsession.ErrNoSession) {
-					s.opts.log("the session %s of an agent could not be read, so what it left running is not taken up: %v", l.Session, r.err)
+				if !errors.Is(errs[i], agentsession.ErrNoSession) {
+					s.opts.log("the session %s of an agent could not be read, so what it left running is not taken up: %v", l.Session, errs[i])
 				}
 				continue
 			}
@@ -52,17 +53,20 @@ func (s *Session) takeUpChildren(ctx context.Context) {
 			if child.Header().ParentSession != l.parent {
 				continue
 			}
-			name, _, _, _ := daxa2a.ParseSpawnID(l.SpawnID)
-			for _, w := range s.takeUpChild(ctx, child, name) {
-				if trigger.Kind == "" {
-					trigger = agentturn.CalleeTrigger(w.call, w.task)
-				}
-				who := "a sub-agent"
-				if name != "" {
-					who = "the agent " + tasktools.ID(name)
-				}
-				lost = append(lost, fmt.Sprintf("- %s: its %s call %s, task %s: %s", who, tasktools.ID(w.tool), tasktools.ID(w.call), tasktools.ID(w.task), w.why))
+			who := "a sub-agent"
+			// A made agent's name follows "peer_" in its spawn ID, before a
+			// generation's "G" (ext/a2a's SpawnIDGen).
+			if id, ok := strings.CutPrefix(l.SpawnID, "peer_"); ok {
+				name, _, _ := strings.Cut(id, "_")
+				name, _, _ = strings.Cut(name, "G")
+				who = "the agent " + tasktools.ID(name)
 			}
+			s.takeUpChild(ctx, child, served, func(t session.OpenTask, why string) {
+				if trigger.Kind == "" {
+					trigger = agentturn.CalleeTrigger(t.CallID, t.Started.ID)
+				}
+				lost = append(lost, fmt.Sprintf("- %s: its %s call %s, task %s: %s", who, tasktools.ID(t.Tool), tasktools.ID(t.CallID), tasktools.ID(t.Started.ID), why))
+			})
 			next = append(next, agentLinks(child, seen)...)
 		}
 		level = next
@@ -100,27 +104,21 @@ func agentLinks(sess *agentsession.Session, seen map[string]bool) []agentLink {
 	return out
 }
 
-// peeked is a session read, or why it was not.
-type peeked struct {
-	sess *agentsession.Session
-	err  error
-}
-
 // peekAll reads the sessions links name, several at once: reading one is all
 // processor time, a long one's much of it, and a resume waits.
-func (s *Session) peekAll(ctx context.Context, links []agentLink) []peeked {
-	out := make([]peeked, len(links))
+func (s *Session) peekAll(ctx context.Context, links []agentLink) ([]*agentsession.Session, []error) {
+	read, errs := make([]*agentsession.Session, len(links)), make([]error, len(links))
 	slots := make(chan struct{}, min(peeks, runtime.GOMAXPROCS(0)))
 	var wg sync.WaitGroup
 	for i, l := range links {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			out[i].sess, out[i].err = s.peek(ctx, l.Session)
+			read[i], errs[i] = s.peek(ctx, l.Session)
 		})
 	}
 	wg.Wait()
-	return out
+	return read, errs
 }
 
 // peeks is the most sessions read at once, which bounds what is held in memory.
@@ -135,18 +133,16 @@ func (s *Session) peek(ctx context.Context, id string) (*agentsession.Session, e
 	return s.store.Open(ctx, id)
 }
 
-// lostWork is a task of a child session that ended as lost.
-type lostWork struct{ call, tool, task, why string }
-
-// takeUpChild takes up the tasks open in child, the session of the agent
-// named name, "" for a sub-agent with none, and returns those lost. A task
-// its tool finds again goes on, on the session's list under the agent's
-// name. A session with no open task is left alone, and one that is written
-// to is let go before the return, for the agent's next message.
-func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, name string) []lostWork {
-	skip := func(err error) []lostWork {
+// takeUpChild takes up the tasks open in child, the session of an agent, and
+// gives lost those that are. Only a task of a tool served here (served) is
+// given to its tool: it cannot have survived, where another's may, and a
+// handle on one still running would follow it for nobody. Any other ends on
+// the record as not followed, so it is told once. A session with no open task
+// is left alone, and one that is written to is let go before the return, for
+// the agent's next message.
+func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, served func(string) bool, lost func(session.OpenTask, string)) {
+	skip := func(err error) {
 		s.opts.log("the session %s of an agent was not taken up: %v", child.ID(), err)
-		return nil
 	}
 	var read []session.ReadOption
 	if rec := s.Kit.Recorder(); rec != nil {
@@ -154,14 +150,16 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 	}
 	tasks, err := session.OpenTasks(child, read...)
 	if err != nil {
-		return skip(err)
+		skip(err)
+		return
 	}
 	if len(tasks) == 0 {
-		return nil
+		return
 	}
-	rec, sess, err := session.Resume(ctx, s.store, child.ID(), s.recorderOptions()...)
+	rec, _, err := session.Resume(ctx, s.store, child.ID(), s.recorderOptions()...)
 	if err != nil {
-		return skip(err)
+		skip(err)
+		return
 	}
 	if r, ok := s.store.(agentsession.Releaser); ok {
 		defer func() {
@@ -171,20 +169,14 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 		}()
 	}
 	tools := agenttool.Set(s.ag.Config().ResolveTools(ctx))
-	path := sess.Path(sess.Leaf())
-	var lost []lostWork
 	for _, t := range tasks {
 		tctx := agenttool.ContextWithRecorder(agenttool.WithCall(ctx, agenttool.Call{ID: t.CallID}), rec.RecordFunc())
-		var task agenttool.Task
-		err := fmt.Errorf("%w: the session has no tool %q", agenttool.ErrTaskLost, t.Tool)
-		if tool, ok := tools.Lookup(t.Tool); ok {
-			task, err = agenttool.ResumeTaskOf(tctx, tool, t.Started)
-		}
-		if err == nil {
-			c := recordedTaskCall(path, t.CallID, task.ID())
-			c.task = task
-			s.shared.add(extension.WithAgentName(ctx, cmp.Or(name, "sub-agent")), c.shared(t.CallID))
-			continue
+		err := fmt.Errorf("%w: not followed after a restart of dax; if it went to another program, it may still be running there", agenttool.ErrTaskLost)
+		if tool, ok := tools.Lookup(t.Tool); ok && served(t.Tool) {
+			// One found again after all is left open on the record.
+			if _, err = agenttool.ResumeTaskOf(tctx, tool, t.Started); err == nil {
+				continue
+			}
 		}
 		why := "lost"
 		if what := strings.TrimPrefix(strings.TrimPrefix(err.Error(), agenttool.ErrTaskLost.Error()), ": "); what != "" {
@@ -193,29 +185,41 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 		if err := agenttool.BackgroundEnd(tctx, t.Started.Kind, t.Started.ID, why); err != nil {
 			s.opts.log("recording that the task %s of the session %s was lost: %v", tasktools.ID(t.Started.ID), child.ID(), err)
 		}
-		// What an agent asked of its own agent went with the two of them, and
-		// the walk tells what that one left running.
-		if t.Tool != daxa2a.AgentSendTool {
-			lost = append(lost, lostWork{call: t.CallID, tool: t.Tool, task: t.Started.ID, why: why})
-		}
+		lost(t, why)
 	}
-	return lost
 }
 
-// recordAgentEnds writes, on the session of each agent that has a command
-// still running as the session closes, that the close ended it: ends says
-// which tasks do end with the session (tasksEnding), a command in this
-// process's workspace among them. The agent leaves such a command running as
-// its own task ends, and nothing records what the close then does to it, so a
-// resume would find it still open and tell the main agent it was lost.
-func (s *Session) recordAgentEnds(ends func(agentturn.KeptTask) bool) {
+// agentsRunning are the tasks of the session's list that a made agent has
+// running and that ends says end with the session.
+func (s *Session) agentsRunning(ends func(agentturn.KeptTask) bool) []sharedTask {
+	all := s.shared.visible(context.Background(), func(string) bool { return true })
+	return slices.DeleteFunc(all, func(t sharedTask) bool {
+		return t.agent == "" || t.session == "" || taskEnded(t.task) || !ends(agentturn.KeptTask{Tool: t.tool, TaskID: t.task.ID()})
+	})
+}
+
+// recordAgentEnds writes, on the session of each agent whose task of left
+// has now ended, that the close ended it: the agent leaves a command running
+// as its own task ends, and nothing else records what becomes of it, so a
+// resume would tell the main agent it was lost. It is called once the tools
+// are closed, so no end is written for what may still run, and it writes
+// none where the record has one already.
+func (s *Session) recordAgentEnds(left []sharedTask) {
 	rec := s.Kit.Recorder()
 	if rec == nil {
 		return
 	}
 	ctx := context.Background()
-	for _, t := range s.shared.visible(ctx, func(string) bool { return true }) {
-		if t.agent == "" || t.session == "" || taskEnded(t.task) || !ends(agentturn.KeptTask{Tool: t.tool, TaskID: t.task.ID()}) {
+	for _, t := range left {
+		if !taskEnded(t.task) {
+			continue
+		}
+		var open []session.OpenTask
+		child, err := s.peek(ctx, t.session)
+		if err == nil {
+			open, err = session.OpenTasks(child, rec.ReadOptions()...)
+		}
+		if err != nil || !slices.ContainsFunc(open, func(o session.OpenTask) bool { return o.Started.ID == t.task.ID() }) {
 			continue
 		}
 		on := agenttool.ContextWithRecorder(agenttool.WithCall(session.ContextWithSessionID(ctx, t.session), agenttool.Call{ID: t.call}), rec.RecordFunc())

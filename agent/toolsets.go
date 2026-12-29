@@ -194,19 +194,27 @@ func (x *inMemory) Close() error {
 	return x.err
 }
 
-// tasksEnding says which tasks of another owner end with the session: those of
-// the tools served in this process, whose server the close ends, and those an
-// extension says do (extension.Env.EndsWithSession).
-func (s *Session) tasksEnding() func(agentturn.KeptTask) bool {
+// servedHere says whether a tool is served in this process.
+func (s *Session) servedHere() func(name string) bool {
 	var served []connect.Tool
 	if x, ok := s.x.(*inMemory); ok {
 		served, _ = x.Tools(context.Background()) // read when the session opened
 	}
+	return func(name string) bool {
+		return slices.ContainsFunc(served, func(t connect.Tool) bool { return t.Name() == name })
+	}
+}
+
+// tasksEnding says which tasks of another owner end with the session: those of
+// the tools served in this process, whose server the close ends, and those an
+// extension says do (extension.Env.EndsWithSession).
+func (s *Session) tasksEnding() func(agentturn.KeptTask) bool {
+	served := s.servedHere()
 	s.closeMu.Lock()
 	of := slices.Clone(s.endsWith)
 	s.closeMu.Unlock()
 	return func(k agentturn.KeptTask) bool {
-		ends := slices.ContainsFunc(served, func(t connect.Tool) bool { return t.Name() == k.Tool })
+		ends := served(k.Tool)
 		for _, fn := range of {
 			ends = fn(k) || ends
 		}

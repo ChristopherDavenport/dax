@@ -972,7 +972,10 @@ itself given agents, or one past `max_subagent_depth`.
   running that it was cut off, and of one that waited for your approval that
   it did not run. A command that was running in the foreground, which no
   call had returned from, is not ended: the agent that ran it is told that
-  it may still be running.
+  it may still be running. Other work an agent had left open (a message to
+  another agent, an MCP server's task, a command in a box or over ssh) is
+  told to the main agent once and not stopped or followed: if it went to
+  another program, it may still be running there.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.

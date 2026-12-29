@@ -841,6 +841,8 @@ type Session struct {
 	// closing makes Close once, and closeErr is its error.
 	closing  sync.Once
 	closeErr error
+	// toolsErr is closeTools's.
+	toolsErr error
 
 	// watching is the setup of the session's MCP event subscriptions,
 	// nil for none (mcpwatch.go).
@@ -2532,6 +2534,8 @@ func (s *Session) close() error {
 	// which the agent alone writes. A task of a server's is left for a resumed
 	// session to find again, but for those that end with this one (tasksEnding).
 	ends := s.tasksEnding()
+	// What made agents have running now: its end is recorded once the tools are closed.
+	left := s.agentsRunning(ends)
 	closeTasks := func(within time.Duration) error {
 		ctx, cancel := context.WithTimeout(context.Background(), within)
 		defer cancel()
@@ -2540,7 +2544,6 @@ func (s *Session) close() error {
 	}
 	var late error
 	if s.ag != nil {
-		s.recordAgentEnds(ends)
 		if late = closeTasks(closeTasksTimeout); late != nil {
 			s.opts.log("the session's tasks did not end: %v", late)
 		}
@@ -2583,6 +2586,10 @@ func (s *Session) close() error {
 		delete(s.forwards, port)
 	}
 	s.fwdMu.Unlock()
+	// While the record is open. A tool that did not end what it ran leaves it open there.
+	if len(left) > 0 && s.closeTools() == nil {
+		s.recordAgentEnds(left)
+	}
 	err := s.Kit.Close()
 	if s.set != nil {
 		s.set.ReleaseAll()
@@ -2600,12 +2607,14 @@ func (s *Session) close() error {
 	return err
 }
 
-// closeTools closes the executor of the extensions' tools, once.
-func (s *Session) closeTools() {
+// closeTools closes the executor of the extensions' tools, once, and says
+// how that close went.
+func (s *Session) closeTools() error {
 	if s.x != nil {
-		s.x.Close()
+		s.toolsErr = s.x.Close()
 		s.x = nil
 	}
+	return s.toolsErr
 }
 
 // closeHost closes the workspace on this machine the session's servers
