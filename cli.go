@@ -26,6 +26,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
@@ -157,8 +158,8 @@ func newServeCmd(p program) *cobra.Command {
 				return err
 			}
 			if cmd.Flags().Changed("a2a-url") {
-				if _, err := checkA2AURL(sv.a2aURL); err != nil {
-					return err
+				if err := fronta2a.CheckURL(sv.a2aURL); err != nil {
+					return fmt.Errorf("--a2a-url: %w", err)
 				}
 			}
 			flags, err := landFlags(cmd.Flags(), shared)

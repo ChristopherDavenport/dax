@@ -114,10 +114,14 @@ two serves never share them. Closing stops taking A2A work first, then
 ends and waits for the runs, then refuses every write to the directory
 before it lets go of the lock. front/a2a saves a transcript when a task
 is over, so a run cut by a kill is on the session's record alone. The
-store marks a conversation while it is at work (`working/`), and the next
-serve reads those left marked once, as it starts (`takeCuts`). A run a
-person had going in such a session, or a session they hold, is left alone.
-a2a-go's tasks are not kept. The
+store marks a task while it is at work (`working/`), and as the next serve
+starts, `session/a2arecord`'s `Recover` puts what the record has of such a
+turn back into the conversation. A session that holds a run of anyone else's,
+or one a person has open, is left alone. The tasks are kept there too, so a
+caller can read, answer and cancel its task after a restart; one that was
+under way is then failed. All of it is front/a2a's `FileStore` and `Server`
+and that `Recover`; dax says where the directory is, who may call and which
+session records a conversation. The
 conversations and the served session act in one workspace at the same
 time, as parallel sub-agents do.
 
@@ -143,10 +147,7 @@ Where dax does not keep to this yet, and what each needs:
   so the offering names the set whose tools it runs. `--workspace
   ssh://` takes the same executor path (`agent.SSHWorkspace`): it needs no
   dax installed there. A server over ssh keeps the default read ceiling.
-- Agents, of `dax serve --a2a`: a2a-go's task store is in
-  memory, so a task waiting for input does not survive a restart, though
-  its conversation does, and after one the caller cannot cancel that
-  task; front/a2a writes a conversation's transcript, its escalated
+- Agents, of `dax serve --a2a`: front/a2a writes a conversation's transcript, its escalated
   calls and the task it waits on in three calls, each replacing the one
   record whole, so a crash between them leaves the record a step behind,
   not torn; and a conversation runs under the model and reasoning serve
@@ -165,7 +166,7 @@ Where dax does not keep to this yet, and what each needs:
 | Judging the calls beside the policy | `agentmonitor`: what a judge is shown of a session, the two judges, the runner that judges in the background under a cap, their record | dax-shadow: which calls it is told of (`ext/shadow/gate.go`, from the verdict alone: `Verdict.AllowedBy`, never a second decision), the live sessions, the judges' store beside the sessions', the models (`Env.UnmeteredModel`, past the session's limits, which the judges must not reach for it, counted under the extension's name in `agent.Info.Beside`); `dax sessions gc sweep` prunes the store of sessions that are gone; `shadow.go`, `dax sessions shadow`. No verdict of a judge reaches the engine, the agent or the judged session's record |
 | Reaching an agent | `a2a-mcp`: an MCP server over A2A agents, its card and client (`connect`), following tasks and finding them again, what a model reads | dax-a2a: a server and client of its own for each loop, in memory (`Env.ConnectMCP`); `agents`, `agent_send`, `agent_read`, `agent_cancel` passed to it; the claim by a configured agent's name, files read from paths, the person's answer to an approval (`Options.Approve`), events to the inbox of the call whose task they are of |
 | A made agent | `agentturn/front/a2a`, joined in memory to `a2a-mcp` | dax-a2a: `agent_create`, `agent_close`; what it is and has from `ext/agents` (`agents.Options.Define`, one `agentkit.Definition`), one kit for all its conversations (`Env.NewAgent`), each recorded as subsessions |
-| The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
+| The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the A2A token, a session per conversation, where the conversations are kept; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
 | Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/entry.go`: `agent.Workspace`, how a box, a directory over ssh or an executor is reached and what dax knows of it, and `agent.OpenWorkspace`, the one function that opens them (trust, saved grants and lists still tell an ssh directory by its recorded ref, and only the prompt's `Workspaces:` section goes by how dax reached it), with, for every session, the local directory's included, what dax itself knows of its workspace (made by dax, reached over a connection, this machine's directory), which the rest of the package asks in place of looking for an executor, and the opening of the workspace and its tools; `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/ssh.go`: what is the ssh entry's own and the identity of a directory there; `agent/toolsets.go`: the extensions' tool sets, served in this process over MCP in memory (`inProcess`) or served by `dax workspace-mcp serve` and `dax execute` (`workspacemcp.go`, `execute.go`, `ServedSets`) |

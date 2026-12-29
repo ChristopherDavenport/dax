@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -69,11 +68,10 @@ func serveA2A(t *testing.T, rig *tuiRig, escalate bool, dir string) *a2aServed {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	url := "http://" + srv.Listener.Addr().String()
-	stop, cancel := context.WithCancel(context.Background())
-	peers, err := newA2APeers(rig.sess, a2aOptions{
+	peers, err := newA2APeers(t.Context(), rig.sess, a2aOptions{
 		version: "test", dir: dir,
 		tokens:   map[string]string{aliceToken: "alice", bobToken: "bob"},
-		escalate: escalate, stop: stop,
+		escalate: escalate,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +83,6 @@ func serveA2A(t *testing.T, rig *tuiRig, escalate bool, dir string) *a2aServed {
 	var once sync.Once
 	s := &a2aServed{t: t, rig: rig, url: url, dir: dir, peers: peers, close: func() {
 		once.Do(func() {
-			cancel()
 			peers.close(5 * time.Second)
 			closeStore()
 			srv.Close()
@@ -194,7 +191,7 @@ func artifactText(task *a2a.Task) string {
 // the store holds it now.
 func (s *a2aServed) session(contextID string) *agentsession.Session {
 	s.t.Helper()
-	id, err := s.peers.store.sessionOf(contextID)
+	id, err := s.peers.store.Session(contextID)
 	if err != nil || id == "" {
 		s.t.Fatalf("no session records %s: %v", contextID, err)
 	}
@@ -303,7 +300,7 @@ func TestA2ANeedsAToken(t *testing.T) {
 			t.Errorf("%s: GET the card = %d, %q, Access-Control-Allow-Origin %q; want 401 and nothing of it", tc.name, code, body, h.Get("Access-Control-Allow-Origin"))
 		}
 	}
-	if id, err := s.peers.store.sessionOf("c1"); err != nil || id != "" {
+	if id, err := s.peers.store.Session("c1"); err != nil || id != "" {
 		t.Errorf("a refused message started session %q (%v)", id, err)
 	}
 
@@ -418,33 +415,6 @@ func TestTheCardNamesWhereServeIsReached(t *testing.T) {
 	}
 }
 
-// --a2a-url is https, or http to loopback, with a host and nothing a
-// URL could hide in.
-func TestTheA2AURLIsChecked(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		url string
-		ok  bool
-	}{
-		{"https://agent.example", true},
-		{"https://agent.example:8443/dax/", true},
-		{"http://127.0.0.1:7878", true},
-		{"http://localhost:7878", true},
-		{"http://[::1]:7878", true},
-		{"http://agent.example", false},
-		{"ftp://agent.example", false},
-		{"https://", false},
-		{"agent.example", false},
-		{"https://user:pw@agent.example", false},
-		{"https://agent.example/?q=1", false},
-		{"https://agent.example/#x", false},
-	} {
-		if _, err := checkA2AURL(tc.url); (err == nil) != tc.ok {
-			t.Errorf("checkA2AURL(%q) = %v, want ok %v", tc.url, err, tc.ok)
-		}
-	}
-}
-
 // tunnel forwards a port of its own to addr byte for byte, as ssh -L
 // does, and returns its address.
 func tunnel(t *testing.T, addr string) string {
@@ -507,6 +477,12 @@ func TestAnA2AConversationIsItsCreatorsAcrossARestart(t *testing.T) {
 	s.close()
 	again := serveA2A(t, rig, false, dir)
 	refusedToBob(again, "after the restart")
+	if got, err := again.client(aliceToken).GetTask(t.Context(), &a2a.TaskQueryParams{ID: task.ID}); err != nil || got.Status.State != a2a.TaskStateCompleted || artifactText(got) != artifactText(task) {
+		t.Errorf("alice's task after the restart: %+v, %v; want it as it was", got, err)
+	}
+	if _, err := again.client(bobToken).GetTask(t.Context(), &a2a.TaskQueryParams{ID: task.ID}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Errorf("bob read alice's task after the restart: %v", err)
+	}
 	if _, err := send(t, again.client(aliceToken), say("c1", "back again")); err != nil {
 		t.Fatalf("alice's conversation after the restart: %v", err)
 	}
@@ -1039,11 +1015,11 @@ func TestTheConversationsDirectoryIsOneServes(t *testing.T) {
 	t.Parallel()
 	rig := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
 	dir := t.TempDir()
-	first, err := newA2APeers(rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}, stop: t.Context()})
+	first, err := newA2APeers(t.Context(), rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newA2APeers(rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}, stop: t.Context()}); err == nil || !strings.Contains(err.Error(), "another dax serve --a2a keeps its conversations in "+dir) {
+	if _, err := newA2APeers(t.Context(), rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}}); err == nil || !strings.Contains(err.Error(), "another dax serve --a2a keeps its conversations in "+dir) {
 		t.Errorf("a second serve on the directory: %v, want refused", err)
 	}
 	left := filepath.Join(dir, "conversations", ".tmp-123")
@@ -1051,7 +1027,7 @@ func TestTheConversationsDirectoryIsOneServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.close(time.Second)
-	again, err := newA2APeers(rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}, stop: t.Context()})
+	again, err := newA2APeers(t.Context(), rig.sess, a2aOptions{dir: dir, tokens: map[string]string{aliceToken: "alice"}})
 	if err != nil {
 		t.Fatalf("after the first let go: %v", err)
 	}
@@ -1112,19 +1088,6 @@ func TestServeRefusesAnA2ATokenThatIsServes(t *testing.T) {
 	}
 }
 
-// Only a lock another holds is another dax serve's: any other error,
-// as a file system without locks gives, is said as itself.
-func TestALockErrorIsSaidAsItIs(t *testing.T) {
-	t.Parallel()
-	if err := lockError("/d", lockResult(syscall.EWOULDBLOCK)); !strings.Contains(err.Error(), "another dax serve --a2a keeps its conversations in /d") {
-		t.Errorf("a held lock: %v", err)
-	}
-	err := lockError("/d", lockResult(syscall.ENOLCK))
-	if strings.Contains(err.Error(), "another dax serve") || !errors.Is(err, syscall.ENOLCK) {
-		t.Errorf("no locks available: %v, want the system's error", err)
-	}
-}
-
 // Closing stops A2A work first, then ends and waits for the runs going,
 // then lets go of the directory: a request after it is refused, nothing
 // is written to the directory after it, and another serve may take it.
@@ -1158,43 +1121,17 @@ func TestClosingStopsA2AWorkBeforeLettingGo(t *testing.T) {
 	if code, _, _ := get(t, http.DefaultClient, s.url+a2asrv.WellKnownAgentCardPath, aliceToken, nil); code != http.StatusServiceUnavailable {
 		t.Errorf("the card after close = %d, want 503", code)
 	}
-	if err := s.peers.store.Save(t.Context(), "c1", nil); !errors.Is(err, errStoreClosed) {
+	if err := s.peers.store.Save(t.Context(), "c1", nil); !errors.Is(err, fronta2a.ErrStoreClosed) {
 		t.Errorf("a write after close: %v, want refused", err)
 	}
-	if _, err := s.peers.store.Claim(t.Context(), "context:late", "alice"); !errors.Is(err, errStoreClosed) {
+	if _, err := s.peers.store.Claim(t.Context(), "context:late", "alice"); !errors.Is(err, fronta2a.ErrStoreClosed) {
 		t.Errorf("a claim after close: %v, want refused", err)
 	}
 	next, err := openA2AStore(s.dir)
 	if err != nil {
 		t.Fatalf("another serve after close: %v", err)
 	}
-	next.close()
-}
-
-// A call the policy asked about with no rewrite is kept as it was, and
-// read back so: "Args": null is no rewrite, not arguments of null.
-func TestAnEscalatedCallReadsBackAsKept(t *testing.T) {
-	t.Parallel()
-	store, err := openA2AStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.close()
-	call := &openresponses.FunctionCall{CallID: "call-1", Name: "bash", Arguments: `{"command":"touch PEER"}`}
-	kept := []fronta2a.Escalated{
-		{Task: "t1", Call: call, Decision: &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "asks"}},
-		{Task: "t1", Call: call, Decision: &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "rewrites", Args: json.RawMessage(`{"command":"x"}`)}},
-	}
-	if err := store.SaveEscalated(t.Context(), "c1", kept); err != nil {
-		t.Fatal(err)
-	}
-	got, err := store.LoadEscalated(t.Context(), "c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].Decision.Args != nil || string(got[1].Decision.Args) != `{"command":"x"}` || got[0].Call.Arguments != call.Arguments {
-		t.Errorf("read back %+v %+v", got[0].Decision, got[1].Decision)
-	}
+	next.Close()
 }
 
 // Under dax serve the served session's questions wait for whoever
@@ -1309,13 +1246,23 @@ func TestAnEscalatedQuestionGoesToTheCaller(t *testing.T) {
 	}
 }
 
-// A restart forgets the task a call was put to its caller in, so a yes sent
-// after it runs nothing: neither under the old rules nor past a deny added
-// meanwhile.
-func TestAnApprovalAfterARestartRunsNothing(t *testing.T) {
+// A call that waits on its caller through a restart is still the caller's to
+// approve, in its task and no other, and is held to the rules of that moment: it
+// runs once under the same ones, and not past a deny added meanwhile, nor once
+// dax serve no longer puts calls to its callers.
+func TestAnApprovalAfterARestart(t *testing.T) {
 	t.Parallel()
-	for name, rules := range map[string]policy.Rules{"the same rules": {}, "a deny added": {Deny: []string{"write"}}} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rules    policy.Rules
+		escalate bool
+		runs     bool
+	}{
+		{"the same rules", policy.Rules{}, true, true},
+		{"a deny added", policy.Rules{Deny: []string{"write"}}, true, false},
+		{"no longer the caller's to approve", policy.Rules{}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			s := startA2A(t, &steps{parent: [][2]string{{"write", `{"path":"PEER","content":"x"}`}}}, policy.Rules{}, true)
 			task, err := send(t, s.client(aliceToken), say("c1", "make it"))
 			if err != nil {
@@ -1329,19 +1276,25 @@ func TestAnApprovalAfterARestartRunsNothing(t *testing.T) {
 			s.close()
 			s.rig.sess.Close()
 
-			next := startRig(t, &steps{}, rules, func(o *agent.Options) { o.Root, o.Dir = s.rig.o.Root, s.rig.dir }, nil, false)
-			alice := serveA2A(t, next, true, s.dir).client(aliceToken)
-			if _, err := send(t, alice, a2a.NewMessageForTask(a2a.MessageRoleUser, task, yes)); !errors.Is(err, a2a.ErrTaskNotFound) {
-				t.Errorf("an approval in the old task = %v, want not found", err)
+			next := startRig(t, &steps{}, tc.rules, func(o *agent.Options) { o.Root, o.Dir = s.rig.o.Root, s.rig.dir }, nil, false)
+			alice := serveA2A(t, next, tc.escalate, s.dir).client(aliceToken)
+			made := filepath.Join(s.rig.dir, "PEER")
+			ran := func() bool { _, err := os.Stat(made); return err == nil }
+			if tc.escalate {
+				msg := a2a.NewMessage(a2a.MessageRoleUser, yes)
+				msg.ContextID = "c1"
+				if other, err := send(t, alice, msg); err != nil || other.Status.State != a2a.TaskStateInputRequired || ran() {
+					t.Errorf("an approval in a new task: %+v, %v, ran %v; want it refused as input-required", other, err, ran())
+				}
 			}
-			msg := a2a.NewMessage(a2a.MessageRoleUser, yes)
-			msg.ContextID = "c1"
-			done, err := send(t, alice, msg)
-			if err != nil || done.Status.State != a2a.TaskStateInputRequired {
-				t.Errorf("an approval in a new task: %+v, %v; want it refused as input-required", done, err)
+			answer := a2a.NewMessageForTask(a2a.MessageRoleUser, task, yes)
+			done, err := send(t, alice, answer)
+			if ran() != tc.runs || tc.escalate && (err != nil || done.Status.State != a2a.TaskStateCompleted) {
+				t.Fatalf("the approval in its task: %+v, %v, ran %v; want ran %v", done, err, ran(), tc.runs)
 			}
-			if _, err := os.Stat(filepath.Join(s.rig.dir, "PEER")); err == nil {
-				t.Error("the call ran")
+			_ = os.Remove(made)
+			if again, err := send(t, alice, a2a.NewMessageForTask(a2a.MessageRoleUser, task, yes)); ran() {
+				t.Errorf("a second approval ran the call: %+v, %v", again, err)
 			}
 		})
 	}

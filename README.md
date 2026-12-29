@@ -3734,9 +3734,11 @@ dax serve --a2a --listen 127.0.0.1:7878
   serve stops it refuses new A2A requests (503) before it ends the
   conversations' runs. A conversation whose run was cut by a kill or a
   crash goes on from what its session recorded, with a call that was
-  running then marked as cut off. The tasks themselves are not kept:
-  after a restart a task's ID is unknown, and the caller goes on with a
-  new message in the same context.
+  running then marked as cut off. The tasks are kept there too: after a
+  restart the caller can read a task, answer one that waits on it, under
+  the rules of that moment, and cancel it. One that was under way when
+  dax stopped is failed, and the caller goes on with a new message in the
+  same context.
 - **The same agent, the same workspace.** A conversation runs under the
   served session's extensions, rules and MCP servers as they are: an
   MCP server added or removed in an attached view is added or removed
