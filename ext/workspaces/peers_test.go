@@ -135,7 +135,7 @@ func TestClosingAWorkspaceAWatchingPeerIsIn(t *testing.T) {
 		}
 	}
 	order(`workspace_create {"name":"w"}`, "Workspace w is made")
-	order(`agent_create {"name":"p","description":"watches","instructions":"PEER-MARKER","workspace":"w","events":["ci/deploy"]}`, "Created the agent p")
+	order(`agent_create {"name":"p","description":"watches","instructions":"PEER-MARKER","workspace":"w","events":["ci/deploy"]}`, "Made the agent p")
 	// The peer answers, which arrives as an event, and its task stays open:
 	// it is watching.
 	order(`agent_send {"agent":"p","input":"watch"}`, `"name":"a2a.artifact"`)

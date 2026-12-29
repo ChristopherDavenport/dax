@@ -222,17 +222,17 @@ func withPaths(schema json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(to)
 }
 
-// withFiles is args, a call of agent_send to the agent e, with the files it
+// withFiles is args, a call of agent_send, with the files it
 // names read, for the server alone: the call's record, and what is asked about
-// it, hold the paths. None is read for an agent there is none of, nil.
-func (c *peerSet) withFiles(ctx context.Context, e *entry, args json.RawMessage) (json.RawMessage, error) {
+// it, hold the paths. None is read for an agent there is not.
+func (c *peerSet) withFiles(ctx context.Context, there bool, args json.RawMessage) (json.RawMessage, error) {
 	named, err := namedFiles(args)
 	var m map[string]json.RawMessage
 	if err != nil || json.Unmarshal(args, &m) != nil || m[filesField] == nil {
 		return args, err
 	}
 	delete(m, filesField)
-	if e != nil && len(named) > 0 {
+	if there && len(named) > 0 {
 		files, err := c.readFiles(ctx, named)
 		if err != nil {
 			return nil, err

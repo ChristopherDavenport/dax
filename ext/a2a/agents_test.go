@@ -458,7 +458,7 @@ func TestAnAgentThatCouldNotBeConnectedIsNamedWithWhy(t *testing.T) {
 	const why = `the agent gone is configured, and could not be connected when the session started: it could not be reached, or its description could not be read`
 	for i, want := range []string{
 		why, why, why,
-		"the agent painter is one the user configured",
+		"the agent painter was configured: only one you made can be closed",
 	} {
 		if !strings.Contains(got[i], want) {
 			t.Errorf("output %d = %q, want %q in it", i, got[i], want)

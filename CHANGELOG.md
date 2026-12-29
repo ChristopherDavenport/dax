@@ -46,6 +46,9 @@ versions may break flags and the config file.
 - Fixed: `dax serve --a2a` lost a message a caller had sent into a working task when it was stopped before the agent read it. The conversation's next run reads it now. One sent into a task that its caller then cancels, or that fails first, goes with the task.
 - Changed: the public API of `agent`: `PeerRecord` gains `Withdraw`, which takes back what an agent was sent and has not read.
 - Fixed: what `background` left running when dax was killed ran on for ever, and the resumed session said only that the task was lost. As you resume the session, a command it left is ended, and the model is told what was done. One whose program clears its environment (postgres, nginx, sshd) is left, and the model is told that too. A command is not ended while the dax that started it still runs.
+- Changed: `agent_create`, `agent_close` and the list of the agents dax made are a2a-mcp's, as the other agent tools were, so another program that speaks MCP can have them without dax. What they take and what your rules decide are as before; the words of their results are a2a-mcp's.
+- Changed: of two `agent_create` calls of one name, or for the last place, at once, the one that came first makes its agent and the other is refused. It was the first that failed when it took longer.
+- Changed: an agent's call of a tool of a workspace that is closed is refused, and the model reads that the workspace is closed. You were asked about it first.
 
 ## v0.0.119 - 2026-12-29
 

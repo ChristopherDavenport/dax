@@ -24,7 +24,7 @@ func TestTellGiven(t *testing.T) {
 	h := &hub{}
 	on := func(loop, name, id string, kept bool) *mirror {
 		m := &mirror{loop: loop, agent: name, task: namedTask{id: id}, kept: kept}
-		h.track(m, false)
+		h.track(m)
 		return m
 	}
 	on("a", "scout", "scout/1/x", false)
@@ -54,7 +54,7 @@ func TestTellGiven(t *testing.T) {
 			t.Errorf("said %q, want %q", got, want)
 		}
 	}
-	h.track(&mirror{loop: "c", agent: "painter", task: refusing{}, kept: true}, false)
+	h.track(&mirror{loop: "c", agent: "painter", task: refusing{}, kept: true})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	h.cancelUnder(ctx, "c")
@@ -84,7 +84,7 @@ func TestTheCloseCancelsATaskTheMainAgentNeverHad(t *testing.T) {
 	records := 0
 	rec := agenttool.ContextWithRecorder(t.Context(), func(context.Context, *agenttool.Record) error { records++; return nil })
 	task := stopped{done: make(chan struct{})}
-	h.track(&mirror{agent: "painter", task: task, rec: rec}, false)
+	h.track(&mirror{agent: "painter", task: task, rec: rec})
 	h.close()
 	select {
 	case <-task.done:

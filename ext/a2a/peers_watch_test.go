@@ -228,7 +228,7 @@ func endWatch(t *testing.T, sess *agent.Session, name string) {
 	}
 	beginMain(t, sess, "task_cancel", `{"id":"`+ids[0]+`"}`)
 	eventually(t, "the agent idle", func() bool {
-		return strings.Contains(beginMain(t, sess, daxa2a.AgentsTool, `{}`), name+": idle")
+		return strings.Contains(beginMain(t, sess, daxa2a.AgentsTool, `{}`), "you made it; idle")
 	})
 }
 
@@ -525,7 +525,7 @@ func TestEventsInTheSchema(t *testing.T) {
 			if strings.Contains(params, "ci/deploy") || events && !strings.Contains(params, "by name as the agents tool lists them") {
 				t.Errorf("the schema = %s", params)
 			}
-			want := map[bool]string{true: "It will watch ci/deploy", false: "you hold no event type"}[events]
+			want := map[bool]string{true: "It will watch ci/deploy", false: `there is no argument "events"`}[events]
 			if out := cameOf(sess); len(out) != 1 || !strings.Contains(out[0], want) {
 				t.Fatalf("the create answered %q, want %q", out, want)
 			}

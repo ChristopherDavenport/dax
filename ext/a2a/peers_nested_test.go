@@ -397,7 +397,7 @@ func TestACreatedPeerMayBeGivenThePeerToolsAndNotWhatActsOnThePersonsSession(t *
 		t.Fatalf("outputs %q", out)
 	}
 	for i, g := range grants {
-		if refused := strings.Contains(out[i], "cannot be given to an agent you make"); refused == g.given || g.given != strings.Contains(out[i], "Created the agent") {
+		if refused := strings.Contains(out[i], "cannot be given to an agent you make"); refused == g.given || g.given != strings.Contains(out[i], "Made the agent") {
 			t.Errorf("%s: given = %v, want %v: %q", g.tool, !refused, g.given, out[i])
 		}
 	}
@@ -421,7 +421,7 @@ func TestAPeerHandsOnOnlyWhatItHoldsAndTheDefaultHoldsNoPeerTool(t *testing.T) {
 	if len(out) != 5 || len(got) != 3 {
 		t.Fatalf("outputs %q; A's %q", out, got)
 	}
-	for i, want := range []string{"read is not one of your tools", "Created the agent cee", "you hold none of the default tools, so name the tools"} {
+	for i, want := range []string{"read is not one of your tools", "Made the agent cee", "you hold none of the default tools, so name the tools"} {
 		if !strings.Contains(got[i], want) {
 			t.Errorf("A's creation %d = %q, want %q", i, got[i], want)
 		}

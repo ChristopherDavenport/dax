@@ -95,7 +95,7 @@ func TestAPeerAsksAPeerItWasGiven(t *testing.T) {
 	if len(read) != 3 {
 		t.Fatalf("the worker read %q", read)
 	}
-	has(t, "the worker's list", read[0], "rev: yours, given to you")
+	has(t, "the worker's list", read[0], "rev was given to you")
 	has(t, "the worker's message", read[1], "R read from worker.")
 	at := contextOf(t, read[1])
 	has(t, "the worker's list after its message", read[2], `agent "rev"`, at)
@@ -191,7 +191,7 @@ func TestAnInstanceHasTheOriginalsGrantAndTheHolderCannotChangeIt(t *testing.T) 
 		t.Fatalf("the worker read %q", read)
 	}
 	for i, want := range []string{
-		"the name rev is an agent you were given", "the agent rev was given to you and is not yours to close: it ends when you do",
+		"an agent named rev exists; send to it with agent_send, or choose another name", "the agent rev was given to you and is not yours to close: it ends when you do",
 		"you were given rev, and hand on only an agent you made", "R says:",
 	} {
 		has(t, "the worker's call", read[i], want)
@@ -223,7 +223,7 @@ func TestPeersThatCannotBeHandedOn(t *testing.T) {
 		want  string
 	}{
 		{"one never created", []string{"nobody"}, `"nobody" is not an agent you reach`},
-		{"the new one itself", []string{"worker"}, "worker is the agent you are creating"},
+		{"the new one itself", []string{"worker"}, `"worker" is not an agent you reach`},
 		{"a configured one not connected", []string{"staging"}, "agents: the agent staging is configured, and could not be connected"},
 		{"one that was given agents", []string{"holder"}, "holder was itself given agents"},
 		{"one of two", []string{"rev", "nobody"}, `"nobody" is not an agent you reach`},
@@ -297,7 +297,7 @@ func TestACreatorThatCannotSendGivesNoPeers(t *testing.T) {
 	if len(read) != 3 {
 		t.Fatalf("ay read %q", read)
 	}
-	has(t, "the first create", read[0], "Created the agent rev")
+	has(t, "the first create", read[0], "Made the agent rev")
 	has(t, "the second", read[1], "agents: you cannot send to agents yourself, so you cannot give any")
 	has(t, "the list", read[2], `agent "rev"`)
 	lacks(t, "the list", read[2], "worker")
@@ -356,7 +356,7 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 	// ay watches, so the message's task stays open.
 	begun(t, s)
 	waitUntil(t, "the definition to be written", func() bool { return len(model.of("A").everRead) == 3 })
-	has(t, "ay's creates", everRead(model, "A"), "Created the agent rev", "Created the agent worker")
+	has(t, "ay's creates", everRead(model, "A"), "Made the agent rev", "Made the agent worker")
 	waitUntil(t, "ay's report", func() bool { return model.told("main", `[Event from the agent "ay"`, "A says:") })
 	id := s.ID()
 	if err := s.Close(); err != nil {
@@ -396,7 +396,7 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 	lacks(t, "what the holder read", answer, "deeper", "is not watching", "woken by")
 	// The instance watches nothing: its message has ended, where the holder's and
 	// ay's stay open with their watches.
-	has(t, "the holder's list", answer, "rev: idle")
+	has(t, "the holder's list", answer, "you made it; idle")
 }
 
 // A question about an agent_create names the agents it hands on.
@@ -423,7 +423,7 @@ func TestAPeerWithACopyOfItsOwnIsNotHandedOn(t *testing.T) {
 	}
 	model.then(map[string][][2]string{"main": {given("worker", "W", []string{"old"})}})
 	out := answered(t, reopened(t, s, o, model), agent.Rules{})
-	has(t, "the refusal", strings.Join(out, "\n"), "agents: the agent old is not run: it worked in a copy of the session's place, which is not opened again")
+	has(t, "the refusal", strings.Join(out, "\n"), "agents: old is not run: it worked in a copy of the session's place, which is not opened again")
 }
 
 // Closing the original leaves the instance, which ends with its holder.
@@ -479,7 +479,7 @@ func TestAResumedHolder(t *testing.T) {
 			answered(t, reopened(t, s, o, model), agent.Rules{})
 			read := everRead(model, "W")
 			if len(tc.kept) == 0 {
-				has(t, "the holder", read, "the agent rev is not run: it no longer has any tool it was given", "not run, and a message to it is refused")
+				has(t, "the holder", read, "the agent rev could not be made again: it no longer has any tool it was given", "not run, and a message to it is refused")
 				if n := model.of("R").requests - asked; n != 0 {
 					t.Errorf("the instance ran %d times", n)
 				}

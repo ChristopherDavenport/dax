@@ -137,9 +137,9 @@ func TestThePeerToolsDrawWhatTheRecordHolds(t *testing.T) {
 				"agent \"painter\"; task \"t-1\" canceled; context \"c1\"\nThe agent took the cancel; the state is what it says."),
 			head: "painter task t-1", body: []string{"The agent took the cancel; the state is what it says."}},
 		{name: "agents",
-			call: ended(agentListTool, `{}`, "agent \"painter\"\n  | Paints: walls.\nagent \"scout\"\n  | looks\n\nscout: idle; no context yet\n\nold: created, in this session\n  works\n\nEvent types you may give an agent: ci/deploy"),
+			call: ended(agentListTool, `{}`, "agent \"painter\"\n  | Paints: walls.\nagent \"scout\", for \"looks: \\\"all\\\"\": you made it; idle; no context yet\n  | looks\nagent \"old\", for \"works\": you made it; not started; a message to it does that\n\nEvent types you may give an agent: ci/deploy"),
 			head: "3 agents",
-			body: []string{"agent painter", "  | Paints: walls.", "agent scout", "  | looks", "", "scout: idle; no context yet", "", "old: created, in this session", "… 3 more lines (ctrl+o)"}},
+			body: []string{"agent painter", "  | Paints: walls.", "agent scout: you made it; idle; no context yet", "  | looks", "agent old: you made it; not started; a message to it does that", "", "Event types you may give an agent: ci/deploy"}},
 		{name: "agents with one", call: ended(agentListTool, `{}`, "agent \"painter\"\n  | Paints."), head: "1 agent", body: []string{"agent painter", "  | Paints."}},
 		{name: "agents with none", call: ended(agentListTool, `{}`, "There are no agents."), head: "(declined)", body: []string{"There are no agents."}},
 	} {

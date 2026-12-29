@@ -67,14 +67,13 @@ func TestACreatedPeerIsNotRunWithSubagentsOff(t *testing.T) {
 			// The listing is the same before and after it was sent to.
 			for i := range 2 {
 				listed := beginMain(t, resumed, daxa2a.AgentsTool, `{}`)
-				if !strings.Contains(listed, "reviewer: created, in this session") ||
-					!strings.Contains(listed, "not run, and a message to it is refused: "+tc.why) ||
-					strings.Contains(listed, "a message to it builds it") || strings.Contains(listed, "agent_create") ||
+				if !strings.Contains(listed, `agent "reviewer"`) ||
+					!strings.Contains(listed, "reviewer is not run, and a message to it is refused: "+tc.why) || strings.Contains(listed, "agent_create") ||
 					!strings.Contains(listed, `agent "staging"`) {
 					t.Errorf("list %d = %q, want the reviewer listed as not run beside the configured agent", i, listed)
 				}
 				for _, more := range []string{"", `,"context":"` + contextOf(t, one) + `"`} {
-					if out := beginMain(t, resumed, daxa2a.AgentSendTool, agentCall("reviewer", "two", more)); !strings.Contains(out, "the agent reviewer is not run: "+tc.why) {
+					if out := beginMain(t, resumed, daxa2a.AgentSendTool, agentCall("reviewer", "two", more)); !strings.Contains(out, "the agent reviewer could not be made again: "+tc.why) {
 						t.Errorf("a message to the recorded peer = %q", out)
 					}
 				}

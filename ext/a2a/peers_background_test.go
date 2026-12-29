@@ -62,9 +62,9 @@ func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 		t.Errorf("asked %q, want the one question about the model no rule allows", asked)
 	}
 	for i, want := range []string{
-		"description: say in a line what the agent is for",
-		"description: one line; put the rest in instructions",
-		"description: 201 bytes, at most 200",
+		"description is empty: say in a line what the agent is for",
+		"description: want one line of at most 200 bytes",
+		"description: want one line of at most 200 bytes",
 		"instructions: 32769 bytes, at most 32768",
 		`argument "Model" is "model" in another case`,
 		"the user denied this call",

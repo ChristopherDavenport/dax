@@ -170,8 +170,8 @@ func newHandSession(t *testing.T, model *handOrders, edit ...func(*handSession))
 	}
 	t.Cleanup(func() { h.s.Close() })
 	h.want(`workspace_create {"name":"w"}`, "Workspace w is made")
-	h.want(`agent_create {"name":"rev","description":"reviews","instructions":"INSIDE-MARKER","workspace":"w"}`, "Created the agent rev")
-	h.want(`agent_create {"name":"holder","description":"holds","instructions":"HOLDER-MARKER","agents":["rev"]}`, "Created the agent holder")
+	h.want(`agent_create {"name":"rev","description":"reviews","instructions":"INSIDE-MARKER","workspace":"w"}`, "Made the agent rev")
+	h.want(`agent_create {"name":"holder","description":"holds","instructions":"HOLDER-MARKER","agents":["rev"]}`, "Made the agent holder")
 	return h
 }
 
@@ -283,7 +283,7 @@ func handedOn(t *testing.T, edit ...func(*handSession)) {
 	if h.s, err = agent.Resume(t.Context(), h.opts(), id); err != nil {
 		t.Fatal(err)
 	}
-	h.want(more("once more"), "the agent rev is not run: it no longer has its workspace w")
+	h.want(more("once more"), "the agent rev could not be made again: it no longer has its workspace w")
 }
 
 // A workspace an instance is at work in is not closed under it.
@@ -313,7 +313,7 @@ func TestAGivenPeerThatCouldNotBeBuiltIsTriedAgain(t *testing.T) {
 	h := newHandSession(t, &handOrders{})
 	h.want(`workspace_close {"name":"w"}`, "Workspace w is closed")
 	for _, input := range []string{"one", "two"} {
-		h.want(`agent_send {"agent":"holder","input":"`+input+`"}`, "the agent rev could not be built: no workspace")
+		h.want(`agent_send {"agent":"holder","input":"`+input+`"}`, "the agent rev could not be made again: no workspace")
 	}
 	h.logMu.Lock()
 	defer h.logMu.Unlock()

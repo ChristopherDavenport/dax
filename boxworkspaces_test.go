@@ -591,7 +591,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	}
 	r.model.child = [][2]string{bashCall("w", "touch peer-came-back && ls")}
 	r.run(t, send)
-	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "mcp__w__bash call could not be evaluated: no tool of that name is known") {
+	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "mcp__w__bash did not run: its workspace is closed") {
 		t.Errorf("after the close the peer's call answered %q", saw)
 	}
 }
@@ -659,11 +659,11 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 		if got := strings.Join(r.run(t, again), "\n"); !strings.Contains(got, why) {
 			t.Errorf("a send %s: %q", when, got)
 		}
-		if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, why) || strings.Contains(got, "in the workspace w") {
+		if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, why) {
 			t.Errorf("peers %s: %q", when, got)
 		}
 	}
-	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, "in the workspace w") {
+	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, "; workspace w") {
 		t.Errorf("peers while it is open: %q", got)
 	}
 	r.run(t, [2]string{"workspace_close", `{"name":"w"}`})
@@ -713,7 +713,7 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 		}
 	}
 	out := r.run(t, [2]string{"agent_close", `{"name":"q"}`}, create)
-	says(t, "its name", strings.Join(out, "\n"), "Closed the agent q.", "Created the agent q")
+	says(t, "its name", strings.Join(out, "\n"), "Closed the agent q.", "Made the agent q")
 }
 
 // A send that comes while a workspace is being closed, its return under way, is refused,
@@ -735,7 +735,7 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 	if !strings.Contains(during, "its workspace w has ended or is being closed") {
 		t.Errorf("a send during the return: %q", during)
 	}
-	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "in the workspace w") {
+	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "; workspace w") || strings.Contains(got, "takes no message") {
 		t.Errorf("a close that failed answered %q, and peers then %q", closed, got)
 	}
 }

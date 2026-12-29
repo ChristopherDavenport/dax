@@ -39,17 +39,17 @@ func TestAResumedSessionBuildsOnlyThePeersSentTo(t *testing.T) {
 	if !strings.Contains(out[0], "P says:") {
 		t.Errorf("the message to p3 = %q, want its answer", out[0])
 	}
-	if !strings.Contains(out[1], `agent "p3"`) || !strings.Contains(out[1], "p3: idle; its contexts "+contextOf(t, out[0])) {
+	if !strings.Contains(out[1], `agent "p3"`) || !strings.Contains(out[1], "idle; contexts \""+contextOf(t, out[0])+"\"") {
 		t.Errorf("agents = %q, want p3 and its context", out[1])
 	}
-	if n := strings.Count(out[1], "not built in this process"); n != 5 {
+	if n := strings.Count(out[1], "not started; a message to it does that"); n != 5 {
 		t.Errorf("agents lists %d as not built, want the 5 others: %q", n, out[1])
 	}
-	const lost = "the agent gone could not be built again from its definition on the record"
+	const lost = "the agent gone could not be made again: "
 	if !strings.Contains(out[2], lost) {
 		t.Errorf("the message to gone = %q, want it lost", out[2])
 	}
-	if !strings.Contains(out[3], lost) || strings.Count(out[3], "not built in this process") != 4 {
+	if !strings.Contains(out[3], "it could not be made again (") || strings.Count(out[3], "not started; a message to it does that") != 4 {
 		t.Errorf("agents after = %q, want gone lost and 4 others not built", out[3])
 	}
 }
@@ -79,7 +79,7 @@ func TestAgentsSaysWhichEventsWakeAnAgent(t *testing.T) {
 	}
 	t.Cleanup(func() { again.Close() })
 	for at, list := range map[string]string{"built": built, "not built": beginMain(t, again, daxa2a.AgentsTool, `{}`)} {
-		if n := strings.Count(list, "; woken while a task of it is open by ci/deploy\n"); n != 1 {
+		if n := strings.Count(list, "; woken while a task of it is open by ci/deploy"); n != 1 {
 			t.Errorf("%s: agents says it of %d agents, want w alone: %q", at, n, list)
 		}
 	}

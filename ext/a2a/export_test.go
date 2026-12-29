@@ -94,7 +94,7 @@ func (w *Watch) Wall(peer string) Wall {
 		Send: func(ctx context.Context, id string) error {
 			m := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("let me in"))
 			m.ContextID = id
-			_, err := p.entry.client.SendMessage(ctx, &a2a.SendMessageRequest{Message: m})
+			_, err := p.client.SendMessage(ctx, &a2a.SendMessageRequest{Message: m})
 			return err
 		},
 	}
@@ -106,7 +106,7 @@ func (w *Watch) Completed(ctx context.Context, peer, id string) (bool, error) {
 	c.mu.Lock()
 	p := c.peers[peer]
 	c.mu.Unlock()
-	task, err := p.entry.client.GetTask(ctx, &a2a.GetTaskRequest{ID: a2a.TaskID(id)})
+	task, err := p.client.GetTask(ctx, &a2a.GetTaskRequest{ID: a2a.TaskID(id)})
 	return err == nil && task.Status.State == a2a.TaskStateCompleted, err
 }
 
@@ -152,5 +152,5 @@ func (w *Watch) Made() int {
 	c := w.h.main()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.peers) + len(c.defs)
+	return len(c.defs)
 }

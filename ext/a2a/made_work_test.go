@@ -265,7 +265,7 @@ func TestACreateAndAnAgentSendInOneResponse(t *testing.T) {
 	}
 	out := returnedIn(end)
 	// The close finds the agent at work, or done if it was that quick.
-	if len(out) != 3 || !strings.Contains(out[0], "Created the agent scout") || !strings.Contains(out[1], `agent "scout"; task `) ||
+	if len(out) != 3 || !strings.Contains(out[0], "Made the agent scout") || !strings.Contains(out[1], `agent "scout"; task `) ||
 		!strings.Contains(out[2], "still working") && !strings.Contains(out[2], "Closed the agent") {
 		t.Errorf("outputs %q", out)
 	}
@@ -339,7 +339,7 @@ func TestClosingAMadeAgentAtWork(t *testing.T) {
 	if out := beginMain(t, s, daxa2a.CloseTool, `{"name":"scout"}`); !strings.Contains(out, "is still working") {
 		t.Errorf("closing it at work = %q", out)
 	}
-	if out := beginMain(t, s, daxa2a.CloseTool, `{"name":"scout","drop_work":true}`); !strings.Contains(out, "Its running work was cancelled") {
+	if out := beginMain(t, s, daxa2a.CloseTool, `{"name":"scout","drop_work":true}`); !strings.Contains(out, "Its work was cancelled") {
 		t.Errorf("dropping its work = %q", out)
 	}
 	if err := s.Agent().WaitForTasks(t.Context()); err != nil {
@@ -479,7 +479,7 @@ func TestAgentsListsTheMadeOnes(t *testing.T) {
 	}
 	t.Cleanup(func() { again.Close() })
 	for range 2 {
-		if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, "scout: created") || !strings.Contains(out, "not built in this process") {
+		if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, "model scripted; tools read") || !strings.Contains(out, "not started; a message to it does that") {
 			t.Errorf("after a resume = %q", out)
 		}
 	}

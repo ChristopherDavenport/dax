@@ -357,7 +357,7 @@ func New(o Options) extension.Extension {
 		for i, r := range o.Remotes {
 			wg.Go(func() {
 				base, _ := url.Parse(r.URL) // checked
-				e := &entry{name: r.Name, at: origin(base), kept: true}
+				e := &entry{name: r.Name, at: origin(base)}
 				e.client, e.card, e.err = dial(context.Background(), r, timeout, o.transport)
 				remotes[i] = e
 			})

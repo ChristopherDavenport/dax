@@ -40,7 +40,8 @@ func madeTools(env extension.Env, holds []string) ([]agenttool.Tool, agentkit.Op
 
 // withMade is cfg with the tools of the workspaces the peer makes, from the turn after
 // each is made: those holder notes that cfg's own lack. Their names are not known
-// when the peer's kit is built.
+// when the peer's kit is built. A call of one whose workspace is gone is refused
+// here: the policy, which cannot evaluate it, would ask about it.
 func withMade(cfg agentturn.Config, env extension.Env, holder *extension.Holder) agentturn.Config {
 	before := cfg
 	cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool {
@@ -55,5 +56,12 @@ func withMade(cfg agentturn.Config, env extension.Env, holder *extension.Holder)
 		}
 		return out
 	}
+	cfg.BeforeToolCall = agentturn.ChainBeforeToolCall(func(_ context.Context, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+		n := info.Call.Name
+		if _, ok := env.Workspaces().Tool(n); ok || !slices.Contains(holder.Tools(), n) {
+			return nil, nil
+		}
+		return &agentturn.ToolDecision{Action: agentturn.Block, Reason: n + " did not run: its workspace is closed, and its tools are gone with it"}, nil
+	}, before.BeforeToolCall)
 	return cfg
 }

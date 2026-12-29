@@ -225,7 +225,7 @@ func TestACloseSaysTheWorkLeftGoingIsCancelled(t *testing.T) {
 	g := givesOn(t, true)
 	g.end(t, "failure")
 	g.model.then(map[string][][2]string{"main": {{daxa2a.CloseTool, `{"name":"ay"}`}}})
-	if got, want := answered(t, g.s, agent.Rules{})[0], "Closed the agent ay. The work it had given painter was cancelled with it."; got != want {
+	if got, want := answered(t, g.s, agent.Rules{})[0], "Closed the agent ay.\nThe work it had given painter was cancelled with it."; got != want {
 		t.Errorf("the close said %q, want %q", got, want)
 	}
 	waitUntil(t, "the cancel to arrive", func() bool { return g.up.count("tasks/cancel") == 1 })

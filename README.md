@@ -906,6 +906,9 @@ It is tied to the session:
   again from the record. It does not build one made with `workspace`, or
   one an earlier dax gave a copy of the box (`place: clone`): such an agent
   takes no message, and `agent_close` frees its name.
+  One that cannot be built for another reason, such as a tool that is gone, says
+  so at its next message; `agent_create` of its name then makes another, which
+  goes on with its conversations.
 
 `agent_close` ends one before that: `name`, and `drop_work`. Its
 conversations end (they stay on the record) and its name is free for

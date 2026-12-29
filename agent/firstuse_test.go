@@ -725,7 +725,7 @@ func TestARebuiltPeerIsNotGivenAMovedName(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(outputs(r), "\n")
-	for _, want := range []string{"the agent worker could not be built again", "mcp__p__ping: the record does not show", "Created the agent anew"} {
+	for _, want := range []string{"the agent worker could not be made again", "mcp__p__ping: the record does not show", "Made the agent anew"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the calls said %q, want %q", said, want)
 		}
@@ -958,7 +958,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	if err := answeredPeers(t.Context(), r, Rules{}); err != nil {
 		t.Fatal(err)
 	}
-	if said := strings.Join(outputs(r), "\n"); !strings.Contains(said, "the agent outer could not be built again") {
+	if said := strings.Join(outputs(r), "\n"); !strings.Contains(said, "the agent outer could not be made again") {
 		t.Errorf("the main agent's calls said %q", said)
 	}
 	models.mu.Lock()
@@ -972,7 +972,7 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 			told = out.Output.Text
 		}
 	}
-	for _, want := range []string{"the agent inner could not be built again", "mcp__p__ping: the record does not show"} {
+	for _, want := range []string{"the agent inner could not be made again", "mcp__p__ping: the record does not show"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the outer peer was told %q, want %q", told, want)
 		}
@@ -983,18 +983,18 @@ func TestARebuiltPeersOwnPeerIsNotGivenAMovedName(t *testing.T) {
 	}
 }
 
-// Two agent_creates that both pass the first check, one while the other
-// resolves its tools, are told apart by the second.
-func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
+// An agent_create has its name and its place from its start on: another that comes while
+// it resolves its tools is refused, and not held up by it.
+func TestPeerCreateHasItsNameWhileItResolvesItsTools(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		seeded int    // peers the record holds already
-		second string // the name of the create that goes past the first
+		second string // the name of the create that comes meanwhile
 		want   string
 	}{
 		{"one name", 0, "w", "an agent named w exists"},
-		{"the last slot", 255, "other", "this session has created 256 agents"},
+		{"the last slot", 255, "other", "there are 256 agents made here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o, ws, _ := firstUseOptions(t)
@@ -1045,14 +1045,14 @@ func TestPeerCreateChecksAgainAfterResolvingItsTools(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("the first create started no server")
 			}
-			// The second is not held up by the first's start.
-			if err := wait("the second create", run(`{"name":"`+c.second+`","description":"d","tools":["read"]}`)); err != nil {
-				t.Fatalf("the second create: %v", err)
+			// It is refused before the first's server has started.
+			if err := wait("the second create", run(`{"name":"`+c.second+`","description":"d","tools":["read"]}`)); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("the second create: %v, want %q", err, c.want)
 			}
 			close(ws.hold)
 			ws.hold = nil
-			if err := wait("the first create", first); err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("the first create: %v, want %q", err, c.want)
+			if err := wait("the first create", first); err != nil {
+				t.Errorf("the first create: %v", err)
 			}
 		})
 	}

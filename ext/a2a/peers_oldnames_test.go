@@ -14,7 +14,7 @@ import (
 // A rule on peer_create or peer_close decides agent_create or agent_close, with
 // the specifier of a close too, and no note says that it matches nothing.
 func TestARuleOnTheOldNamesOfTheMakingTools(t *testing.T) {
-	const denied, asked, made, closed = "Error: denied by", "the user denied this call", "Created the agent bee", "Closed the agent bee."
+	const denied, asked, made, closed = "Error: denied by", "the user denied this call", "Made the agent bee", "Closed the agent bee."
 	for _, tc := range []struct {
 		name                    string
 		user, project           policy.Rules

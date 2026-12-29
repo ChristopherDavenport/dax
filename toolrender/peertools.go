@@ -224,9 +224,9 @@ func (closeRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 // the first of them.
 type listRenderer struct{}
 
-// listedAgent finds the agent a line of a listing is of: a2a-mcp's line for one, or
-// dax's own, "name: what it is at". Other lines of dax's begin with no name.
-var listedAgent = regexp.MustCompile(`^(?:agent "([^"]+)"$|([A-Za-z0-9_-]+): )`)
+// listedAgent finds the agent a line of a listing is of, and what it says of it:
+// a2a-mcp's line for one, or an older dax's, "name: what it is at".
+var listedAgent = regexp.MustCompile(`^(?:agent "([^"]+)"(?:, for "(?:[^"\\]|\\.)*")?(?:: (.+))?$|([A-Za-z0-9_-]+): (.*))`)
 
 func (listRenderer) Head(c view.Call) (toolview.Line, bool) {
 	if c.State != view.CallEnded {
@@ -235,7 +235,7 @@ func (listRenderer) Head(c view.Call) (toolview.Line, bool) {
 	names := map[string]bool{}
 	for _, l := range lines(c.Output) {
 		if m := listedAgent.FindStringSubmatch(l); m != nil {
-			names[m[1]+m[2]] = true
+			names[m[1]+m[3]] = true
 		}
 	}
 	if len(names) == 0 {
@@ -258,12 +258,15 @@ func (listRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 			out = append(out, more(len(ls)-i))
 			break
 		}
-		if name, rest, ok := strings.Cut(l, ": "); ok && !strings.HasPrefix(l, " ") {
-			out = append(out, toolview.Line{toolview.S(toolview.Emphasis, name), toolview.S(toolview.Dim, ": "+clip(rest))})
-			continue
-		}
 		if m := listedAgent.FindStringSubmatch(l); m != nil {
-			out = append(out, toolview.Line{toolview.S(toolview.Dim, "agent "), toolview.S(toolview.Emphasis, clipTo(m[1], modelRunes))})
+			line := toolview.Line{toolview.S(toolview.Emphasis, clipTo(m[1]+m[3], modelRunes))}
+			if m[1] != "" {
+				line = append(toolview.Line{toolview.S(toolview.Dim, "agent ")}, line...)
+			}
+			if rest := m[2] + m[4]; rest != "" {
+				line = append(line, toolview.S(toolview.Dim, ": "+clip(rest)))
+			}
+			out = append(out, line)
 			continue
 		}
 		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})

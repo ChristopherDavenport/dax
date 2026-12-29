@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -78,9 +77,8 @@ const modelField = "model"
 
 // The limits of a created peer.
 const (
-	maxPeerDescription = 200
-	maxInstructions    = 32 << 10
-	maxCreated         = 256
+	maxInstructions = 32 << 10
+	maxCreated      = 256
 )
 
 // What an A2A caller's conversation may have, since its caller, not the
@@ -143,63 +141,6 @@ func (c *hub) createFacts(_ context.Context, args json.RawMessage) (agenttool.Fa
 // pick); a definition on the record naming one is built again on the
 // model it resolved to (restore).
 var roles = []string{"main", "subagent"}
-
-// withModelDesc is schema with its model property's description set to
-// desc, which a struct tag cannot say.
-func withModelDesc(schema json.RawMessage, desc string) json.RawMessage {
-	var s map[string]json.RawMessage
-	if json.Unmarshal(schema, &s) != nil {
-		return schema
-	}
-	var props map[string]json.RawMessage
-	if json.Unmarshal(s["properties"], &props) != nil {
-		return schema
-	}
-	var m map[string]json.RawMessage
-	if json.Unmarshal(props[modelField], &m) != nil {
-		return schema
-	}
-	m["description"], _ = json.Marshal(desc)
-	props[modelField], _ = json.Marshal(m)
-	s["properties"], _ = json.Marshal(props)
-	out, err := json.Marshal(s)
-	if err != nil {
-		return schema
-	}
-	return out
-}
-
-// withoutProperty is schema without the property name.
-func withoutProperty(schema json.RawMessage, name string) json.RawMessage {
-	var s map[string]any
-	if json.Unmarshal(schema, &s) != nil {
-		return schema
-	}
-	if props, ok := s["properties"].(map[string]any); ok {
-		delete(props, name)
-	}
-	out, err := json.Marshal(s)
-	if err != nil {
-		return schema
-	}
-	return out
-}
-
-// checkDefinition refuses a definition past the limits.
-func checkDefinition(a createArgs) error {
-	switch d := strings.TrimSpace(a.Description); {
-	case d == "":
-		return errors.New("description: say in a line what the agent is for")
-	case strings.ContainsAny(d, "\r\n"):
-		return errors.New("description: one line; put the rest in instructions")
-	case len(d) > maxPeerDescription:
-		return fmt.Errorf("description: %d bytes, at most %d; put the rest in instructions", len(d), maxPeerDescription)
-	}
-	if len(a.Instructions) > maxInstructions {
-		return fmt.Errorf("instructions: %d bytes, at most %d", len(a.Instructions), maxInstructions)
-	}
-	return nil
-}
 
 // namedArg is the string a call's argument field names an agent in,
 // "" for none. A key that is field, files or one of others in another case is

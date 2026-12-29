@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
-	github.com/ChristopherDavenport/a2a-mcp v0.0.5
+	github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229100543-16cfb4ab95e4
 	github.com/ChristopherDavenport/agentconsole v0.0.48
 	github.com/ChristopherDavenport/agentecosystem v0.0.12
 	github.com/ChristopherDavenport/agenteval v0.0.23

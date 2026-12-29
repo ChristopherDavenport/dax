@@ -1,13 +1,11 @@
 package a2a
 
-// A made agent as an agent of its loop's set: its client, onto its executor in
-// this process, and the ids of its conversations and tasks. A context ID is the
-// spawn ID of the conversation's session on the loop's record, so dax chooses
-// it for new work, and a model may name one alone that its loop began with this
-// very agent, and a task alone that the agent named to the loop.
-//
-// This is the first of two checks. The second is the executor's own
-// (peer.serves).
+// A made agent as its loop's server has it: the client, onto its executor in this
+// process, the ids of its conversations, and which call of the loop's a message is
+// of. A context ID is the spawn ID of the conversation's session on the loop's record, so
+// dax chooses it for new work (begin). That a model names one alone that its
+// loop began with this very agent, and a task alone that the agent named to the loop,
+// is a2a-mcp's to check first, and the executor's own check is the second (peer.serves).
 
 import (
 	"context"
@@ -35,46 +33,21 @@ const (
 	refersField  = "refers_to"
 )
 
-// join is p as an agent of its loop's set, by a card that says what it is for and
-// detail, what it was established with, and a client that calls the executor's own
+// serve makes the client of p, and its card, which says what it is for and detail,
+// what it was established with. The client calls the executor's own
 // handler, as an agent elsewhere is called: an HTTP request in memory, so the
 // served run has nothing of the caller's context.
-func (p *peer) join(ctx context.Context, detail string) (*entry, error) {
-	card := &a2av2.AgentCard{
+func (p *peer) serve(ctx context.Context, detail string) (err error) {
+	p.card = &a2av2.AgentCard{
 		Name: p.name, Description: strings.TrimSpace(p.def.Description + "\n" + detail), Version: "1",
 		// The URL is a name: nothing dials it.
 		SupportedInterfaces: []*a2av2.AgentInterface{{URL: "http://inprocess.invalid/", ProtocolBinding: a2av2.TransportProtocolJSONRPC, ProtocolVersion: a2av0.Version}},
 		Capabilities:        a2av2.AgentCapabilities{Streaming: true, Extensions: []a2av2.AgentExtension{{URI: fronta2a.ExtensionURI}}},
 	}
 	over := &http.Client{Transport: fronta2a.HandlerRoundTripper(a2asrv.NewJSONRPCHandler(p.exec.RequestHandler()))}
-	client, err := a2av2client.NewFromCard(context.WithoutCancel(ctx), card, a2av2client.WithDefaultsDisabled(),
-		a2av0.WithJSONRPCTransport(a2av0.JSONRPCTransportConfig{Client: over}), a2av2client.WithCallInterceptors(namedTasks{p: p}))
-	if err != nil {
-		return nil, err
-	}
-	return &entry{name: p.name, client: client, card: card, mine: p}, nil
-}
-
-// namedTasks notes the tasks the executor names in answer to a message.
-type namedTasks struct {
-	a2av2client.PassthroughInterceptor
-	p *peer
-}
-
-// After implements a2aclient.CallInterceptor. It runs before the client has the
-// answer.
-func (n namedTasks) After(_ context.Context, resp *a2av2client.Response) error {
-	if !strings.HasPrefix(resp.Method, "Send") {
-		return nil
-	}
-	if ev, ok := resp.Payload.(a2av2.Event); ok && resp.Err == nil {
-		if info := ev.TaskInfo(); info.TaskID != "" {
-			n.p.mu.Lock()
-			defer n.p.mu.Unlock()
-			n.p.tasks[string(info.TaskID)] = info.ContextID
-		}
-	}
-	return nil
+	p.client, err = a2av2client.NewFromCard(context.WithoutCancel(ctx), p.card, a2av2client.WithDefaultsDisabled(),
+		a2av0.WithJSONRPCTransport(a2av0.JSONRPCTransportConfig{Client: over}))
+	return err
 }
 
 // contexts are, of the spawn IDs on a record, those of the peer d defines, of its
@@ -88,182 +61,78 @@ func (d Definition) contexts(spawned []string) (out []string) {
 	return out
 }
 
-// agentIDs are the ids a call names.
-type agentIDs struct {
-	Context  string   `json:"context"`
-	Task     string   `json:"task"`
-	RefersTo []string `json:"refers_to"`
+// agentCall is a call of the loop's at an agent while it goes on. What it was called
+// under does not cross MCP, so what the loop's server then asks of dax (Make, begin,
+// origin, end) is known to be for it by the agent's name: a loop's calls to one agent
+// run one after another (resourceOf).
+type agentCall struct {
+	ctx context.Context
+	id  string
+	// message says it is an agent_send, and answered that the server has answered
+	// it, after which nothing here changes.
+	message, answered bool
+	// context and task are what the message names, and the context is what new work
+	// is given once it is.
+	context, task string
+	// rest gives up the call's hold on the conversation's origin (startedBy), nil
+	// until a made agent is sent the message.
+	rest func()
+	// found says it is a task found again after a restart, and not a message.
+	found bool
 }
 
-// began says whether the loop began the conversation contextID with p, in this
-// process or on its record (serveDefined). The caller holds p.mu.
-func (p *peer) began(contextID string) bool {
-	return p.serves(contextID) && slices.Contains(p.contexts, contextID)
-}
-
-// allows refuses a call that names a context or a task of a made agent's that is
-// not the loop's own with it: another agent's, another loop's, that of a closed
-// one of the name, any other session of the record. It does so before anything
-// is asked for the id, and in words that do not say whether there is one.
-func (e *entry) allows(args json.RawMessage) error {
-	if e.mine == nil {
-		return nil
-	}
-	var ids agentIDs
-	if err := json.Unmarshal(args, &ids); err != nil {
-		return errors.New("context and task: want a string, and refers_to a list of them")
-	}
-	p := e.mine
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	ok := ids.Context == "" || p.began(ids.Context)
-	for _, id := range append(ids.RefersTo, ids.Task) {
-		_, named := p.tasks[id]
-		ok = ok && (named || id == "")
-	}
-	if !ok {
-		return fmt.Errorf("no such context or task of yours with the agent %s: use an id that a result of yours with it gave, or leave them out to start fresh", e.name)
-	}
-	return nil
-}
-
-// work is one message to an agent: what it names, the owner its runs carry, and
-// over, which is called once the work is over, with its task when there was one, and
-// is what is to be said beside its end (landed).
-// found says it is a task found again after a restart, and not a message.
-type work struct {
-	agent, context, task, owner string
-	found                       bool
-	over                        func(agenttool.Task) string
-}
-
-// work notes the work of a message to e whose arguments are *args. For a made
-// agent, one that names no context and no task is new work: its context is
-// chosen here and put into the arguments. The call is noted as the one the work
-// is for before the message goes, since the run starts before the call returns;
-// where work is going on in the context, it stays the call's that began it
-// (startedBy).
-func (e *entry) work(ctx context.Context, args *json.RawMessage) (work, error) {
-	var ids agentIDs
-	_ = json.Unmarshal(*args, &ids) // the server refuses what it cannot read
-	w := work{task: ids.Task, context: ids.Context, over: func(agenttool.Task) string { return "" }}
-	if e == nil {
-		return w, nil
-	}
-	w.agent = e.name
-	p := e.mine
-	if p == nil {
-		return w, nil
-	}
-	p.mu.Lock()
-	if p.closing.Load() {
-		p.mu.Unlock()
-		return w, errClosing(p.name)
-	}
-	p.working++
-	if ids.Task != "" {
-		w.context = p.tasks[ids.Task]
-	}
-	p.mu.Unlock()
-	done := func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.working--
-	}
-	// Looked at while the peer counts as working, which a close of the
-	// workspace sees, and not under p.mu, which it asks for (atWork).
-	if why := p.workspaceGone(); why != "" {
-		done()
-		return w, fmt.Errorf("the agent %s takes no message: %s", p.name, why)
-	}
-	fresh := w.context == ""
-	if fresh {
-		var err error
-		if w.context, *args, err = p.begin(*args); err != nil {
-			done()
-			return w, err
-		}
-	}
-	w.owner = p.c.ownerOf(w.context)
-	rest := p.startedBy(ctx, w.context)
-	w.over = func(t agenttool.Task) string {
-		said := p.landed(w.context, t)
-		rest()
-		if fresh {
-			p.unbegun(w.context)
-		}
-		done()
-		return said
-	}
-	return w, nil
-}
-
-// sending notes that the call sends into contextID, until done is called: the
-// call's own context does not cross MCP, so the message is known to be its by
-// where it goes (origin). A loop's calls to one agent run one after another
-// (resourceOf).
-func (e *entry) sending(contextID, call string) (done func()) {
-	if e == nil || e.mine == nil {
-		return func() {}
-	}
-	p := e.mine
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.from[contextID] = call
+// at notes w as the loop's call going on at the agent name, until done is called.
+func (c *peerSet) at(name string, w *agentCall) (done func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.under[name] = w
 	return func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		delete(p.from, contextID)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.under[name] == w {
+			delete(c.under, name)
+		}
 	}
 }
 
-// origin is what a message to p says of where it was written: the session of the
-// loop and the agent_send call that sends it, not the one that began the work. A
-// decision of approve's is of no call and says nothing. It is a2a-mcp's
-// WithMessageMetadata, given for an agent made here alone.
+// origin is a2amcp.Made's Metadata: what a message to p says of where it was written,
+// the session of the loop and the agent_send call that sends it, not the one that
+// began the work. The call is noted as the one the work is for as its message goes,
+// since the run starts before the call returns; where work is going on in the
+// context, it stays the call's that began it (startedBy). A decision of approve's is
+// of no call and says nothing.
 func (p *peer) origin(_ context.Context, msg *a2av2.Message) map[string]any {
-	p.mu.Lock()
-	call := p.from[msg.ContextID]
-	p.mu.Unlock()
-	_, sid := p.c.where()
-	if call == "" || sid == "" {
+	c := p.c
+	c.mu.Lock()
+	w := c.under[p.name]
+	ours := w != nil && w.message && !w.answered && (w.context != "" && w.context == msg.ContextID || w.task != "" && w.task == string(msg.TaskID))
+	if ours && w.rest == nil {
+		w.context, w.rest = msg.ContextID, p.startedBy(w.ctx, msg.ContextID)
+	}
+	c.mu.Unlock()
+	if !ours {
 		return nil
 	}
-	return map[string]any{fronta2a.MetaOrigin: map[string]any{"session": sid, "call": call}}
+	_, sid := c.where()
+	if w.id == "" || sid == "" {
+		return nil
+	}
+	return map[string]any{fronta2a.MetaOrigin: map[string]any{"session": sid, "call": w.id}}
 }
 
-// begin chooses the context of new work with p, and is args with it. The random
+// begin is a2amcp.Made's NewContext: the context of new work with p. The random
 // part is 64 bits: an id says nothing of another, and a name made again never
 // meets one of before.
-func (p *peer) begin(args json.RawMessage) (contextID string, with json.RawMessage, err error) {
+func (p *peer) begin() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:]) // it never fails
-	contextID = SpawnIDGen(p.name, p.gen, "c"+hex.EncodeToString(b[:]))
-	m := map[string]json.RawMessage{}
-	if err := json.Unmarshal(args, &m); err != nil {
-		return "", nil, err
+	id := SpawnIDGen(p.name, p.gen, "c"+hex.EncodeToString(b[:]))
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	if w := p.c.under[p.name]; w != nil && !w.answered {
+		w.context = id
 	}
-	m[contextField], _ = json.Marshal(contextID)
-	if with, err = json.Marshal(m); err != nil {
-		return "", nil, err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.contexts = append(p.contexts, contextID)
-	return contextID, with, nil
-}
-
-// unbegun forgets a context chosen for a message that came to nothing: none of
-// the peer's tasks was in it.
-func (p *peer) unbegun(contextID string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, at := range p.tasks {
-		if at == contextID {
-			return
-		}
-	}
-	p.contexts = slices.DeleteFunc(p.contexts, func(id string) bool { return id == contextID })
+	return id
 }
 
 // SenderPeer is the name agent_send sends to whoever sent this agent the

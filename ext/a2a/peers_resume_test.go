@@ -108,7 +108,7 @@ func TestAnEarlierClonePeerIsRefusedAndClosed(t *testing.T) {
 	}
 	model.then(map[string][][2]string{"main": {listThem, made("old", "O", "")}})
 	out = answered(t, reopened(t, resumed, o, model), agent.Rules{})
-	if len(out) != 2 || strings.Contains(out[0], "old") || !strings.Contains(out[1], "Created the agent old") {
+	if len(out) != 2 || strings.Contains(out[0], "old") || !strings.Contains(out[1], "Made the agent old") {
 		t.Errorf("after a second resume: %q", out)
 	}
 }

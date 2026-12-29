@@ -142,8 +142,8 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 	cases := []struct {
 		name, model, want string
 	}{
-		{name: "an entry", model: `"deep"`, want: "Created the agent reviewer on scripted"},
-		{name: "the default", model: `""`, want: "Created the agent reviewer on scripted"},
+		{name: "an entry", model: `"deep"`, want: "It runs scripted with the tools"},
+		{name: "the default", model: `""`, want: "It runs scripted with the tools"},
 		{name: "main", model: `"main"`, want: `model "main": there are no roles; name one of the entries deep, fast`},
 		{name: "subagent", model: `"subagent"`, want: `model "subagent": there are no roles`},
 	}

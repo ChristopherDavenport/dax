@@ -103,7 +103,7 @@ func TestAnOlderRecordsPeerIsReached(t *testing.T) {
 	if first, out := tellMain(t, again, daxa2a.AgentSendTool, agentCall("scout", "hello", `,"context":"`+old+`"`)); !strings.Contains(out, `S heard ["hello"]`) || contextOf(t, first) != old {
 		t.Errorf("the old conversation gone on with = %q, then %q", first, out)
 	}
-	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, "scout: idle; its contexts "+old) {
+	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, "idle; contexts \""+old+"\"") {
 		t.Errorf("agents once it is built = %q", out)
 	}
 }
@@ -118,11 +118,11 @@ func TestARuleOnAToolThatHasAnotherName(t *testing.T) {
 		user, project policy.Rules
 		sent, listed  string
 	}{
-		{name: "none", sent: "A heard", listed: "bee: idle"},
+		{name: "none", sent: "A heard", listed: "you made it; idle"},
 		{name: "the user's deny", user: policy.Rules{Deny: []string{"peer_send", "peers"}}, sent: denied, listed: denied},
 		{name: "the project's deny", project: policy.Rules{Deny: []string{"peer_send", "peers"}}, sent: denied, listed: denied},
 		{name: "the user's ask", user: policy.Rules{Ask: []string{"peer_send", "peers"}}, sent: asked, listed: asked},
-		{name: "the user's allow", user: policy.Rules{Allow: []string{"peer_send", "peers"}}, sent: "A heard", listed: "bee: idle"},
+		{name: "the user's allow", user: policy.Rules{Allow: []string{"peer_send", "peers"}}, sent: "A heard", listed: "you made it; idle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

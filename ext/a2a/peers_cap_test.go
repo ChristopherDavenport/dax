@@ -78,7 +78,7 @@ func TestWhatACallIsToldOfItsTask(t *testing.T) {
 	}
 	sink := &toldSink{bound: 256 << 10}
 	m := &mirror{agent: "painter", task: goingTask{}, rec: t.Context(), link: l, inbox: sink}
-	h.track(m, false)
+	h.track(m)
 	if tell("other", "t2", "x") || len(sink.events) != 0 {
 		t.Error("another task's event was told")
 	}
