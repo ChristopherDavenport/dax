@@ -196,7 +196,6 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 		Location:    projectDir,
 		Workdir:     workdir,
 		Dax:         self,
-		Project:     name,
 		LooksSecret: coding.LooksSecret,
 		Say:         func(line string) { fmt.Fprintln(w, view.Clean(line)) },
 		Found:       found,
@@ -213,11 +212,8 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	return srv, name, nil
 }
 
-// placeDescriptor is the descriptor of the made place, the one
-// boxplace.OfferArgs passes the offering for it (its kind, ref, instance, root and host), so the
-// session's identity is the one the offering it replaces served. The project
-// beside it is the ref the session goes by (Executor.Adopt), as it was
-// with --project.
+// placeDescriptor is the descriptor of the made place: its kind, ref, instance, root
+// and host. The project beside it is the ref the session goes by (Executor.Adopt).
 func placeDescriptor(made workspace.Made) workspace.Descriptor {
 	return made.Descriptor
 }

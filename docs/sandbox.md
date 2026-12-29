@@ -219,6 +219,7 @@ profile, `default`, of that unit alone. A file says more:
 | `profiles` | what a session asks for: `workspace`, the one unit dax's own tools run in, `mcp`, the MCP units beside it, and `checks` |
 | `language_servers`, `language_servers_max` | the ecosystems whose language servers the place's own program may run inside the container, or `all`, and how many at once; in a profile the profile's list replaces the host's (`[]` turns them off). The config is the consent for what runs there, and the image needs the server (gopls for Go); see the README's "Language servers" |
 | `ecosystem_checks` | `"all"` (the default), `"off"` or a list of ecosystems: the checks the box derives from the place's own projects with no config (`go-test` and `go-vet` for a Go module, the person's tests laid back from the commit the session started at). At the top and in a profile, the profile's replacing the host's; a check in `checks` of the same name replaces a derived one; see the README's "Checks" |
+| `fetch_allow` | hosts, by ecosystem, that the model's `fetch` may reach beside those the ecosystem ships with, such as `{"go": ["storage.example.com"]}`; none by default. An entry opens ports 80 and 443 of that one host to what a fetch runs, in every profile, so allow only a host you know. The file must then be your own, as one with secrets |
 | `peers_max` | how many made workspaces are open at once (`workspace_create`, see the README's "Workspaces"), and how many copies the box server holds at once; at the top and in a profile, the profile's replacing the host's; 0 is the default, 8, at most 16. Beside it, the places of every box session on the machine, check runs and the stopped copies nobody brought are at most 64 together |
 | `groups` | `true` lets made workspaces join a group, a network they share and on which they reach each other by name and nothing else (`workspace_create`'s `group`, see the README's "Workspaces"); `false`, the default, refuses it. At the top only, and only in a file no one else can write (below). It needs the runtime `runc`: under `runsc` or `kata` docker's name lookup does not answer in the container |
 | `checks`, `check_kept_runs`, `check_clip_bytes` | the named checks every profile has, which a profile's own of the same name replace, and their bounds; see the README's "Checks in a box" |
@@ -232,8 +233,8 @@ when the session starts, before anything is made.
 A box can write its project, so a config that lies there, or is reached
 by a link there, makes no box, whatever it declares. A config with a
 secret, of any source, says what your machine reads and where it is
-sent, and one with `"groups": true` opens one place to another, so each
-is refused unless it is a regular file that you or root own and that no
+sent, one with `"groups": true` opens one place to another, and one with
+`fetch_allow` opens a host to what a fetch runs, so each is refused unless it is a regular file that you or root own and that no
 group or other can write (`chmod go-w`). It may be named by a link, as
 stow and home-manager make: the file at the end is what is checked, and
 each link on the way must be yours or root's. `dax box ls`, `status`

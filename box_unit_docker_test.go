@@ -96,7 +96,7 @@ func TestBoxUnitDocker(t *testing.T) {
 		},
 		// While the session is up, after the call.
 		during: func() {
-			running = output("docker", "ps", "-q", "--filter", "label=io.github.christopherdavenport.dax.box.unit")
+			running = output("docker", "ps", "-q", "--filter", "label=io.github.christopherdavenport.workspace-mcp.box.unit=dax")
 		},
 	}
 	sessions := filepath.Join(root, "sessions")

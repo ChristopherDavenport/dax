@@ -24,6 +24,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	wscommand "github.com/ChristopherDavenport/workspace-mcp/command"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -164,7 +165,7 @@ func newSpacesRig(t *testing.T, own bool, edit func(*agent.Options)) *spacesRig 
 		t.Fatal(err)
 	}
 	r.b = b
-	r.b.srv = &boxplace.Server{Server: boxOver(t, r.m)}
+	r.b.srv = &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, r.m)}}
 	if own {
 		link, err := r.b.Open(ctx)
 		if err != nil {
@@ -786,7 +787,7 @@ func TestOpeningAPlace(t *testing.T) {
 	}
 	// A link connects nothing until its client does, so a name refused first leaves no
 	// session: one opened on a server that then closes is refused only at the connect.
-	lazy := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
+	lazy := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, newPeerFakeMaker(t))}}}
 	link, err := lazy.Open(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -820,7 +821,7 @@ func TestOpeningAPlace(t *testing.T) {
 	opened := 0
 	b = &boxWorkspaces{ctx: ctx, open: func(context.Context) (*boxplace.Server, error) {
 		opened++
-		return &boxplace.Server{Server: boxOver(t, m)}, nil
+		return &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, m)}}, nil
 	}}
 	for range 2 {
 		link, err := b.Open(ctx)
@@ -846,7 +847,7 @@ func TestOpeningAPlace(t *testing.T) {
 func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
+	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, newPeerFakeMaker(t))}}}
 	connected := func() *connect.Box {
 		link, err := b.Open(ctx)
 		if err != nil {

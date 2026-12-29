@@ -656,7 +656,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			// place and brings into it with, is asked for here and, like the place
 			// set, hidden from every model. A unit that does not start says why.
 			entry = agent.Workspace{
-				Dial: boxSrv.Dial, Once: true,
+				Dial: boxSrv.Server.Dial, Once: true,
 				Made: true, Ask: boxAskedSets, Hide: boxHiddenSets,
 				ServerFailure: boxSrv.StartFailure,
 			}

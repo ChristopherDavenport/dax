@@ -60,8 +60,8 @@ func TestABoxUnitGetsNoneOfDaxsOwnKeys(t *testing.T) {
 			if err := run(context.Background(), sessionArgs([]string{"--config", cfg}), p); !errors.Is(err, stop) || got == nil {
 				t.Fatalf("run = %v, want it to reach the box server", err)
 			}
-			if opts, _, err := boxplace.Plan(t.Context(), *got); err != nil || opts.LooksSecret == nil || !opts.LooksSecret("a/.env") || opts.LooksSecret("a/main.go") {
-				t.Errorf("the place's maker is not told what looks like a secret (%v)", err)
+			if got.LooksSecret == nil || !got.LooksSecret("a/.env") || got.LooksSecret("a/main.go") {
+				t.Error("the place's maker is not told what looks like a secret")
 			}
 
 			read := func(ref string) (string, error) {

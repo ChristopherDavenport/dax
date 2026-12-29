@@ -70,7 +70,8 @@ func TestAHostConfigsFile(t *testing.T) {
 	}
 
 	for body, want := range map[string]string{
-		`{"groups":true}`:  "it allows groups, so it must be a regular file",
+		`{"groups":true}`: "it allows groups, so it must be a regular file",
+		`{"fetch_allow":{"go":["storage.example.com"]}}`: "it sets fetch_allow, so it must be a regular file",
 		`{"groups":false}`: "",
 	} {
 		path := filepath.Join(t.TempDir(), "box-host.json")

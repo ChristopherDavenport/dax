@@ -133,6 +133,10 @@ type HostConfig struct {
 	// from a compose file on an internal network with no route out: see Services. A
 	// profile's own replaces the host's whole when it gives one.
 	Services *Services `json:"services,omitempty"`
+	// FetchAllow are hosts, by ecosystem, that the model's fetch may reach beside those the
+	// ecosystem ships with, such as {"go": ["storage.example.com"]}: one list for every
+	// profile, and none by default. The library checks them as the box server is made.
+	FetchAllow map[string][]string `json:"fetch_allow,omitempty"`
 	// ProjectFile is "on" (the default) or "off": whether the project's own file,
 	// workspace.md, is read when a clone place is made (its checks, its text in the
 	// place statement, the compose file its root file names). A profile's own replaces
@@ -353,8 +357,8 @@ type Resolved struct {
 // LoadHostConfig reads the box host config at path. A file that is not
 // there is the built-in config unless explicit, when it is an error;
 // a field the config does not know, or a value it refuses, is an error.
-// One that declares a secret or allows groups is taken only from a file no one but the user and
-// root can change, links followed. CheckOutside is the rest of what a config's
+// One that declares a secret, sets fetch_allow or allows groups is taken only from a file no one
+// but the user and root can change, links followed. CheckOutside is the rest of what a config's
 // file needs before a box is made from it.
 func LoadHostConfig(path string, explicit bool) (HostConfig, error) {
 	f, through, links, err := openFollowing(path)

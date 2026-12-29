@@ -1781,14 +1781,16 @@ the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
 `package.json`, a `pyproject.toml`), at its root or in a directory below, and offers `go-test` and `go-vet` for a Go
 module (`go-test-<dir>` for a module in a directory, one pair for each module),
 `rust-test` for a Rust project, and `typescript-test` for a Node one with a
-lockfile of npm's or pnpm's (vitest, jest or `node --test`, or its `test` script
-as it is, whose pass is then not definitive). A uv project with pytest in its
-`uv.lock` gets `python-test`: in a box its packages are installed first, offline,
-from this machine's uv cache or a `fetch`; in a session on this machine nothing
-is, so run `uv sync` yourself. No pass of it is definitive yet, since no list of
-the tests that must run is made. A project that is found and gets no check, such as
-a Node one with no lockfile or no test script, or a pip or poetry one, is named in the place statement
-with the reason. The model runs one by name with `check`, `check_status` lists
+lockfile of npm's or pnpm's, or with none (vitest, jest or `node --test`, or its
+`test` script as it is, whose pass is then not definitive; with no lockfile the
+versions are whichever npm's cache holds, so no pass is). A uv project with pytest
+in its `uv.lock` gets `python-test`: in a box its packages are installed first,
+offline, from this machine's uv cache or a `fetch`; in a session on this machine
+nothing is, so run `uv sync` yourself. Each of its test files has to report a
+test, so a pass can be definitive; it is not where pytest's settings choose among
+the tests. A project that is found and gets no check, such as a Node one with a
+lockfile of yarn's or bun's or with no test script, or a pip or poetry one, is
+named in the place statement with the reason. The model runs one by name with `check`, `check_status` lists
 them, and a failed one names the failing tests (`tests` in the result: counts, and
 each failure's package, test and the end of its output). The model names a check
 and never gives a plan; what runs is fixed by the ecosystem or by your config.

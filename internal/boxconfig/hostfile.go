@@ -4,8 +4,8 @@ package boxconfig
 // project, so a config there is refused wherever a box is made, started or
 // attached from it: it could give itself images, mounts or an env: value for
 // the next session. And one that declares a secret says what this machine
-// reads and where it is sent, and one that allows groups opens one place to
-// another, so each is the user's own or root's, and not writable by others.
+// reads and where it is sent, one that allows groups opens one place to
+// another, and fetch_allow a host to what a fetch runs, so each is the user's own or root's, and not writable by others.
 
 import (
 	"errors"
@@ -18,14 +18,17 @@ import (
 )
 
 // own says what in h only a file no one else can write may say: a unit's secret, of
-// any source, and groups. "" is nothing.
+// any source, fetch_allow, which opens a host to what a fetch runs, and groups. "" is nothing.
 func (h HostConfig) own() string {
 	for _, u := range h.Units {
 		if len(u.Secrets) > 0 {
 			return "declares a secret"
 		}
 	}
-	if h.Groups {
+	switch {
+	case len(h.FetchAllow) > 0:
+		return "sets fetch_allow"
+	case h.Groups:
 		return "allows groups"
 	}
 	return ""

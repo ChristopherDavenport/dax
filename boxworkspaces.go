@@ -92,7 +92,7 @@ func (b *boxWorkspaces) Open(ctx context.Context) (workspaces.Link, error) {
 		Experimental: handshake.WithAsked(nil, handshake.Asked{Sets: boxAskedSets, MaxReadBytes: b.maxRead})}})
 	// Dialed only as the client connects: a create refused before that leaves no session.
 	// Why the box refuses is in the record beside its answer.
-	return workspaces.Link{Transport: connect.Dialer(b.srv.Dial), Options: []mcpclient.Option{asks, mcpclient.WithRecords(maker.RecordNS)}, Bind: b.bind}, nil
+	return workspaces.Link{Transport: connect.Dialer(b.srv.Server.Dial), Options: []mcpclient.Option{asks, mcpclient.WithRecords(maker.RecordNS)}, Bind: b.bind}, nil
 }
 
 // bind is r's place. A server made here is swept through the first.

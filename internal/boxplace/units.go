@@ -8,24 +8,17 @@ package boxplace
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/container"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
-	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/ChristopherDavenport/workspace-mcp/unit"
 )
-
-// unitLabel is the docker label every unit's container and egress sidecar
-// carries, with the program's name as its value: the sweep takes only those.
-const unitLabel = "io.github.christopherdavenport.dax.box.unit"
 
 // mapUnit is the unit that runs s, a resolved unit of the box host config,
 // from image with secrets: its command and description, its
@@ -78,57 +71,32 @@ func unitRuntime(docker string) (container.Runtime, string) {
 	return container.RuntimeRunc, docker
 }
 
-// units are a box's MCP units as its server offers them (box.Units): a set of
-// them, and why the last start of each failed.
-type units struct {
-	*unit.Set
-
-	mu sync.Mutex
-	// failed is why the last start of a unit failed, by name, until it is
-	// asked for (failure).
-	failed map[string]error
-}
-
-var _ wsbox.Units = (*units)(nil)
-
-// unitOptions are what every unit of program's is made with, but for its egress
-// sidecar, and what dead ones are swept by.
-func unitOptions(o Options, program string) unit.Options {
-	return unit.Options{LockDir: o.LockDir, Labels: map[string]string{unitLabel: program}, Docker: o.Docker}
-}
-
-// newUnits are the units of resolved, the profile's MCP units, each image made
-// ready through images and named by its content id. A unit with hosts goes
-// out through a sidecar of this dax in sidecarImage, the workspace's image,
-// which has what the binary needs. Nothing is started and no secret is read.
-func newUnits(ctx context.Context, o Options, resolved []boxconfig.Settings, sidecarImage, program string, images *Images) (*units, error) {
+// newUnits are the units of declared, the profile's MCP units, each image made
+// ready through images and named by its content id, and the image of their egress
+// sidecars: sidecarImage, the workspace's, which has what the binary needs. Nothing is
+// started and no secret is read.
+func newUnits(ctx context.Context, o Options, declared []boxconfig.Settings, sidecarImage string, images *Images) ([]unit.Unit, string, error) {
 	sidecar, err := container.ImageDigest(ctx, o.Docker, sidecarImage)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
-	opts := unitOptions(o, program)
-	opts.Proxy = &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}, Image: sidecar}
 	resolve := resolver(o)
-	var declared []unit.Unit
-	for _, s := range resolved {
+	var units []unit.Unit
+	for _, s := range declared {
 		if err := images.PrepareImage(ctx, s.Image, s.Build); err != nil {
-			return nil, fmt.Errorf("box: unit %s: %w", s.Unit, err)
+			return nil, "", fmt.Errorf("box: unit %s: %w", s.Unit, err)
 		}
 		id, err := container.ImageDigest(ctx, o.Docker, s.Image)
 		if err != nil {
-			return nil, fmt.Errorf("box: unit %s: %w", s.Unit, err)
+			return nil, "", fmt.Errorf("box: unit %s: %w", s.Unit, err)
 		}
-		m, err := mapUnit(s, id, secretsOf(s, o.Never, resolve))
+		u, err := mapUnit(s, id, secretsOf(s, o.Never, resolve))
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		declared = append(declared, m)
+		units = append(units, u)
 	}
-	set, err := unit.New(declared, opts)
-	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
-	}
-	return &units{Set: set, failed: map[string]error{}}, nil
+	return units, sidecar, nil
 }
 
 // resolver resolves a unit's secret reference on this machine, in this
@@ -272,28 +240,4 @@ func UnitSecrets(ctx context.Context, o Options, s boxconfig.Settings) (map[stri
 		out[name] = v
 	}
 	return out, nil
-}
-
-// StartServer starts the unit called name. A start that fails says why, with no
-// secret's value, and the cause is kept for failure. An earlier start's cause is
-// dropped as this one begins, so it is never given for this one.
-func (u *units) StartServer(ctx context.Context, name string, stderr io.Writer) (agentworkspace.Process, error) {
-	u.failure(name)
-	p, err := u.Set.StartServer(ctx, name, stderr)
-	if err != nil {
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		u.failed[name] = err
-	}
-	return p, err
-}
-
-// failure takes why the last start of the unit called name failed, nil when it
-// did not.
-func (u *units) failure(name string) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	err := u.failed[name]
-	delete(u.failed, name)
-	return err
 }

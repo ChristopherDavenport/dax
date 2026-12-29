@@ -75,6 +75,17 @@ versions may break flags and the config file.
 - Changed: a box's places are made and ended through workspace-mcp's `connect.Box`, whose methods `ext/workspaces`' `Place` has now. dax's own client of them is gone. `--box` connects to the box as the executor opens, and a call's own errors are worded as the library's: "executor: ... this client does not wait for", "the server has no tool ...".
 - Changed: a box unit's secrets are read at each start, given and redacted by workspace-mcp's `unit`. dax keeps a value only as long as the process that was given it, where it kept every one until the session ended. A secret with no line of 8 bytes is refused at the start: a short one was replaced inside the unit's own messages too.
 - Changed: some words about box units are workspace-mcp's now: the sweep says "a dead session left" and "the next start sweeps again", and a unit started after the session's end "the set of units is closed".
+- Added: `fetch_allow` in the box host config, hosts by ecosystem that the model's `fetch` may reach beside those the ecosystem ships with, such as `{"go": ["storage.example.com"]}`. None by default. A `fetch` that may have been refused at a host names it and this setting. The file must then be yours, as one with secrets.
+- Changed: a box's server is made by workspace-mcp from dax's box host config. A fault of a host, a limit or the services is said after the images are ready, with the profile's name. The full words of a check's error, which the model gets as a reference, are held with dax's other warnings and no longer written over the screen.
+- Changed: a unit's container has the label `io.github.christopherdavenport.workspace-mcp.box.unit=dax`. One that a killed session of an earlier dax left is not swept any more. If you have one, remove it: `docker ps -a --filter label=io.github.christopherdavenport.dax.box.unit`.
+- Changed, through agentecosystem: the search for projects, for checks, language servers and a box's ecosystems, goes 12 directories down, not 4, level by level, and does not enter `testdata`.
+- Added, through agentecosystem: a Node project with no lockfile gets a check, which installs offline with `npm install` first; its pass is not definitive. One with a lockfile of yarn or bun still gets none.
+- Changed, through agentecosystem: a Go module with no Go file, one of several in a tree, gets no check: it could only fail.
+- Changed, through agentecosystem: a check read by `go-test-json`, one of a `workspace.md` too, whose output holds no test event has failed, also where its command exited 0, and shows what was printed.
+- Changed, through agentecosystem: a Python check is held to each test file reporting a test, so its pass can be definitive, and a file that reported none fails it.
+- Changed, through agentecosystem: a `fetch` below the root is given the lockfiles of its directory and of those above it; a Go fetch downloads for nested modules too, 64 at most; a uv fetch brings the wheels a project's own build asks for.
+- Fixed, through agentecosystem: a Node check that runs the package manager's `test` sets `CI=true`, so a script such as `react-scripts test` no longer watches until the check times out. Under it new snapshots are not written, and a test script that builds may take warnings for errors.
+- Dependencies: workspace-mcp, agentecosystem, agenttool and agentturn at the versions in `go.mod`, which are not tagged yet.
 
 ## v0.0.119 - 2026-12-29
 

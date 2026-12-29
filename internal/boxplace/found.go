@@ -87,8 +87,8 @@ var versionWord = regexp.MustCompile(`^[A-Za-z0-9._+()-]{1,80}$`)
 // offeredVersion is the version in out, what "workspace-mcp version" run in
 // a place answered ("<name> workspace-mcp <version>"), and whether out names
 // one at all.
-func offeredVersion(out []byte) (string, bool) {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+func offeredVersion(out string) (string, bool) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
 	_, v, ok := strings.Cut(strings.TrimSpace(lines[len(lines)-1]), " "+Word+" ")
 	return v, ok
 }

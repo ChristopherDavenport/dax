@@ -41,8 +41,6 @@ type unitDocker struct {
 	hangList             bool
 	// listed is what every ps writes.
 	listed string
-	// onCreate, when set, runs as a create is asked for.
-	onCreate func()
 }
 
 type dockerCall struct{ args, env []string }
@@ -117,9 +115,6 @@ func (d *unitDocker) RunEnv(ctx context.Context, env, args []string, _ io.Reader
 		}
 		return say(`["PATH=/usr/local/bin:/usr/bin"]`)
 	case "create":
-		if d.onCreate != nil {
-			d.onCreate()
-		}
 		if d.failCreate != "" {
 			return fail(d.failCreate)
 		}
@@ -252,13 +247,20 @@ func resolvedUnit(t *testing.T, u boxconfig.Unit) []boxconfig.Settings {
 	return r.Units
 }
 
-func unitsOf(t *testing.T, o Options, u boxconfig.Unit) (*units, error) {
+// unitsOf is the set of the one unit u, as the box server makes it.
+func unitsOf(t *testing.T, o Options, u boxconfig.Unit) (*unit.Set, error) {
 	t.Helper()
-	got, err := newUnits(context.Background(), o, resolvedUnit(t, u), "golang:1.26", "dax", imagesOf(o, func(string) {}))
-	if got != nil {
-		t.Cleanup(func() { got.Close() })
+	declared, image, err := newUnits(context.Background(), o, resolvedUnit(t, u), "golang:1.26", imagesOf(o, func(string) {}))
+	if err != nil {
+		return nil, err
 	}
-	return got, err
+	set, err := unit.New(declared, unit.Options{LockDir: o.LockDir, Docker: o.Docker, Labels: map[string]string{"test": "dax"},
+		Proxy: &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}, Image: image}})
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() { set.Close() })
+	return set, nil
 }
 
 func TestMapUnit(t *testing.T) {
@@ -508,32 +510,6 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 	}
 }
 
-// An earlier start's cause, never taken, is not there once another begins.
-func TestAStartDropsTheCauseBeforeIt(t *testing.T) {
-	d := &unitDocker{failCreate: "the first cause"}
-	u, err := unitsOf(t, sessionOptions(t, d), boxconfig.Unit{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := u.StartServer(ctx, "gh", io.Discard); err == nil {
-		t.Fatal("the unit started")
-	}
-	var during error
-	asked := false
-	d.onCreate = func() { asked, during = true, u.failure("gh") }
-	d.failCreate = "the second cause"
-	if _, err := u.StartServer(ctx, "gh", io.Discard); err == nil {
-		t.Fatal("the unit started")
-	}
-	if !asked || during != nil {
-		t.Errorf("asked %v: the earlier cause %v while a start runs, want none", asked, during)
-	}
-	if got := u.failure("gh"); got == nil || !strings.Contains(got.Error(), "the second cause") {
-		t.Errorf("failure = %v, want the second start's", got)
-	}
-}
-
 // A command: line's environment has nothing that leads into the project.
 func TestCommandEnviron(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -653,7 +629,7 @@ func TestTheServerOffersTheUnitsBesideThePlace(t *testing.T) {
 	}
 	defer srv.Close()
 	ct, st := sdk.NewInMemoryTransports()
-	if _, err := srv.Connect(ctx, st); err != nil {
+	if _, err := srv.Server.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
 	r, err := connect.Dial(ctx, func(context.Context) (sdk.Transport, error) { return ct, nil }, connect.ConnectOptions{Name: "dax", Version: "test"})
