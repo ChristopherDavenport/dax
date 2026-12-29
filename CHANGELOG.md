@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.117 - 2026-12-29
 
 - Security: a rule that names an MCP server alone, `mcp__gh`, matched nothing and nothing said so: under a `deny` the server's tools were not refused, and under an `ask` with `"fallback": "allow"` they ran unasked. It is now a rule for the server's every tool, as `mcp__gh__*` is. An `allow` of that form, which did nothing before, now lets the server's tools run unasked.
 
