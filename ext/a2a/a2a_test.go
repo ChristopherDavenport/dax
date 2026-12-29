@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -94,10 +95,10 @@ func TestTheExtension(t *testing.T) {
 	if want := slices.Concat(tools, []string{daxa2a.CloseTool}); !slices.Equal(e.PeerTools, want) {
 		t.Errorf("a peer may be given %v, want %v", e.PeerTools, want)
 	}
-	if want := []string{"task", "explore", "fork", "peer_create", "peer_close", "peer_send", "peers"}; !slices.Equal(e.Retired, want) {
+	if want := []string{"explore", "fork", "peer_close", "peer_create", "peer_send", "peers", "task"}; !slices.Equal(slices.Sorted(maps.Keys(e.Retired)), want) {
 		t.Errorf("retired %v, want %v", e.Retired, want)
 	}
-	for _, name := range e.Retired {
+	for name := range e.Retired {
 		if e.Origins[name] != toolview.Harness {
 			t.Errorf("a %s call of an older record is not the harness's", name)
 		}

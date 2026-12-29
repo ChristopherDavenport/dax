@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -310,11 +311,8 @@ func New(o Options) extension.Extension {
 	}
 	e.Instructions = o.guide()
 	e.Renderers = func(string) toolview.Renderers { return toolrender.Agents() }
-	e.Origins = extension.Harness(slices.Concat(ownTools(), []string{CloseTool}, retired)...)
+	e.Origins = extension.Harness(slices.AppendSeq(append(ownTools(), CloseTool), maps.Keys(retired))...)
 	e.Kit = func(env extension.Env) ([]agentkit.Option, error) {
-		if err := oldRule(env.Rules()); err != nil {
-			return nil, err
-		}
 		seen := map[string]bool{}
 		for _, r := range o.Remotes {
 			if err := r.Check(); err != nil {

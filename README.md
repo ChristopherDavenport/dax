@@ -379,10 +379,10 @@ turns up that a brief cannot carry. Sessions that hold `fork` or `task`
 calls, or `explore` calls from before v0.0.69, still open and resume;
 those calls are drawn as raw text.
 
-**A rule written for `fork`, `task` or `task_model`** matches nothing, since
-no tool has those names now, and one with a specifier (`task_model(X)`) in
-your config or the project's stops the session from starting. Write
-`agent_create` for the first two and `peer_model(X)` for the third.
+**A rule written for `fork`, `task` or `explore`**, in your config or the
+project's, stops the session from starting: it would match nothing, a deny
+too, since no tool has those names now. Write `agent_create`. So does
+`task_model(X)`: write `peer_model(X)`.
 
 A `background` command still running when its call returns is a task too:
 `task_output` reads what it prints while it runs, here, in a box or over

@@ -699,9 +699,9 @@ the call (agentturn RFC 0001 Composition; a made agent's call is
 escalated over A2A, below), never handed to the main agent to make under
 the conversation's grants. A call of a removed tool is asked of nobody
 and answered as an unknown tool's. An extension declares the names
-(`extension.Extension.Retired`; dax-a2a's are `task`, `explore`,
-`fork`, and `peer_create`, `peer_close`, `peer_send` and `peers`, which have
-other names now), and a name the session has a tool for today is not one. A held
+(`extension.Extension.Retired`, each with the tool that has its place;
+dax-a2a's are `task`, `explore`, `fork`, and `peer_create`, `peer_close`,
+`peer_send` and `peers`, which have other names now), and a name the session has a tool for today is not one. A held
 call of one is
 left out by `HeldPermissions` and answered by `Resume`; a live one is
 blocked by a hook of the policy engine (`Session.retiredRefusal`), so no
@@ -1077,8 +1077,9 @@ the session's policy as a sub-agent's of its name
 `peer_model` with the id. The claims name only dax-a2a's own names.
 `peer_create`, `peer_close`, `peer_send` and `peers` were the names until
 `agent_create`, `agent_close`, `agent_send` and `agents`: a rule of the user's
-or the project's that names one would match nothing, a deny too, so dax-a2a
-refuses it as the session starts, with the name to write (`oldRule`). A saved
+or the project's that names one would match nothing, a deny too, so the session
+refuses it as it starts, with the name to write (`assembly.goneRule`), unless an
+extension has a tool of the name. A saved
 rule with a specifier on a tool that has no matcher now is left out of the
 policy (`savedRules`), which would not build over it. A definition on the
 record that this dax cannot follow is not run (`readDefinition`). An

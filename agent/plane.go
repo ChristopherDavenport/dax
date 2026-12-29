@@ -835,7 +835,7 @@ func Refusal(callID, note string, stop bool) agentturn.Answer {
 // session lacks for any other reason, an option that leaves it out say,
 // is not one: a held call of it is still the person's to decide.
 func (s *Session) retired(name string) bool {
-	if !s.retiredNames[name] || s.Kit == nil {
+	if _, gone := s.retiredNames[name]; !gone || s.Kit == nil {
 		return false
 	}
 	if _, ok := s.Kit.LookupTool(name); ok {

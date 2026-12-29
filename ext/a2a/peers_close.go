@@ -89,12 +89,10 @@ func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if c.def(name).given {
-		return agenttool.Result{}, fmt.Errorf("the agent %s was given to you and is not yours to close: it ends when you do", name)
-	}
-	defer c.at(name, &agentCall{ctx: ctx})()
+	on, done := c.at(ctx, &agentCall{ctx: ctx, name: name, closing: true})
+	defer done()
 	// A close that is begun is waited for: its end reads the call's own context.
-	return t.Execute(context.WithoutCancel(ctx), call)
+	return t.Execute(context.WithoutCancel(on), call)
 }
 
 // def is the definition of the loop's made agent name, one with no name for none.
@@ -139,9 +137,9 @@ func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 // worked on.
 func (p *peer) atWork() bool {
 	p.c.mu.Lock()
-	w := p.c.under[p.name]
+	coming := slices.ContainsFunc(slices.Collect(maps.Values(p.c.calling)), func(w *agentCall) bool { return w.message && w.name == p.name })
 	p.c.mu.Unlock()
-	return p.live.Load() > 0 || w != nil && w.message ||
+	return p.live.Load() > 0 || coming ||
 		slices.ContainsFunc(p.c.mirrored(), func(m *mirror) bool { return m.agent == p.name && m.loop == p.c.key })
 }
 
@@ -171,16 +169,24 @@ func (p *peer) goesOn() {
 // and lets no message to it. For agent_close it ends what is left of the peer: what
 // it and the peers under it made is brought back first, never dropped, and one whose
 // close fails has the peer stay; then its runs, the loops its conversations were
-// and its executor. What it returns is what is to be said of that. With no call
-// of the loop's at the peer it is the loop or the session that ends, which ended the
-// runs.
+// and its executor. What it returns is what is to be said of that. With no call it is
+// the loop or the session that ends, which ended the runs; whatever other call of the
+// loop's is at the peer then. With any other call it is one that had the peer made and
+// was given up before it was there: nothing ran, and what was before it is again.
 func (p *peer) end(ctx context.Context) (string, error) {
-	c := p.c
-	c.mu.Lock()
-	w := c.under[p.name]
-	c.mu.Unlock()
-	if w == nil {
+	c, w := p.c, callOf(ctx)
+	if w == nil || !w.closing {
 		p.closeExec(ctx)
+		if w != nil {
+			p.cutRuns()
+			p.endScopes()
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			delete(c.peers, p.name)
+			if c.defs[p.name] = p.was; p.was.Name == "" {
+				delete(c.defs, p.name)
+			}
+		}
 		return "", nil
 	}
 	if err := p.halt(w.ctx); err != nil {

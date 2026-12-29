@@ -95,7 +95,8 @@ func TestAPeerAsksAPeerItWasGiven(t *testing.T) {
 	if len(read) != 3 {
 		t.Fatalf("the worker read %q", read)
 	}
-	has(t, "the worker's list", read[0], "rev was given to you")
+	has(t, "the worker's list", read[0], "rev", "you were given it; not started")
+	lacks(t, "the worker's list", read[2], "you made it")
 	has(t, "the worker's message", read[1], "R read from worker.")
 	at := contextOf(t, read[1])
 	has(t, "the worker's list after its message", read[2], `agent "rev"`, at)
@@ -396,7 +397,7 @@ func TestARecordGivesAnInstanceNoMoreThanAHandOn(t *testing.T) {
 	lacks(t, "what the holder read", answer, "deeper", "is not watching", "woken by")
 	// The instance watches nothing: its message has ended, where the holder's and
 	// ay's stay open with their watches.
-	has(t, "the holder's list", answer, "you made it; idle")
+	has(t, "the holder's list", answer, "you were given it; idle")
 }
 
 // A question about an agent_create names the agents it hands on.

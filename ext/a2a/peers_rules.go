@@ -2,7 +2,7 @@ package a2a
 
 // What a call claims to the policy: a message to a configured agent by its name
 // (PeerCall), a created peer's model; the limits of a created peer's definition
-// and of a caller's loops; and the error for a rule on a tool's old name.
+// and of a caller's loops; and the tools that are gone.
 
 import (
 	"bytes"
@@ -16,7 +16,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
-	"github.com/ChristopherDavenport/dax/extension"
 )
 
 // PeerCall is the call a message to a configured agent, or a cancel of its
@@ -38,30 +37,10 @@ const nameField = "name"
 // model is offered.
 const ModelCall = "peer_model"
 
-// retired are the tools of older records: the sub-agent tools, and those that have
-// other names now (newNames).
-var retired = []string{"task", "explore", "fork", "peer_create", "peer_close", "peer_send", "peers"}
-
-// newNames are the names that the tools of up to v0.0.112 have now.
-var newNames = map[string]string{"peer_create": CreateTool, "peer_close": CloseTool, "peer_send": AgentSendTool, "peers": AgentsTool}
-
-// oldRule is an error for the first of rules that names a tool by a name it had: it
-// would match nothing, a deny too. One that "yes, always" saved is no such: it only
-// allows, so the call asks again.
-func oldRule(rules []extension.Rule) error {
-	for _, r := range rules {
-		tool, spec, has := strings.Cut(r.Text, "(")
-		now, old := newNames[tool]
-		if !old || r.Layer == "saved" {
-			continue
-		}
-		if has {
-			spec = "(" + spec
-		}
-		return fmt.Errorf("the %s rule %q (%s) names a tool that is called %s now: write %s", r.Effect, r.Text, strings.TrimSuffix(r.Layer+", "+r.Path, ", "), now, now+spec)
-	}
-	return nil
-}
+// retired are the tools of older records, the sub-agent tools and those that have other
+// names now, each with the tool that has its place.
+var retired = map[string]string{"task": CreateTool, "explore": CreateTool, "fork": CreateTool,
+	"peer_create": CreateTool, "peer_close": CloseTool, "peer_send": AgentSendTool, "peers": AgentsTool}
 
 // modelField is the argument agent_create names the model in.
 const modelField = "model"

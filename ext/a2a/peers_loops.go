@@ -296,7 +296,7 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 		return c
 	}
 	c := &peerSet{hub: h, key: key, noted: note,
-		defs: map[string]Definition{}, peers: map[string]*peer{}, under: map[string]*agentCall{}}
+		defs: map[string]Definition{}, peers: map[string]*peer{}, calling: map[string]*agentCall{}}
 	parent := h.stop
 	if key != "" {
 		parentKey := ""
@@ -524,18 +524,21 @@ func (h *hub) in(do loopTool) func(context.Context, agenttool.Call) (agenttool.R
 // hold on it, once the message is answered and no task of the conversation is
 // left (originHolds, originWaits).
 func (p *peer) startedBy(ctx context.Context, contextID string) (rest func()) {
+	// The set and not p in what is returned: the call that keeps it may be held by
+	// its request's context for longer than a closed agent is to be.
+	c := p.c
 	o := context.WithoutCancel(ctx)
-	owner := p.c.ownerOf(contextID)
-	p.c.originMu.Lock()
-	defer p.c.originMu.Unlock()
-	if p.c.origins == nil {
-		p.c.origins = map[string]context.Context{}
+	owner := c.ownerOf(contextID)
+	c.originMu.Lock()
+	defer c.originMu.Unlock()
+	if c.origins == nil {
+		c.origins = map[string]context.Context{}
 	}
-	if p.c.originHolds[owner] == 0 {
-		p.c.origins[owner] = o
+	if c.originHolds[owner] == 0 {
+		c.origins[owner] = o
 	}
-	p.c.holdLocked(owner)
-	return func() { p.c.restOrigin(owner) }
+	c.holdLocked(owner)
+	return func() { c.restOrigin(owner) }
 }
 
 // holdOrigin keeps the origin of the conversation owner, if there is

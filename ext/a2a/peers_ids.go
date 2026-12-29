@@ -14,8 +14,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ChristopherDavenport/agenttool"
@@ -24,6 +26,7 @@ import (
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2acompat/a2av0"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The arguments of an agent tool that name what a loop began.
@@ -61,16 +64,17 @@ func (d Definition) contexts(spawned []string) (out []string) {
 	return out
 }
 
-// agentCall is a call of the loop's at an agent while it goes on. What it was called
-// under does not cross MCP, so what the loop's server then asks of dax (Make, begin,
-// origin, end) is known to be for it by the agent's name: a loop's calls to one agent
-// run one after another (resourceOf).
+// agentCall is a call of the loop's at the agent name while it goes on. What it was
+// called under does not cross MCP, so its number goes with the request (numbered) and
+// what the loop's server then asks of dax (Make, keep, origin, end) finds it again
+// (callOf): a call that was cut may still be at work there when the next one comes.
 type agentCall struct {
-	ctx context.Context
-	id  string
-	// message says it is an agent_send, and answered that the server has answered
-	// it, after which nothing here changes.
-	message, answered bool
+	ctx  context.Context
+	id   string
+	name string
+	// message says it is an agent_send, closing an agent_close, and answered that the
+	// server has answered it, after which nothing here changes.
+	message, closing, answered bool
 	// context and task are what the message names, and the context is what new work
 	// is given once it is.
 	context, task string
@@ -81,31 +85,81 @@ type agentCall struct {
 	found bool
 }
 
-// at notes w as the loop's call going on at the agent name, until done is called.
-func (c *peerSet) at(name string, w *agentCall) (done func()) {
+// callKey holds, on the context of a call to the loop's server, the call's number, and
+// on that of the server's the call itself. callMeta is the number in the request.
+type callKey struct{}
+
+const callMeta = "dax/call"
+
+// at notes w as a call of the loop's going on, until done is called, and is the context
+// to make it on.
+func (c *peerSet) at(ctx context.Context, w *agentCall) (_ context.Context, done func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.under[name] = w
-	return func() {
+	c.called++
+	n := strconv.Itoa(c.called)
+	c.calling[n] = w
+	return context.WithValue(ctx, callKey{}, n), func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.under[name] == w {
-			delete(c.under, name)
-		}
+		delete(c.calling, n)
 	}
+}
+
+// callOf is the call of the loop's that ctx, the server's, is of, nil for none.
+func callOf(ctx context.Context) *agentCall {
+	w, _ := ctx.Value(callKey{}).(*agentCall)
+	return w
+}
+
+// numbered has each request of the loop's client say the number of the call it is of.
+func numbered(client *mcp.Client) error {
+	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if p, ok := req.GetParams().(*mcp.CallToolParams); ok {
+				if n, ok := ctx.Value(callKey{}).(string); ok {
+					meta := maps.Clone(p.Meta)
+					if meta == nil {
+						meta = mcp.Meta{}
+					}
+					meta[callMeta] = n
+					p.Meta = meta
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return nil
+}
+
+// callsOf has the loop's server run each request on a context that has its call.
+func (c *peerSet) callsOf(server *mcp.Server) {
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
+				n, _ := p.Meta[callMeta].(string)
+				c.mu.Lock()
+				w := c.calling[n]
+				c.mu.Unlock()
+				if w != nil {
+					ctx = context.WithValue(ctx, callKey{}, w)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
 }
 
 // origin is a2amcp.Made's Metadata: what a message to p says of where it was written,
 // the session of the loop and the agent_send call that sends it, not the one that
 // began the work. The call is noted as the one the work is for as its message goes,
 // since the run starts before the call returns; where work is going on in the
-// context, it stays the call's that began it (startedBy). A decision of approve's is
-// of no call and says nothing.
-func (p *peer) origin(_ context.Context, msg *a2av2.Message) map[string]any {
-	c := p.c
+// context, it stays the call's that began it (startedBy). A decision of approve's,
+// once the call is answered, is of none and says nothing.
+func (p *peer) origin(ctx context.Context, msg *a2av2.Message) map[string]any {
+	c, w := p.c, callOf(ctx)
 	c.mu.Lock()
-	w := c.under[p.name]
-	ours := w != nil && w.message && !w.answered && (w.context != "" && w.context == msg.ContextID || w.task != "" && w.task == string(msg.TaskID))
+	ours := w != nil && w.message && !w.answered
 	if ours && w.rest == nil {
 		w.context, w.rest = msg.ContextID, p.startedBy(w.ctx, msg.ContextID)
 	}
@@ -126,13 +180,7 @@ func (p *peer) origin(_ context.Context, msg *a2av2.Message) map[string]any {
 func (p *peer) begin() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:]) // it never fails
-	id := SpawnIDGen(p.name, p.gen, "c"+hex.EncodeToString(b[:]))
-	p.c.mu.Lock()
-	defer p.c.mu.Unlock()
-	if w := p.c.under[p.name]; w != nil && !w.answered {
-		w.context = id
-	}
-	return id
+	return SpawnIDGen(p.name, p.gen, "c"+hex.EncodeToString(b[:]))
 }
 
 // SenderPeer is the name agent_send sends to whoever sent this agent the

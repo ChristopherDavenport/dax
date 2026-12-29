@@ -274,6 +274,7 @@ func (c *peerSet) connectAgents(call context.Context) (*agentLink, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.callsOf(server)
 	// Not the call's context: the connection outlives it, and holds nothing
 	// of it.
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
@@ -284,7 +285,7 @@ func (c *peerSet) connectAgents(call context.Context) (*agentLink, error) {
 	}
 	// Of all servers this one alone is asked which agent a call reached: the
 	// recorder takes the answer for the session's own word (agent's linkedTools).
-	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents(), mcpclient.WithRecords(a2amcp.ReachedNS)); err != nil {
+	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents(), mcpclient.WithRecords(a2amcp.ReachedNS), mcpclient.WithClientSetup(numbered)); err != nil {
 		_ = l.server.Close()
 		return nil, err
 	}
@@ -430,15 +431,16 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if call.Args, err = c.withFiles(ctx, e != nil || c.def(name).Name != "", call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
-	w := &agentCall{ctx: ctx, id: call.ID, message: true, context: ids.Context, task: ids.Task}
-	defer c.at(name, w)()
+	w := &agentCall{ctx: ctx, id: call.ID, name: name, message: true, context: ids.Context, task: ids.Task}
+	on, done := c.at(ctx, w)
+	defer done()
 	// Looked at while the peer counts as working, which a close of the
 	// workspace sees (atWork).
 	if p := c.peer(name); p != nil && p.workspaceGone() != "" {
 		return agenttool.Result{}, fmt.Errorf("the agent %s takes no message: %s", name, p.workspaceGone())
 	}
 	going := c.atAgent(name, w.task)
-	res, err := t.Execute(ctx, call)
+	res, err := t.Execute(on, call)
 	c.mu.Lock()
 	w.answered = true
 	p := c.peers[name] // the message may have had it built

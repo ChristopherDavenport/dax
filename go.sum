@@ -14,8 +14,8 @@ cloud.google.com/go/auth/oauth2adapt v0.2.8 h1:keo8NaayQZ6wimpNSmW5OPc283g65QNIi
 cloud.google.com/go/auth/oauth2adapt v0.2.8/go.mod h1:XQ9y31RkqZCcwJWNSx2Xvric3RrU88hAYYbjDWYDL+c=
 cloud.google.com/go/compute/metadata v0.9.0 h1:pDUj4QMoPejqq20dK0Pg2N4yG9zIkYGdBtwLoEkH9Zs=
 cloud.google.com/go/compute/metadata v0.9.0/go.mod h1:E0bWwX5wTnLPedCKqk3pJmVgCBSM6qQI1yTBdEb3C10=
-github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229100543-16cfb4ab95e4 h1:rg6aNDMq/KraIxdsu6b3bOOHF8tikFzwLBeZnnIyas4=
-github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229100543-16cfb4ab95e4/go.mod h1:KILht9cTOMVGSDHI3b/APPSRprirTdcUcUXHOok71i8=
+github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229175636-e713e1643c92 h1:JmDsGENxmMhPj8sDeH9aA0Gjlp0tTY0X/FhnJ+H5OL4=
+github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229175636-e713e1643c92/go.mod h1:KILht9cTOMVGSDHI3b/APPSRprirTdcUcUXHOok71i8=
 github.com/ChristopherDavenport/agentconsole v0.0.48 h1:dxBAqqz9Lwwf+qD5BbMmG5tXJELjyaoRIo0yFHjlXyA=
 github.com/ChristopherDavenport/agentconsole v0.0.48/go.mod h1:k9osI/V/ll9gVikD/vFkQkbHLRqisOqL3vNA6HWns9E=
 github.com/ChristopherDavenport/agentecosystem v0.0.12 h1:uf7wkkiaszm0voR3i8uuYwyrHwpfKEo4PGZt0v9g6iY=

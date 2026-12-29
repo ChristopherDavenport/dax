@@ -11,6 +11,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/openresponses/echo"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
@@ -71,5 +72,55 @@ func TestAToolThatIsNotThereIsMissing(t *testing.T) {
 	}
 	if got := (&peer{kit: kit}).missing([]string{"read", "mcp__docs__gone"}); !slices.Equal(got, []string{"mcp__docs__gone"}) {
 		t.Errorf("missing %q", got)
+	}
+}
+
+// What ends an agent is said by who asked for it, not by what else is going on at it.
+// Only agent_close brings back what the agent made and forgets the agent; the end of its
+// loop does neither, with a message on its way too, since nothing on the record says that
+// it is closed; and an agent whose making was given up leaves the one before it.
+func TestTheEndOfAPeerIsWhoeverAskedForIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		call *agentCall // that asks, nil for the end of the loop
+		was  string     // the model of the definition before
+		want string     // that of the definition after, "" for none
+		back bool
+	}{
+		{name: "the loop's end", want: "now"},
+		{name: "agent_close", call: &agentCall{name: "w", closing: true}, back: true},
+		{name: "a create given up", call: &agentCall{name: "w"}},
+		{name: "another in its place given up", call: &agentCall{name: "w"}, was: "before", want: "before"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c, p := closeSet(t)
+			cfg := agentturn.Config{Model: &echo.Adapter{}, ModelName: "echo"}
+			p.exec = fronta2a.New(cfg)
+			var err error
+			if p.kit, err = agentkit.New(t.Context(), agentkit.WithModel(cfg.Model, "echo")); err != nil {
+				t.Fatal(err)
+			}
+			back := false
+			p.holder.Made(func(context.Context) (string, error) { back = true; return "", nil })
+			c.defs["w"] = Definition{Name: "w", Model: "now"}
+			if tc.was != "" {
+				p.was = Definition{Name: "w", Model: tc.was}
+			}
+			_, sent := c.at(t.Context(), &agentCall{ctx: t.Context(), name: "w", message: true})
+			defer sent()
+			ctx := t.Context()
+			if tc.call != nil {
+				tc.call.ctx = ctx
+				ctx = context.WithValue(ctx, callKey{}, tc.call)
+			}
+			if _, err := p.end(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.def("w").Model; got != tc.want || back != tc.back {
+				t.Errorf("the definition left is of %q, and what it made was brought back %v; want %q and %v", got, back, tc.want, tc.back)
+			}
+		})
 	}
 }

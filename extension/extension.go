@@ -165,14 +165,16 @@ type Extension struct {
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task, explore, fork, peer_create
-	// and peer_send. A call of one is answered as an unknown tool's and nobody
+	// and that no longer exist, each with the tool a rule is to name in its
+	// place, "" for none: dax-a2a's task, explore, fork, peer_create
+	// and peer_send. A rule of the user's or the project's on one is an error
+	// as the session starts, since it would match nothing, a deny too. A call of one is answered as an unknown tool's and nobody
 	// is asked about it, whether the model makes it now or a resumed
 	// session holds it for approval. A name the session has a tool for today, this
 	// extension's or another's, is not retired. It is for a tool that is
 	// gone, not for one an option of the session leaves out, whose held
 	// call is still the person's to decide.
-	Retired []string
+	Retired map[string]string
 	// Agent is what the extension gives an agent the session makes
 	// (dax-a2a's agent_create), beside its Tools: opts are options of that
 	// agent's kit, as Kit's are of the main agent's (dax-memory's store), and
@@ -956,14 +958,16 @@ func claims(by map[string]Extension, e Extension, name string) (keep bool, other
 	prev, ok := by[name]
 	switch {
 	case !ok:
-	case slices.Contains(e.Retired, name):
+	case retires(e, name):
 		return false, ""
-	case !slices.Contains(prev.Retired, name):
+	case !retires(prev, name):
 		return false, prev.Name
 	}
 	by[name] = e
 	return true, ""
 }
+
+func retires(e Extension, name string) bool { _, ok := e.Retired[name]; return ok }
 
 // Summarizers are the extensions' summarizers for a session rooted at
 // dir, for a front to hand the terminal client beside Renderers. Two

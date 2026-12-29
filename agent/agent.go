@@ -822,7 +822,7 @@ type Session struct {
 	nestedMD func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
 	// retiredNames are the names the extensions declare removed
 	// (extension.Extension.Retired), read through retired.
-	retiredNames map[string]bool
+	retiredNames map[string]string
 	// bound are the IDs of the tool sets the session has a tool of, which an
 	// extension's InstructWhenBound is judged by (systemPrompt).
 	bound map[string]bool
@@ -1349,6 +1349,9 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	if s.afterTool = agentturn.ChainAfterToolCall(afters...); s.afterTool != nil {
 		kopts = append(kopts, agentkit.WithAfterToolCall(s.afterTool))
+	}
+	if err := a.goneRule(xenv.Rules()); err != nil {
+		return nil, err
 	}
 	for _, e := range o.Extensions {
 		if e.Kit == nil {

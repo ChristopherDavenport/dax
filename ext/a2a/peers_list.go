@@ -35,8 +35,6 @@ func (c *peerSet) list(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			more = append(more, name+" takes no message: "+p.workspaceGone())
 		case p == nil && c.unrun(d) != "":
 			more = append(more, name+" is not run, and a message to it is refused: "+c.unrun(d))
-		case d.given:
-			more = append(more, name+" was given to you: it is your own, and not yours to close")
 		}
 	}
 	none := len(c.defs) == 0 && !slices.ContainsFunc(c.reaches, func(e *entry) bool { return e.err == nil })

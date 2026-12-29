@@ -26,10 +26,11 @@ type callerIn struct{}
 // what the context says.
 type loopEnv struct{ extension.Env }
 
-func (loopEnv) Kit() *agentkit.Kit                            { return &agentkit.Kit{} }
-func (loopEnv) OnClose(func())                                {}
-func (loopEnv) EndsWithSession(func(agentturn.KeptTask) bool) {}
-func (loopEnv) Log(string, ...any)                            {}
+func (loopEnv) Kit() *agentkit.Kit                                                    { return &agentkit.Kit{} }
+func (loopEnv) OnClose(func())                                                        {}
+func (loopEnv) EndsWithSession(func(agentturn.KeptTask) bool)                         {}
+func (loopEnv) Log(string, ...any)                                                    {}
+func (loopEnv) SharedTasks(context.Context, func(string) bool) []extension.SharedTask { return nil }
 func (loopEnv) Caller(ctx context.Context) (string, bool) {
 	who, ok := ctx.Value(callerIn{}).(string)
 	return who, ok

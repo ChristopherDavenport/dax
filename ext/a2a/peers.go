@@ -167,7 +167,7 @@ func readDefinition(data json.RawMessage) (d Definition, ok bool) {
 	strict := json.NewDecoder(bytes.NewReader(data))
 	strict.DisallowUnknownFields()
 	if strict.Decode(&Definition{}) != nil || d.Model == "main" || d.Model == "subagent" ||
-		slices.ContainsFunc(d.Tools, func(n string) bool { return newNames[strings.TrimSpace(n)] != "" }) {
+		slices.ContainsFunc(d.Tools, func(n string) bool { return retired[strings.TrimSpace(n)] != "" }) {
 		d.why = madeByOlder
 	}
 	return d, true
@@ -267,11 +267,13 @@ type peerSet struct {
 	// Which agents there are, and what is asked of their names, contexts and tasks,
 	// is a2a-mcp's to know (link). mu guards what dax knows of the made ones, by name:
 	// defs are their definitions, those the loop was given among them, peers those
-	// built, and under the loop's calls going on at one (agentCall).
-	mu    sync.Mutex
-	defs  map[string]Definition
-	peers map[string]*peer
-	under map[string]*agentCall
+	// built, and calling the loop's calls going on at one, by number (at), of which
+	// there were called.
+	mu      sync.Mutex
+	defs    map[string]Definition
+	peers   map[string]*peer
+	calling map[string]*agentCall
+	called  int
 	// link is the loop's way to its agents (agents.go), nil until
 	// its first use; agentsMu guards it, apart from mu, since making it
 	// connects.
@@ -287,6 +289,8 @@ type peer struct {
 	// gen is the peer's generation, and def the definition it was built from.
 	gen int
 	def Definition
+	// was is the definition of the name before it, one with no name for none.
+	was Definition
 	// client and card are how its loop's server reaches it, kit what its agents are
 	// built from, one for all its conversations, and exec the executor it is
 	// served by.
@@ -383,7 +387,8 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if call.Args, err = plainLists(call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
-	defer c.at(name, &agentCall{ctx: ctx})()
+	ctx, done := c.at(ctx, &agentCall{ctx: ctx, name: name})
+	defer done()
 	return t.Execute(ctx, call)
 }
 
@@ -444,7 +449,7 @@ func (c *peerSet) restore(ctx context.Context) ([]a2amcp.Entry, error) {
 			c.env.Log("agent %s: %s", d.Name, d.why)
 		}
 		says := strings.Trim(d.Description+"; "+c.detail(d, cmp.Or(d.ResolvedModel, d.Model), d.Tools), "; ")
-		entries = append(entries, a2amcp.Entry{Spec: a2amcp.Spec{Name: d.Name, Description: says}, Generation: d.Generation, Contexts: d.contexts(spawned)})
+		entries = append(entries, a2amcp.Entry{Spec: a2amcp.Spec{Name: d.Name, Description: says}, Generation: d.Generation, Contexts: d.contexts(spawned), Given: d.given})
 	}
 	return entries, nil
 }
@@ -457,7 +462,7 @@ func (c *peerSet) keep(ctx context.Context, e a2amcp.Entry) error {
 	name := e.Spec.Name
 	c.mu.Lock()
 	d := c.defs[name]
-	if w := c.under[name]; w != nil {
+	if w := callOf(ctx); w != nil {
 		ctx = w.ctx
 	}
 	if e.Closed {
@@ -475,11 +480,8 @@ func (c *peerSet) keep(ctx context.Context, e a2amcp.Entry) error {
 
 // Make implements a2amcp.Maker: it builds the peer, serves it and runs nothing.
 // The call it is for, whose context does not cross MCP, says whose it is.
-func (c *peerSet) Make(_ context.Context, e a2amcp.Entry, again bool) (*a2amcp.Made, error) {
-	name := e.Spec.Name
-	c.mu.Lock()
-	w, d := c.under[name], c.defs[name]
-	c.mu.Unlock()
+func (c *peerSet) Make(ctx context.Context, e a2amcp.Entry, again bool) (*a2amcp.Made, error) {
+	name, w, d := e.Spec.Name, callOf(ctx), c.def(e.Spec.Name)
 	if w == nil {
 		return nil, errors.New("the call was given up")
 	}
@@ -511,6 +513,7 @@ func (c *peerSet) Make(_ context.Context, e a2amcp.Entry, again bool) (*a2amcp.M
 	}
 	d.ResolvedModel = p.has.Model
 	c.mu.Lock()
+	p.was = c.defs[name]
 	c.defs[name], c.peers[name] = d, p
 	c.mu.Unlock()
 	if d.Workspace != "" {
@@ -552,15 +555,9 @@ func (c *peerSet) defineNew(ctx context.Context, e a2amcp.Entry) (Definition, ag
 		return fail(errors.New("workdir is a directory of your own workspace, where an agent given workspace does not work: leave one of them out"))
 	}
 	// Another in the place of one that could not be built again goes on with its
-	// conversations: not one of an agent that worked where this one does not, nor one
-	// that is another's to say.
-	c.mu.Lock()
-	had := c.defs[e.Spec.Name]
-	c.mu.Unlock()
-	switch why := cmp.Or(had.why, had.gone()); {
-	case had.given:
-		return fail(errors.New("the name is an agent's that you were given: choose another"))
-	case why != "":
+	// conversations: not one of an agent that worked where this one does not.
+	had := c.def(e.Spec.Name)
+	if why := cmp.Or(had.why, had.gone()); why != "" {
 		return fail(fmt.Errorf("the one of that name on the record is not available: %s. Close it with %s first", why, CloseTool))
 	}
 	d := Definition{Name: e.Spec.Name, Description: e.Spec.Description, Instructions: e.Spec.Instructions, Generation: e.Generation,

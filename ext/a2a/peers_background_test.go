@@ -12,6 +12,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
+	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -74,21 +75,32 @@ func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 	}
 }
 
-// A rule on a tool by the name it had up to v0.0.112 would match nothing, a deny too:
-// it stops the session with the name to write.
+// A rule on a tool that is gone, or by the name it had up to v0.0.112, would match
+// nothing, a deny too: it stops the session with the name to write, unless the program
+// has a tool of that name itself.
 func TestARuleOnAnOldToolNameIsAnError(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		policy policy.Settings
+		own    string // a tool of the program's
 		want   string // "" for a session that starts
 	}{
 		{name: "the user's deny", policy: policy.Settings{UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"peer_create"}}},
-			want: `the deny rule "peer_create" (user, /home/u/config.json) names a tool that is called agent_create now: write agent_create`},
+			want: `the deny rule "peer_create" (user, /home/u/config.json) names a tool that is gone: write agent_create`},
 		{name: "one with a specifier", policy: policy.Settings{User: policy.Rules{Allow: []string{"bash", "peer_close(peer:drop:*)"}}},
-			want: `the allow rule "peer_close(peer:drop:*)" (user) names a tool that is called agent_close now: write agent_close(peer:drop:*)`},
+			want: `the allow rule "peer_close(peer:drop:*)" (user) names a tool that is gone: write agent_close(peer:drop:*)`},
 		{name: "the project's ask", policy: policy.Settings{ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Ask: []string{"peers"}}},
-			want: `the ask rule "peers" (project, /work/.dax/config.json) names a tool that is called agents now: write agents`},
+			want: `the ask rule "peers" (project, /work/.dax/config.json) names a tool that is gone: write agents`},
+		{name: "a deny of a tool that is gone", policy: policy.Settings{UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"task"}}},
+			want: `the deny rule "task" (user, /home/u/config.json) names a tool that is gone: write agent_create`},
+		{name: "an ask of another", policy: policy.Settings{Project: policy.Rules{Ask: []string{"fork"}}},
+			want: `the ask rule "fork" (project) names a tool that is gone: write agent_create`},
+		{name: "one of a tool of the program's own", policy: policy.Settings{User: policy.Rules{Deny: []string{"task"}, Ask: []string{"peers"}}}, own: "task",
+			want: `the ask rule "peers"`},
+		{name: "a deny of the program's own alone", policy: policy.Settings{User: policy.Rules{Deny: []string{"task"}}}, own: "task"},
+		// A rule's tool name is matched as written, so another spelling names no tool that was.
+		{name: "another spelling is another name", policy: policy.Settings{User: policy.Rules{Deny: []string{"Task", "Peers"}}}},
 		{name: "a tool gone without another in its place, with a specifier", policy: policy.Settings{User: policy.Rules{Allow: []string{"task_model(opus-9)"}}},
 			want: "no matcher for the rule's tool"},
 		{name: "one that was saved", policy: policy.Settings{Saved: []string{"peer_send", "peer_close(peer:drop:*)", "task_model(opus-9)"}}},
@@ -99,6 +111,9 @@ func TestARuleOnAnOldToolNameIsAnError(t *testing.T) {
 			o := peerOptions(&told{}, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
 			tc.policy.Builtin, tc.policy.Fallback = true, "ask"
 			o.Policy = &tc.policy
+			if tc.own != "" {
+				o.Extensions = append(o.Extensions, extension.Extension{Name: "own", Owns: []string{tc.own}})
+			}
 			s, err := agent.New(t.Context(), o)
 			if err == nil {
 				s.Close()
