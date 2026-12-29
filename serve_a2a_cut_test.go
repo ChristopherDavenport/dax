@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -134,27 +135,55 @@ func TestASessionAPersonHoldsIsNotTakenAsCut(t *testing.T) {
 	}
 }
 
-// A run a person had going in the conversation's session when their dax died is
-// theirs, and no caller reads it.
-func TestAPersonsCutRunIsNoCallers(t *testing.T) {
+// The whole session is what a cut turn is taken from, so one that holds a run of
+// anyone else's, going or long over, is not taken: a person's who resumed it, or
+// another caller's. That is said once, and the caller goes on without the turn.
+func TestASessionSomeoneElseRanInIsNoCallers(t *testing.T) {
 	t.Parallel()
-	project, sessions, session, dir := cutServe(t)
-	store, err := cas.Open(sessions)
-	must(t, err)
-	sess, err := store.Open(t.Context(), session)
-	must(t, err)
-	end, err := sess.EndRun(agentsession.ReasonError, "")
-	must(t, err)
-	_, err = store.Append(t.Context(), session, end)
-	must(t, err)
-	start := agentsession.NewRunStart("theirs", "input", "")
-	start.Trigger = &agentsession.Trigger{Kind: agentsession.TriggerHuman}
-	_, err = store.Append(t.Context(), session, start)
-	must(t, err)
-	must(t, store.Close())
-	again, model := serveAgain(t, project, sessions, dir)
-	if got := tellAlice(t, again, model, "and now"); !slices.Equal(got, []string{"and now"}) {
-		t.Errorf("the model reads %q", got)
+	person := agentsession.Trigger{Kind: agentsession.TriggerHuman}
+	alice := agentsession.Trigger{Kind: agentturn.TriggerA2A, Ref: "alice"}
+	for name, c := range map[string]struct {
+		runs  []agentsession.Trigger // after alice's own, the last left open
+		taken bool
+	}{
+		"a person's run was cut":        {runs: []agentsession.Trigger{person}},
+		"a person's run ended before":   {runs: []agentsession.Trigger{person, alice}},
+		"another caller's ended before": {runs: []agentsession.Trigger{{Kind: agentturn.TriggerA2A, Ref: "bob"}, alice}},
+		"one of a kind nobody knows":    {runs: []agentsession.Trigger{{Kind: "control", Ref: "ci"}, alice}},
+		"one with no trigger":           {runs: []agentsession.Trigger{{}, alice}},
+		"alice's own and what followed": {runs: []agentsession.Trigger{alice, {Kind: agentturn.TriggerCallee, Ref: "call_1"}}, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			project, sessions, session, dir := cutServe(t)
+			store, err := cas.Open(sessions)
+			must(t, err)
+			sess, err := store.Open(t.Context(), session)
+			must(t, err)
+			for i, by := range c.runs {
+				end, err := sess.EndRun(agentsession.ReasonError, "")
+				must(t, err)
+				_, err = store.Append(t.Context(), session, end)
+				must(t, err)
+				start := agentsession.NewRunStart(fmt.Sprintf("run-%d", i), "input", "")
+				if by.Kind != "" {
+					start.Trigger = &by
+				}
+				_, err = store.Append(t.Context(), session, start)
+				must(t, err)
+				sess, err = store.Open(t.Context(), session)
+				must(t, err)
+			}
+			must(t, store.Close())
+			again, model := serveAgain(t, project, sessions, dir)
+			got := tellAlice(t, again, model, "and now")
+			if taken := len(got) > 1 && got[0] == "start it"; taken != c.taken || !c.taken && !slices.Equal(got, []string{"and now"}) {
+				t.Errorf("the model reads %q; want the session taken: %v", got, c.taken)
+			}
+			if left, _ := os.ReadDir(filepath.Join(dir, "working")); len(left) != 0 {
+				t.Errorf("%d conversations are still marked at work", len(left))
+			}
+		})
 	}
 }
 

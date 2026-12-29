@@ -631,8 +631,8 @@ func (s *a2aStore) takeCut(ctx context.Context, rec *session.Recorder, contextID
 	var t agentturn.Transcript
 	if id != "" {
 		t, err = cutTranscript(ctx, rec, id)
-		if errors.Is(err, agentsession.ErrNoSession) {
-			// It was deleted: said once, not at every start.
+		if errors.Is(err, agentsession.ErrNoSession) || errors.Is(err, errNotCallers) {
+			// It stays so: said once, not at every start.
 			return errors.Join(err, os.Remove(s.workingFile(contextID)))
 		}
 		if err != nil {
@@ -645,11 +645,11 @@ func (s *a2aStore) takeCut(ctx context.Context, rec *session.Recorder, contextID
 	return s.Save(ctx, contextID, t)
 }
 
-// cutTranscript is the transcript of the session id, for one whose last run, a
-// caller's, was cut with the process that ran it, each call the cut left
-// answered with what is known of it; nil for any other. A session a person
-// resumed and still has open is locked, which is the error; a run of theirs that
-// was cut is no caller's.
+// cutTranscript is the transcript of the session id, for one whose last run was
+// cut with the process that ran it, each call the cut left answered with what is
+// known of it; nil for any other. It is the whole session, so one that someone
+// else ran in is errNotCallers. One a person resumed and still has open is
+// locked, which is the error.
 func cutTranscript(ctx context.Context, rec *session.Recorder, id string) (agentturn.Transcript, error) {
 	store := rec.Store()
 	sess, err := store.Open(ctx, id)
@@ -660,11 +660,14 @@ func cutTranscript(ctx context.Context, rec *session.Recorder, id string) (agent
 		// Whoever wants the session next may have it: a caller, or a person.
 		defer r.Release(id)
 	}
-	run, err := sess.OpenRun(sess.Leaf())
-	if run == nil || err != nil {
+	runs, err := sess.Runs(sess.Leaf())
+	if err != nil {
 		return nil, err
 	}
-	if by := run.Start.Trigger; by == nil || by.Kind == agentturn.TriggerHuman {
+	if err := callersOnly(runs); err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 || runs[len(runs)-1].End != nil {
 		return nil, nil
 	}
 	opts := append(rec.ReadOptions(), session.WithContext(ctx))
@@ -685,6 +688,31 @@ func cutTranscript(ctx context.Context, rec *session.Recorder, id string) (agent
 		items = append(items, out)
 	}
 	return agentturn.Transcript(items), nil
+}
+
+var errNotCallers = errors.New("its session holds a run that is not the caller's")
+
+// callersOnly is errNotCallers unless every run is one caller's, or one the agent
+// raised itself for what came of those: a task's late result or an event.
+func callersOnly(runs []*agentsession.Run) error {
+	caller, seen := "", false
+	for _, run := range runs {
+		by := run.Start.Trigger
+		if by == nil {
+			return fmt.Errorf("%w: one that names nobody", errNotCallers)
+		}
+		switch by.Kind {
+		case agentturn.TriggerCallee, agentturn.TriggerToolEvent, agentturn.TriggerSourceEvent:
+		case agentturn.TriggerA2A:
+			if seen && by.Ref != caller {
+				return fmt.Errorf("%w: another caller's", errNotCallers)
+			}
+			caller, seen = by.Ref, true
+		default:
+			return fmt.Errorf("%w: one of kind %q", errNotCallers, by.Kind)
+		}
+	}
+	return nil
 }
 
 // cutOutput answers a call a kill left open. It never says the call did not
