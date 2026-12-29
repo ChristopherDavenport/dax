@@ -646,6 +646,7 @@ func TestAPeersHeldCallsAreAskedOnTheScreen(t *testing.T) {
 	r.waitAsked(`read {"path":".env"}`)
 	r.type_("n\r")
 	r.waitOutput("all done")
+	waitAnswered(t, r.sess)
 	r.quit()
 	if _, err := os.Stat(filepath.Join(r.dir, "CHILD")); err == nil {
 		t.Error("the child's touch ran")
