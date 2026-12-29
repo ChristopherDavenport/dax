@@ -1285,7 +1285,7 @@ servers](#trusting-offered-servers)).
 | `check`, `check_status`, `check_output` | named checks, where the workspace serves them (a box's, from the box host config; an executor's or an ssh remote's `serve --checks`), or your own file's in a local session; see [Checks](#checks). Allowed unasked, but for a derived check's run |
 | `fetch` | a box place's fetch of an ecosystem's dependencies through the place maker (the box's own tool); asked of you each time unless you allow it, or the box is a `clone` ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)) |
 | `read_output` | the whole of a result that was cut to `bash_max_output` or `mcp_max_output`, by the output id (`out_…`) it names: numbered lines from an offset, or the lines matching a pattern. It reads only an output this session kept, never a blob by its hash or another session's, where the session runs |
-| `background` | a long-lived command (a dev server, a watcher) started in the background (`start`); one still running is a task, which `task_output` reads while it runs (the last 16 KiB of what came since the last read) and `task_cancel` stops, and whose end comes by itself; at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks. Through an executor over HTTP, which takes no task, it runs on with nothing that reads it or reports its end. In a workspace that cannot start a process, run the command with `bash` |
+| `background` | a long-lived command (a dev server, a watcher) started in the background (`start`); one still running is a task, which `task_output` reads while it runs (the last 16 KiB of what came since the last read) and `task_cancel` stops, and whose end comes by itself; at most 8 running, each ended with the session. A start is decided as `bash`'s call of its line (the same rules, the same stamp), so `git status` starts unasked and `npm run dev` asks. Through an executor over HTTP, which takes no task, no message comes when it ends, and the tool itself has `list`, `output`, `wait` and `stop`. In a workspace that cannot start a process, run the command with `bash` |
 
 The file tools are confined to the working directory. A path that is
 absolute outside it, climbs out with `..`, or goes out through a
@@ -2634,7 +2634,9 @@ run instead. A line outside the subset that writes through a redirect
 rule allows it) it is stamped with the files its redirects write, and it
 runs as typed only while they are still those files: a target that
 became a link to `.env` after your yes is refused the same way. Only dax
-can stamp a call; one the model stamps is refused. `ls` with a glob runs with the
+can stamp a call; one the model stamps is refused. A stamp holds while this
+dax runs: a call that waited through a restart is stamped anew as the
+session opens, on the files as they are then. `ls` with a glob runs with the
 expansion after a `--`, so a file called `-n` is a name.
 
 *Secret-looking files ask* (any case, and under any name: a link to one is
@@ -2658,17 +2660,31 @@ auto-allow environment, so the repository's `core.fsmonitor`, `hooksPath`,
 `sshCommand`, `pager` and gpg program count as well, and the question names
 the key.
 
-A command outside the subset is still cut into its parts, so a deny or ask
-rule for `rm` reaches `git status; rm x`, a redirect to a file is decided
-as a write of the file it opens, and the question names the part it is
-asking about. The target is read as a file tool's path is: normalised from
+A command outside the subset is still read, with a parser of bash's
+grammar, so a deny or ask rule for `rm` reaches it wherever it stands in the
+line: `git status; rm x`, `echo $(rm x)`, a loop's or a function's body,
+`X=1 rm x`, `$SUDO rm x`, `"rm" x`. It does not reach what another command
+starts (`env rm x`, `command rm x`, `xargs rm`, `bash -c 'rm x'`),
+`/bin/rm x`, `$X x`, a script, or `time rm x` in a line of the subset; a
+deny rule is no wall, so use a box where it must hold. A line of a
+here-document that begins with `rm` is met too, whatever reads it, but not
+in `$(cat <<EOF)`, the usual commit message; the rest of what a shell reads
+on its input is not.
+
+A redirect to a file is decided as a write of the file it opens, and the
+question names the part it is asking about. The target is read as a file tool's path is: normalised from
 the directory the line is in (after a plain `cd DIR`, and from the root as
 well), and through its links, so `"deny": ["write(.env)"]` refuses
 `echo x > notes` when `notes` is a link to `.env`, and
 `cd sub && echo x > ../.env`. A target whose links the workspace cannot
 read, or that leads out of it, adds a subject no rule names; one bash
 expands (`$HOME/x`, `~/x`, a glob) is decided as its text.
-The cut is for the question and for deny and ask rules. Nothing is allowed
+
+A line that cannot be read as bash is refused in every mode, with the place.
+A few valid ones are too, such as `EOF)"` on one line, `$((cmd) | cmd)` and
+`!(cmd)`, and the error says how to write them.
+
+This reading is for the question and for deny and ask rules. Nothing is allowed
 because of it: a command outside the subset is allowed only by a bare
 `bash` allow rule or `"fallback": "allow"`. Inside the subset a command
 the list above does not govern (`make`, `rm`) is for your rules, one stage
@@ -2739,7 +2755,9 @@ for the session (a skill's) survives a switch. A project's
 `default_mode` may only be stricter than yours (`plan` or `dontAsk`), and
 `--mode` is over both. The policy changes for the next call decided: a
 switch typed during a run waits for the run's next turn, so no batch of
-calls is decided under two policies. Each switch is on the record, as
+calls is decided under two policies. One made while a question is open is in
+force at once: approve the call in plan mode and it is refused, go back to
+the mode you came from first and it runs. Each switch is on the record, as
 agentpolicy's replacement of the policy (`replaced the policy: mode
 acceptEdits (/mode)`) and a `dax.mode` entry, which a session started in
 a mode other than `default` also holds from its start, and the model is
@@ -2872,8 +2890,9 @@ workspace, in the directory dax started in, with the environment every
 child gets, less every secret (see
 [Environment of commands and servers](#environment-of-commands-and-servers)).
 A hook is asked once per call however often the policy decides it
-(a held call, a sibling's reading, dontAsk's probe), its answer kept
-by call ID and arguments.
+(a held call, a sibling's reading, dontAsk's probe, rules that change
+meanwhile), its answer kept by call ID and arguments. After a restart it is
+asked again, as the session opens, about each call still waiting for you.
 
 ### Shadow judging
 
@@ -3189,7 +3208,19 @@ program, the part of a command line. A call the policy only held beside
 the one it asks about is not shown: your answer to the batch decides it.
 A call that was started before it was held says it may have run. A
 session that stopped with a call held for approval opens with it on the
-panel, and a prompt waits until it is answered. Everything that can ask is answered on
+panel, and a prompt waits until it is answered. The question is then the
+one your rules ask today. A call they now deny is not shown: your next
+prompt goes through, and the model reads that the call was refused. A call
+that waited beside it does not run on that prompt either: the model reads
+that it did not run and may call it again. The same
+goes for a plan that waited, unless you resume with `--mode plan`: outside
+plan mode there is nothing to approve. If the rules change while a question
+is open, by a mode switch say, your answer is held to the new ones: a call
+they deny does not run even if you approve it, and a call held beside it
+that would now ask does not run, and the model is told to call it again.
+A sub-agent's call is not held to a switch made while you are asked about
+it: your yes runs it.
+Everything that can ask is answered on
 screen; nothing reads standard input once the client has the terminal. Two
 things cannot be a permission, which a run that ended answers, since the
 call that needs the answer is still running; the client asks them as

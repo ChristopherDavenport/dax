@@ -538,7 +538,8 @@ func TestAMatcherMayNotGiveAServedToolsSubjects(t *testing.T) {
 }
 
 // The task a tool of Tools hands back is the server's to the session: it
-// is listed under the server's ID, its end is the call's late result, and
+// is listed under the ID the tool gave it, which is the one the tool's text
+// may name (workspace-mcp v0.0.32), its end is the call's late result, and
 // once the session is closed and resumed no task record is left open, the
 // close having ended the one still running.
 func TestAToolsOwnTaskIsTheServersToTheSession(t *testing.T) {
@@ -557,10 +558,13 @@ func TestAToolsOwnTaskIsTheServersToTheSession(t *testing.T) {
 	if len(tasks) != 2 {
 		t.Fatalf("tasks = %v, want the two jobs'", tasks)
 	}
+	var ids []string
 	for _, task := range tasks {
-		if id := task.ID(); id == "a" || id == "b" {
-			t.Errorf("a job's task is listed as %s, the tool's own ID", id)
-		}
+		ids = append(ids, task.ID())
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"a", "b"}) {
+		t.Errorf("the jobs' tasks are listed as %q, want the tool's own IDs", ids)
 	}
 	board.finish("a")
 	waitCond(t, "the first job's late result", func() bool { return strings.Contains(lateOutput(s), "job-a-finished") })

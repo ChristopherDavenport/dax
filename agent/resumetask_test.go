@@ -48,7 +48,7 @@ func (j jobTask) Cancel(context.Context) error { return nil }
 
 // ext adds job through its kit, so the tool runs where the session does
 // and its task is the session's to hold as the board made it: the task of
-// a tool of Tools reaches the session over MCP, under the server's ID.
+// a tool of Tools reaches the session over MCP, as the server's.
 func (b *jobBoard) ext() extension.Extension {
 	return kitTool("jobs", b.job())
 }

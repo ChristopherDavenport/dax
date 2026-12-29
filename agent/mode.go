@@ -484,6 +484,21 @@ func peerPolicy(st policy.Settings) (agentpolicy.Policy, error) {
 	return policy.Build(st)
 }
 
+// errNotBuilt fails a decision made before the session has its kit.
+var errNotBuilt = errors.New("the session is still being opened")
+
+// notYet is the policy's hook that fails while the kit is being built. A
+// resumed session's kit reads the calls that wait on an answer again as it
+// is built, before the other hooks, and the claims of tools the kit has,
+// can look anything up in it. A call whose hook fails is left as the record
+// has it, and is read once the session has its kit (Kit.ReadAgentOptions).
+func (s *Session) notYet(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+	if s.Kit == nil {
+		return nil, errNotBuilt
+	}
+	return nil, nil
+}
+
 // dontAskProbe marks the decision dontAskRefusal asks the engine for,
 // which the hook itself sits out.
 type dontAskProbe struct{}

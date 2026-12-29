@@ -647,7 +647,7 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 		case r := <-done:
 			running = false
 			switch {
-			case errors.Is(r.err, agent.ErrHeld):
+			case errors.Is(r.err, agent.ErrHeld) && len(agent.HeldPermissions(t)) > 0:
 				// The session stopped with calls held for approval: they
 				// are answered first, and the prompt steers that run.
 				steerText = sent
@@ -656,23 +656,7 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 					// a steer of text would lose: it is not sent.
 					fmt.Fprintf(w, "[calls wait for approval; %s was not sent: run it again once they are answered]\n", view.Clean(sentCommand))
 				}
-				if perms := agent.HeldPermissions(t); len(perms) > 0 {
-					ask(perms)
-					continue
-				}
-				// Every held call was held only beside a question
-				// already answered: the kit releases them with no
-				// answers, and the prompt steers that run.
-				text := steerText
-				steerText = ""
-				start(func() (*agentturn.RunEnd, error) {
-					if text != "" {
-						if err := t.Queue(byPerson, agentturn.QueueSteer, openresponses.UserText(text)); err != nil {
-							return nil, err
-						}
-					}
-					return t.Resume(byPerson)
-				})
+				ask(agent.HeldPermissions(t))
 				continue
 			case r.err != nil:
 				if s, ok := render.Explain(r.err, true); ok {

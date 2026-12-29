@@ -58,6 +58,38 @@ func TestURLWorkspace(t *testing.T) {
 	}
 }
 
+// Over HTTP no call makes a task, so the background tool itself lists, reads
+// and stops what it started.
+func TestAProcessOverHTTPIsReachedByTheToolThatStartedIt(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b := newRemoteBox(t)
+	done := make(chan struct{})
+	ts := httptest.NewServer(offer.Handler(b.srv, done))
+	t.Cleanup(func() {
+		close(done)
+		ts.CloseClientConnections()
+		ts.Close()
+	})
+	ex, err := OpenWorkspace(ctx, URLWorkspace(ts.URL), testClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ex.Close()
+	for _, step := range []struct{ args, want string }{
+		{`{"action":"start","command":"echo serving; exec sleep 60"}`, "[1]"},
+		{`{"action":"list"}`, "echo serving"},
+		{`{"action":"wait","id":1,"timeout_seconds":1}`, "[still running after 1s]"},
+		{`{"action":"stop","id":1}`, "[1] exited"},
+	} {
+		res, err := ex.r.Call(ctx, connect.Call{Tool: "background", Call: agenttool.Call{Args: json.RawMessage(step.args)}})
+		if out := tool.Text(res); err != nil || !strings.Contains(out, step.want) {
+			t.Fatalf("%s = %q, %v; want it to say %q", step.args, out, err, step.want)
+		}
+	}
+}
+
 // Client.MaxReadBytes is the session's read limit as the
 // executor's tools take it, capped at the executor's own; a cap below
 // it is a warning naming the flag that would lift it.

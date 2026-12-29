@@ -232,7 +232,41 @@ run is steering; `/follow text` is a follow-up.
 A call the policy asks about ends the run with the call pending. The front
 asks the user, the answer is recorded as a person's, and the run is
 resumed. Calls the policy allowed but held because a sibling asks are
-released with the answer. A call a resumed session found unanswered is
+released with the answer.
+
+The rules may change while calls wait: a mode switch, a saved grant, or a
+restart under another config. A waiting call is then decided again, only
+ever more strictly (agentpolicy's `Release` and `Reopen`). One the rules now
+deny does not run, approved or not, and the model reads why. A held call
+they now ask about does not run either, and the model reads that it may call
+it again. An approval of a call they still allow or ask about stands.
+
+A restart reads the waiting calls when the session opens
+(`Kit.ReadAgentOptions`), once the session has its kit: a policy hook that
+came first (`notYet`) leaves them unread while the kit is being built. So
+the question and its reason are today's, a call now denied is no question,
+"yes, always" is offered again, and the call runs with a stamp of this
+process, since the one on the record holds only in the process that made it.
+Nothing runs and no model is called by opening. When no question is left,
+the next prompt goes past the calls that still wait: none of them runs
+because somebody typed something else. The model reads the prompt once, with
+an output for each call: the refusal, for one the rules deny, and for one
+they allow that it did not run and may be called again. That is
+agentkit's `Control.Prompt`; dax answers the calls itself where one was cut
+off or is a removed tool's. A run that ends waiting on held calls alone is
+another matter: the turn is the same, nobody typed anything, and it goes on
+with them (`releaseAlone`).
+
+In one process nothing reads the calls again at the switch itself. The
+question stays as it was asked, so a trip into plan mode and back keeps it.
+The answer is what meets the new rules.
+
+A sub-agent's question is the exception: it is asked while the sub-agent's
+run goes on, not by a run that ended, and the rules are not read again after
+the answer. A call you approve there runs though a switch made meanwhile
+would deny it.
+
+A call a resumed session found that nobody was asked about is
 answered with text that says what is known: it was cut off and may have
 run; it never reached its tool; it was denied.
 
@@ -477,14 +511,22 @@ included) and a switch rebuilds them and replaces the engine's policy
 with agentpolicy's `SetPolicy`, journaled with the mode as its reason,
 so the sub-agents, which decide through the same engine, follow; a
 switch asked for during a run waits for the run's next `TurnStart`, so
-no batch straddles two policies.
+no batch is decided under two policies. A switch made while a question is
+open changes the rules at once, and the calls that wait are held to them
+when they are answered (see [The run](#the-run)).
 
 A person's "yes, always" is a grant at `policy.RankGrant`, below every
 source: for the session a grant set under the kit's grant scope, kept
 for the project the source `dax:saved` from the user's grants file. It
 answers only an ask made for want of a rule, and dax offers one only
 then (the deferred verdict names no rule), in the words of the tool's
-extension (`GrantRule`).
+extension (`GrantRule`). After a restart the waiting call is decided again
+as the session opens, so the offer is there as before.
+
+A grant can be made while another call is being decided. The policy then
+decides that call again, up to four times, and asks its hooks again. A
+hook of an extension's must bear that. dax-hooks keeps the word of a user's
+PreToolUse hook by call and arguments, so the user's command runs once.
 
 A grant of an MCP server's tool belongs to that server, not to the name.
 `grantServer` (`agent/grantservers.go`) is who declares it and what is
@@ -509,15 +551,23 @@ a resume holds each for its server, in force when that one is there, at
 once or later (ACP's `session/load` starts the editor's servers after it
 resumes), and gives a rule the list names no server for back to none.
 
-`bash` has a subject splitter: the command is cut at unquoted `;`, `&`,
-`|`, `&&`, `||` and newlines, a redirect to a file becomes a subject for
-the write tool on the file it opens (normalised from the directory a
-plain `cd` before it leads to, and from the root, and through the links
-on its way, as a file tool's path is), and command or process
-substitution adds a subject no rule matches. A line with such a redirect
-that the policy lets run is stamped with those subjects and runs as typed
-only while they are the same. Every subject must be allowed for the call to
-be. This is a splitter, not a shell parser, and it errs toward asking.
+`bash` has a subject splitter: a line outside the safe subset is read with
+a parser of bash's grammar (`mvdan.cc/sh`), and every simple command in it
+is a subject, in loops, functions, subshells and substitutions too, its
+words without quotes and leading assignments. The lines of a here-document
+are subjects as they stand, since a shell may read them, except in
+`$(cat <<EOF)`, which is text; they are not parsed, and what they redirect
+to is no write. A redirect to a file becomes a subject for the write tool on
+the file it opens (normalised from the directory a plain `cd` before it
+leads to, and from the root, and through the links on its way, as a file
+tool's path is). A last subject no rule matches keeps any allow rule for a
+command from covering the line. A line with such a redirect that the policy
+lets run is stamped with those subjects and runs as typed only while they
+are the same. Every subject must be allowed for the call to be.
+
+A line that cannot be read, or that the parser is known to read otherwise
+than bash, is refused. Lines made to mislead the parser remain: the box is
+the boundary, a deny rule is not.
 
 ## Security model
 
@@ -529,7 +579,7 @@ sandbox:
    rather than a list of bad syntax. A bash line is allowed only if it
    parses into stages joined by `&&` and `|` in a strict subset of the
    syntax and every stage passes a per-command read-only check (tool.Analyzer),
-   with git's effective config read first; the splitter that reads
+   with git's effective config read first; the parser that reads
    anything else is for the question and for deny and ask rules, and never
    allows.
 2. File tools go through the workspace; on this machine that is an

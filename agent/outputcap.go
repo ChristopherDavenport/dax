@@ -62,10 +62,12 @@ func (s *Session) capOf(name string) int {
 	return config.DefaultToolMaxOutput
 }
 
-// wrapTool is t as the session calls a tool: its images gated, its results cut and the
-// task guidance outermost, so no cap cuts it (taskguidewrap.go).
+// wrapTool is t as the session calls a tool: its images gated, its results cut,
+// a task it hands back known by an ID of its own (taskids.go) and the
+// task guidance, which names that ID, outermost, so no cap cuts it
+// (taskguidewrap.go).
 func (s *Session) wrapTool(t agenttool.Tool) agenttool.Tool {
-	return withTaskGuide(s.capTool(s.imageGate(t)))
+	return withTaskGuide(s.taskIDs.wrap(s.capTool(s.imageGate(t))))
 }
 
 // capTool is t with its results cut to its cap (capOf); t itself for a
