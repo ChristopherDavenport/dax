@@ -970,7 +970,9 @@ itself given agents, or one past `max_subagent_depth`.
   running, as it does the main agent's, and tells the main agent of them at
   its next run. An agent whose conversation goes on reads of a call that was
   running that it was cut off, and of one that waited for your approval that
-  it did not run.
+  it did not run. A command that was running in the foreground, which no
+  call had returned from, is not ended: the agent that ran it is told that
+  it may still be running.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.

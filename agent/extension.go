@@ -388,10 +388,11 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	return a, nil
 }
 
-// goneRule is an error for the first of rules that names a tool that is gone, and
-// that no extension of the session has: it would match nothing, a deny too. One that
-// "yes, always" saved is no such: it only allows, so the call asks again.
+// goneRule is an error for the rules that name a tool that is gone, and that no
+// extension of the session has, a line each: such a rule would match nothing, a deny too.
+// One that "yes, always" saved is no such: it only allows, so the call asks again.
 func (a *assembly) goneRule(rules []extension.Rule) error {
+	var all []error
 	for _, r := range rules {
 		tool, spec, has := strings.Cut(r.Text, "(")
 		now, gone := a.retired[tool]
@@ -405,9 +406,9 @@ func (a *assembly) goneRule(rules []extension.Rule) error {
 				write += "(" + spec
 			}
 		}
-		return fmt.Errorf("the %s rule %q (%s) names a tool that is gone: %s", r.Effect, r.Text, strings.TrimSuffix(r.Layer+", "+r.Path, ", "), write)
+		all = append(all, fmt.Errorf("the %s rule %q (%s) names a tool that is gone: %s", r.Effect, r.Text, strings.TrimSuffix(r.Layer+", "+r.Path, ", "), write))
 	}
-	return nil
+	return errors.Join(all...)
 }
 
 // kitTool is the tool of an owned name in the session's kit, once the

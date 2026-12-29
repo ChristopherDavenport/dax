@@ -101,8 +101,13 @@ func TestARuleOnAnOldToolNameIsAnError(t *testing.T) {
 		{name: "a deny of the program's own alone", policy: policy.Settings{User: policy.Rules{Deny: []string{"task"}}}, own: "task"},
 		// A rule's tool name is matched as written, so another spelling names no tool that was.
 		{name: "another spelling is another name", policy: policy.Settings{User: policy.Rules{Deny: []string{"Task", "Peers"}}}},
-		{name: "a tool gone without another in its place, with a specifier", policy: policy.Settings{User: policy.Rules{Allow: []string{"task_model(opus-9)"}}},
-			want: "no matcher for the rule's tool"},
+		{name: "the claim a model was once asked about by", policy: policy.Settings{UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"task_model(gpt-*)"}}},
+			want: `the deny rule "task_model(gpt-*)" (user, /home/u/config.json) names a tool that is gone: write peer_model(gpt-*)`},
+		{name: "every one in the one error", policy: policy.Settings{
+			UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"task"}},
+			ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Ask: []string{"peers"}}},
+			want: "the deny rule \"task\" (user, /home/u/config.json) names a tool that is gone: write agent_create\n" +
+				`the ask rule "peers" (project, /work/.dax/config.json) names a tool that is gone: write agents`},
 		{name: "one that was saved", policy: policy.Settings{Saved: []string{"peer_send", "peer_close(peer:drop:*)", "task_model(opus-9)"}}},
 		{name: "the claims, which keep their names", policy: policy.Settings{User: policy.Rules{Allow: []string{"peer(staging)", "peer_model(opus-*)", "peer_files(staging:*)"}}}},
 	} {

@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	// Aborted is a call cut off in flight, which may have taken effect.
-	Aborted = "Error: this call was cut off while it was running; it may have taken effect."
+	// Aborted is a call cut off in flight, which may have taken effect. A command
+	// of a dax that was killed runs on, and may write later.
+	Aborted = "Error: this call was cut off while it was running; it may have taken effect, and a command it started may still be running."
 	// Denied is a deferred call that never ran.
 	Denied = "Error: the user denied this call. " + policy.NoWorkAround
 	// Unknown is a call the record says nothing about, which nobody can

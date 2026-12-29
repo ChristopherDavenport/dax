@@ -38,9 +38,10 @@ const nameField = "name"
 const ModelCall = "peer_model"
 
 // retired are the tools of older records, the sub-agent tools and those that have other
-// names now, each with the tool that has its place.
+// names now, each with the tool that has its place, and the claim task_model, now ModelCall.
 var retired = map[string]string{"task": CreateTool, "explore": CreateTool, "fork": CreateTool,
-	"peer_create": CreateTool, "peer_close": CloseTool, "peer_send": AgentSendTool, "peers": AgentsTool}
+	"peer_create": CreateTool, "peer_close": CloseTool, "peer_send": AgentSendTool, "peers": AgentsTool,
+	"task_model": ModelCall}
 
 // modelField is the argument agent_create names the model in.
 const modelField = "model"

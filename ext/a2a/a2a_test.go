@@ -95,7 +95,7 @@ func TestTheExtension(t *testing.T) {
 	if want := slices.Concat(tools, []string{daxa2a.CloseTool}); !slices.Equal(e.PeerTools, want) {
 		t.Errorf("a peer may be given %v, want %v", e.PeerTools, want)
 	}
-	if want := []string{"explore", "fork", "peer_close", "peer_create", "peer_send", "peers", "task"}; !slices.Equal(slices.Sorted(maps.Keys(e.Retired)), want) {
+	if want := []string{"explore", "fork", "peer_close", "peer_create", "peer_send", "peers", "task", "task_model"}; !slices.Equal(slices.Sorted(maps.Keys(e.Retired)), want) {
 		t.Errorf("retired %v, want %v", e.Retired, want)
 	}
 	for name := range e.Retired {
