@@ -209,3 +209,39 @@ func TestCallersReadApartThroughOneToolSet(t *testing.T) {
 		}
 	}
 }
+
+// wrapped is a task in another's clothes: its ID and its Done channel.
+type wrapped struct{ agenttool.Task }
+
+// Another agent's task is listed though its ID is one of the reader's own, and
+// the reader's own on the session's list, in whatever wraps it, is listed once.
+// The ID the two share names neither; their calls name each.
+func TestAnotherAgentsTaskOfAnIDTheReaderHas(t *testing.T) {
+	mine := cancellable{"same-task", make(chan struct{})}
+	theirs := cancellable{"same-task", make(chan struct{})}
+	r := &registry{env: &sharedEnv{shared: []extension.SharedTask{
+		{Call: "call_mine", Tool: "background", Task: wrapped{mine}},
+		{Call: "call_theirs", Tool: "background", Agent: "bee", Task: theirs},
+	}}}
+	handBack(r, "call_mine", "background", mine)
+	got := run(t, r, tasks.ListTool, nil)
+	if !strings.HasPrefix(got, "2 running\n") || strings.Count(got, "(call call_mine)") != 1 || !strings.Contains(got, "(call call_theirs)  (started by the agent bee)") {
+		t.Fatalf("tasks = %q, want one of each, told apart by their calls", got)
+	}
+	for _, tool := range []string{tasks.OutputTool, tasks.CancelTool} {
+		if got := run(t, r, tool, id{"same-task"}); !strings.HasPrefix(got, `ERR "same-task" fits 2 tasks`) || !strings.HasSuffix(got, "give the id of its call") {
+			t.Errorf("%s of the ID both have = %q", tool, got)
+		}
+	}
+	if got := run(t, r, tasks.OutputTool, id{"call_theirs"}); !strings.Contains(got, "(started by the agent bee)") {
+		t.Errorf("task_output of the other's call = %q", got)
+	}
+	run(t, r, tasks.CancelTool, id{"call_theirs"})
+	select {
+	case <-mine.done:
+		t.Error("the reader's own was cancelled for the other's")
+	case <-theirs.done:
+	default:
+		t.Error("the other's was not cancelled")
+	}
+}

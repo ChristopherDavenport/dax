@@ -219,7 +219,9 @@ func (e *entry) ended() bool {
 func (r *registry) view(ctx context.Context) []tasks.Task {
 	caller, here := r.caller(ctx), session.SessionIDFromContext(ctx)
 	var out []tasks.Task
-	seen := map[string]bool{}
+	// Two tasks may have one ID, two agents' or two owners'. One task has one Done
+	// channel, whatever wraps it, as in the session's task IDs.
+	seen := map[<-chan struct{}]bool{}
 	r.mu.Lock()
 	for _, e := range r.all {
 		if e.caller == caller {
@@ -229,7 +231,7 @@ func (r *registry) view(ctx context.Context) []tasks.Task {
 				t.By = "your other conversation"
 			}
 			out = append(out, t)
-			seen[e.Task.Task.ID()] = true
+			seen[e.Task.Task.Done()] = true
 		}
 	}
 	r.mu.Unlock()
@@ -240,10 +242,10 @@ func (r *registry) view(ctx context.Context) []tasks.Task {
 	unnamed := extension.AgentNameFrom(ctx) == ""
 	// With no lock held: the session asks holds, which asks the kit.
 	for _, s := range r.env.SharedTasks(ctx, r.holds) {
-		if id := s.Task.ID(); seen[id] {
+		if done := s.Task.Done(); seen[done] {
 			continue
 		} else {
-			seen[id] = true
+			seen[done] = true
 		}
 		t := tasks.Task{CallID: s.Call, Tool: s.Tool, Args: s.Args, Started: s.Started, Task: s.Task}
 		// A task with no agent's name is the conversation's own agent's, one
