@@ -45,8 +45,8 @@ func TestTheClaimExtensionsFollowTheExecutorNotTheMode(t *testing.T) {
 			for _, e := range exts {
 				switch e.Name {
 				case "dax-language":
-					if (e.Tools == nil) != tc.c.ExecutorSession {
-						t.Errorf("dax-language builds tools: %v in an executor session %v", e.Tools != nil, tc.c.ExecutorSession)
+					if e.Serves() == tc.c.ExecutorSession {
+						t.Errorf("dax-language builds tools: %v in an executor session %v", e.Serves(), tc.c.ExecutorSession)
 					}
 				case "dax-check", "dax-service":
 					if !e.InstructWhenBound {

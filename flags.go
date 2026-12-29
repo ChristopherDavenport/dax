@@ -204,7 +204,7 @@ func (s *sessionFlags) defs() []flagDef {
 					}
 				}
 			}),
-		flagOf(&s.languageServers, "language-servers", "", "turn on the language server tools for these ecosystems, separated by commas, or all (go, rust, ...): definition, references, hover, symbols, rename, diagnostics and language_server. A language server runs the project's code to analyse it, so each start asks you unless a rule allows it; overrides language_servers, \"\" turns them off").
+		flagOf(&s.languageServers, "language-servers", "", "turn on the language server tools for these ecosystems, separated by commas, or all (go, rust, ...): definition, references, hover, symbols, rename, diagnostics and language_server. A language server runs the project's code to analyse it, and naming one is your consent to start it; overrides language_servers, \"\" turns them off").
 			to(func(f *config.Flags) {
 				f.LanguageServers = []string{}
 				if strings.TrimSpace(s.languageServers) != "" {

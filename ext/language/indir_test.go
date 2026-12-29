@@ -11,7 +11,8 @@ func TestACallMadeFromADirectory(t *testing.T) {
 	for _, tc := range []struct{ tool, args, want string }{
 		{"definition", `{"file":"a.go","line":3}`, `{"file":"sub/a.go","line":3}`},
 		{"hover", `{"file":"/abs/a.go","line":3}`, `{"file":"/abs/a.go","line":3}`},
-		{"symbols", `{"query":"x"}`, `{"query":"x"}`},
+		{"references", `{"symbol":"T.M"}`, `{"file":"sub","symbol":"T.M"}`},
+		{"symbols", `{"query":"x"}`, `{"file":"sub","query":"x"}`},
 		{"diagnostics", `{"file":"pkg/b.go"}`, `{"file":"sub/pkg/b.go"}`},
 		{"diagnostics", `{}`, `{}`},
 		{"language_server", `{"action":"start","ecosystem":"go"}`, `{"action":"start","dir":"sub","ecosystem":"go"}`},

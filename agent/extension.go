@@ -352,7 +352,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			// An extension whose tools are only its Set's (Tools nil) may name
 			// one the executor does not serve: the name is then offered to no
 			// one, so nothing is refused by it.
-			if !own[n] && (e.Tools != nil || e.Set.ID == "") {
+			if !own[n] && (e.Serves() || e.Set.ID == "") {
 				return nil, fmt.Errorf("extension %s: keeps %q to the person, which is not one of its tools", e.Name, n)
 			}
 			a.personOnly[n] = true

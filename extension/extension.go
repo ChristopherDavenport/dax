@@ -36,11 +36,16 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 )
+
+// Serves says the extension has tools of its own for an executor to run (Tools or
+// Build), rather than claiming those another serves, or none.
+func (e Extension) Serves() bool { return e.Tools != nil || e.Build != nil }
 
 // ToolSet names a tool set an executor serves: its ID and its version, as
 // workspace-mcp's toolset names them.
@@ -114,6 +119,12 @@ type Extension struct {
 	// control: they run where the session does, and never go to the
 	// executor.
 	Tools func(ToolEnv) []agenttool.Tool
+	// Build, in place of Tools, gives the extension's Set whole, for one a
+	// library already makes a toolset.Builder of: with the tools the set says are
+	// read-only, what it gives other sets' tools (toolset.Set.Beside) and what it
+	// closes with the session. Its ID and version must be the Set's, and its tools
+	// among SetTools; all that is said of Tools holds for them.
+	Build toolset.Builder
 	// ReadOnly names the Tools that only look (Env.ReadOnlyTools), which
 	// dax-a2a names to the main agent as the ones to give a
 	// peer that is to investigate: a tool none of

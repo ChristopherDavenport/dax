@@ -310,7 +310,7 @@ func (keepOpen) Close() error { return nil }
 func (e *Executor) runs(exts []extension.Extension) error {
 	served := e.r.Sets()
 	for _, x := range exts {
-		if x.Tools == nil {
+		if !x.Serves() {
 			continue
 		}
 		id, version := setID(x), setVersionOf(x)
@@ -336,7 +336,7 @@ func (e *Executor) runs(exts []extension.Extension) error {
 func (e *Executor) unbound(exts []extension.Extension) (skip map[string]bool, notes []string) {
 	served := e.r.Sets()
 	for _, x := range exts {
-		if x.Tools != nil || x.Set.ID == "" {
+		if x.Serves() || x.Set.ID == "" {
 			continue
 		}
 		id, version := setID(x), setVersionOf(x)

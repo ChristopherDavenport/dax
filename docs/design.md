@@ -1174,7 +1174,8 @@ session whose policy is off is an error. One tool value is shared by
 every agent that has it, possibly at once, so a tool that keeps state
 guards it, as agenttool's contract asks.
 
-An extension's `Tools` are execution; the tools its `Kit` adds
+An extension's `Tools`, or the set of a library's that its `Build` makes
+(dax-language's), are execution; the tools its `Kit` adds
 (memory, dax-a2a's, skill) are control and run where the
 session does. The session runs the execution through an executor, always
 over MCP (workspace-mcp's `offer` and `connect`). Given none

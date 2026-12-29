@@ -246,8 +246,8 @@ type Config struct {
 	// LanguageServers are the ecosystems whose language servers the model's
 	// language tools may start (go, rust, ...), or "all"; none, the default,
 	// offers no language tools. A language server runs the project's code to
-	// analyse it, so a project's file may not turn one on. Each start asks
-	// the person unless a rule allows it.
+	// analyse it, so a project's file may not turn one on, and naming one here
+	// is the person's consent to start it.
 	LanguageServers []string `json:"language_servers,omitempty"`
 	// LanguageServersMax is the most language servers that run at once; 0 is
 	// the library's default (4). The user's only, as language_servers is.

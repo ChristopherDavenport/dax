@@ -29,6 +29,13 @@ versions may break flags and the config file.
 - Security: the memory's `journal.jsonl`, which holds every entry's text, was readable by the machine's other users where `memory_dir` let them in, which dax does not. It is private like the entries now, an older one from the next write on.
 - Changed: the public API of `ext/memory`: `ArchiveScope` is gone; agentmemory's `ArchiveScope` is the same.
 - Dependencies: agentmemory and `agentmemory/server`, new here, and agentkit, at the releases with `Undo`, `WithMemoryFilter` and `memorypass`. dax-memory reaches its store through agentmemory's MCP server, in this process.
+- Changed: a language server you name in `language_servers` or `--language-servers` (in a box, in the box host config) starts without a question, on the first call that needs it. Naming it is the consent, and a project's config still may not name one. An `ask` rule such as `definition(language_server:start:*)`, one for each tool, brings the question back. A start of a server you did not name asks as before. An A2A caller's query starts a server you named too.
+- Changed: an A2A caller's `language_server` stop or rescan asks you, and a caller's call that would end a running server to make room for another is refused.
+- Changed: `definition`, `references`, `hover` and `rename` take a symbol's name alone (`Files.Rel`), and the prompt of a session with the language tools, and of the agents it makes, says to ask them before grepping for a symbol. In a trial of eight questions and edits, Haiku used them in one before and Sonnet in four; now both do wherever a symbol is asked about, with fewer searches and calls.
+- Added: while a language server runs, the result of an `edit` or a `write` of a file it covers ends with the errors that were not there when the server was last looked at, those of that file first, a few lines at most.
+- Changed: the language tools but `language_server` are among the tools that only look, which `agent_create` names for an investigation.
+- Changed: `extension.Extension` has `Build`, a `toolset.Builder` for an extension whose tools are a library's whole set, and `Serves`, which says whether it has tools of its own to run. `ext/language` uses it in place of `Tools`, and its `Rules` ask only about a server not named.
+- Dependencies: workspace-mcp v0.0.36, whose language set is version 2: a box image's `workspace-mcp` must be the same release.
 
 ## v0.0.119 - 2026-12-29
 

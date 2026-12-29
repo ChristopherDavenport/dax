@@ -45,8 +45,8 @@ func goplsRunningUnder(t *testing.T, dir string) []string {
 
 // A session whose executor is `dax workspace-mcp serve --language-servers=go`
 // has the language tools unprefixed, claimed by dax-language and decided by its
-// rules: the person is asked once for the start, the answer names the place of
-// the definition, and the server ends with the session.
+// rules: the server they named starts unasked, the answer names the place of the
+// definition, and the server ends with the session.
 func TestLanguageToolsThroughAnExecutor(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "linux" {
@@ -114,8 +114,8 @@ func TestLanguageToolsThroughAnExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || !strings.Contains(asked[0], "language_server:start:go") {
-		t.Errorf("asked %q, want the start of the go server, once", asked)
+	if len(asked) != 0 {
+		t.Errorf("asked %q, want nothing", asked)
 	}
 	var outs []string
 	for _, it := range end.Items {

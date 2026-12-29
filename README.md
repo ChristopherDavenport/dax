@@ -1186,7 +1186,7 @@ names the file and the field.
 | `project_file` | `"on"` or `"off"` (default): whether a session in a local directory reads the project's `workspace.md` files: their checks, run in place and asked about before the first run of each file's content, and their text in the place statement (see [workspace.md](#workspacemd)). Yours only: a project's file may not set it. A box's switch is `project_file` in the box host config, on by default |
 | `ecosystem_checks` | `"all"` (default), `"off"` or a list (`go`, `rust`, `typescript`, `python`): the ecosystems whose checks a session in a local directory derives from its project, in place, never definitive, and asked about before each run (see [Checks](#checks)). A project's file may only turn it off or narrow it |
 | `checks_file` | a JSON file of [checks](#checks) (`checks`, `check_kept_runs`, `check_clip_bytes`) a session whose tools run on this machine offers the model, run in place as you; it must lie outside the project. See [Checks](#checks) |
-| `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, so a start asks you unless a rule allows it. The last of your files that names it replaces the list, and `[]` turns it off |
+| `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, and naming one here is your consent to start it. The last of your files that names it replaces the list, and `[]` turns it off |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
 | `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches, and [its tools run without asking](docs/sandbox.md#fewer-questions-in-a-box); `rw` has it work on the project's own files. `confine` is gone and refused. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
 | `box.guard` | gone: `false` is refused and `true` is ignored with one line, so remove the setting. `box.mode` `clone` works on clones. `rw` keeps the hooks and config under `.git` and the hook files in `.husky` out of the box's reach, but a program in the box can change what a hook runs, such as `node_modules/.bin`, and your next git command may run it; `clone` does not have this |
@@ -1312,20 +1312,25 @@ the model gets `definition`, `references`, `hover`, `symbols`, `rename` and
 `diagnostics` over a language server of the project (gopls for Go,
 rust-analyzer for Rust, `typescript-language-server` for TypeScript and
 JavaScript, and pyright for Python, which reads the packages of the project's `.venv`), and `language_server`, which lists, starts, stops
-and rescans the servers. They are tools and nothing more: no diagnostics are
-pushed to the model and nothing is attached to a write's result. `rename`
-returns the edits and applies none; the model applies them with `edit`.
+and rescans the servers. The model gives a symbol's name alone (`Type.Method`),
+and its prompt tells it to ask here before it greps for one. `rename`
+returns the edits and applies none; the model applies them with `edit`. While a
+server runs, the result of an `edit` or a `write` of a file it covers ends with
+the errors that were not there when the server was last looked at, a few lines at most.
 
-A language server runs the project's code to analyse it, so a server that is
-not running is started only after you say so (in a `--box` session in mode
-`clone` it runs in the box and [starts
-unasked](docs/sandbox.md#fewer-questions-in-a-box)): a query on one asks (the
-question names `language_server:start:<ecosystem>:<dir>`), as does
-`language_server` with action `start`, and once it runs every query is allowed.
-`language_server` status, stop and rescan run unasked. To say yes beforehand,
-allow the start in your config: `definition(language_server:start:go:*)`, one
-rule for each tool, or `language_server(language_server:start:*)` for the
-explicit start. A deny rule refuses it. The servers end with the session.
+A language server runs the project's code to analyse it. The first query of a
+project starts its server, and naming the ecosystem in `language_servers` or
+`--language-servers` is your consent to that: a project's own config may not name
+one. To be asked at each start all the same, or to refuse it in some project,
+write a rule for each tool: an `ask` or a `deny` of
+`definition(language_server:start:go:*)`, and of `language_server(...)` for the
+explicit start. The start of a server you did not name, which a workspace
+elsewhere may offer, asks (the question names
+`language_server:start:<ecosystem>:<dir>`), but for a `--box` session in mode
+[`clone`](docs/sandbox.md#fewer-questions-in-a-box). An A2A caller's query starts a
+server you named too, but a caller ends none: its `language_server` stop or rescan
+asks, and its start is refused when as many run as may. The servers end with the
+session.
 
 Where the tools run decides who starts the servers and what turns them on:
 
@@ -1346,11 +1351,7 @@ Where the tools run decides who starts the servers and what turns them on:
   off), and the place's own program runs the servers inside the container, so
   the image needs the server (gopls for Go). That config is the consent for what
   runs there. When both your config and the box's say something, one line at the
-  start says which applies. In a `clone` box a start runs unasked
-  ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)). In
-  an `rw` one it still asks you, so you know; to have none asked there,
-  allow it with a rule of yours: `definition(language_server:start:go:*)` and
-  its siblings, or `language_server(language_server:start:*)`.
+  start says which applies.
 
 The extension is named dax-language, and its calls are drawn in the terminal
 client as what they ask (`definition a.go:12:5`) with the first line of the

@@ -1,7 +1,7 @@
 package agent
 
 // This file is the extensions' tools as workspace-mcp's tool sets: each
-// extension with Tools is one toolset.Builder, built through toolSets,
+// extension with tools to serve is one toolset.Builder, built through toolSets,
 // so the session binds, serves and pairs them by set ID as the library
 // does (docs/design.md, "In dax, after the switch"). The tools of a
 // session that is given no executor are served in this process and
@@ -267,6 +267,9 @@ func (h *heldSet) release() {
 		}
 	}
 	_ = agenttool.Set(tools).Close()
+	if h.set.Close != nil {
+		_ = h.set.Close()
+	}
 }
 
 // distinctNames is an error naming the first extension in list whose
@@ -307,7 +310,7 @@ func toolSets(exts func(maxRead int64) ([]extension.Extension, error), files *to
 	}
 	var out []toolset.Builder
 	for _, e := range list {
-		if e.Tools == nil {
+		if !e.Serves() {
 			continue
 		}
 		name := e.Name
@@ -317,22 +320,30 @@ func toolSets(exts func(maxRead int64) ([]extension.Extension, error), files *to
 				return toolset.Set{}, err
 			}
 			i := slices.IndexFunc(list, func(x extension.Extension) bool { return x.Name == name })
-			if i < 0 || list[i].Tools == nil {
+			if i < 0 || !list[i].Serves() {
 				return toolset.Set{}, fmt.Errorf("extension %s is not one of the session's", name)
 			}
-			return setOf(list[i], files, env), nil
+			return setOf(list[i], files, env)
 		})
 	}
 	return out, nil
 }
 
-// setOf is extension e's set, its tools built over env: env's workspace,
-// read limit and task setting, and files.
-func setOf(e extension.Extension, files *tool.Files, env toolset.Env) toolset.Set {
+// setOf is extension e's set, built over env (its own Build), or of its Tools
+// over env's workspace, read limit and task setting, and files.
+func setOf(e extension.Extension, files *tool.Files, env toolset.Env) (toolset.Set, error) {
 	if files == nil {
 		// No session files (ServedSets with nil): the set's tools act over
 		// the environment's own workspace, as a served session's do.
 		files = tool.NewFiles(env.Workspace)
+	}
+	if e.Build != nil {
+		env.Files = files
+		set, err := e.Build(env)
+		if err == nil && (set.ID != setID(e) || set.Version != setVersionOf(e)) {
+			err = fmt.Errorf("extension %s builds the set %s %s, not its own %s %s", e.Name, set.ID, set.Version, setID(e), setVersionOf(e))
+		}
+		return set, err
 	}
 	te := extension.ToolEnv{
 		Workspace:    env.Workspace,
@@ -345,7 +356,7 @@ func setOf(e extension.Extension, files *tool.Files, env toolset.Env) toolset.Se
 		Version:  setVersionOf(e),
 		Tools:    e.Tools(te),
 		ReadOnly: slices.Clone(e.ReadOnly),
-	}
+	}, nil
 }
 
 // ServedSets are the builders of the extensions' tools that `dax

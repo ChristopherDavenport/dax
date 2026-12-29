@@ -155,7 +155,8 @@ func boxSession(t *testing.T, made bool, placeMode workspace.MakeMode, edit func
 	o.Executor = ex
 	o.Policy = confirmPolicy(t)
 	o.MCP = []MCPServer{{Name: "files", Command: testServer(), Host: true}}
-	o.Extensions = append(o.Extensions, language.New(language.Options{Served: true, Servers: []string{"go"}}),
+	// The start the calls make is of a server the person did not name, which asks.
+	o.Extensions = append(o.Extensions, language.New(language.Options{Served: true, Servers: []string{"rust"}}),
 		boxcheck.New(boxcheck.Options{}), boxservice.New(boxservice.Options{}), boxfetch.New(), plan.New())
 	if edit != nil {
 		edit(&o)
