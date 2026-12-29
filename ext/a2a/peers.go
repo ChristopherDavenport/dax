@@ -44,6 +44,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/cutcall"
 )
 
 // CreateTool establishes a peer and runs nothing.
@@ -942,20 +943,65 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
-	// A call cut with its run has no output on the record and none will come: a created
-	// peer has no call its caller answers, and what it asked was held in memory alone. It
-	// is dropped, as front/a2a drops one of a tool the peer still has (closeOwnPending),
-	// which would else take it for the caller's and refuse every later message.
+	calls, err := cutCalls(ctx, child, agentturn.Transcript(items), rec.ReadOptions())
+	if err != nil {
+		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
+	}
+	return calls, heard, nil
+}
+
+// cutCalls is items with an output for each call that has none. A call cut
+// with its run has no output on the record and none will come: a created peer
+// has no call its caller answers, and what it asked was held in memory alone.
+// The peer reads what the main agent reads of its own (cutcall), so it does
+// not run again what may have run; front/a2a would else take the call for the
+// caller's and refuse every later message. The output is not written on the
+// record, so each dax that reads the conversation gives it again.
+func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.Transcript, opts []session.ReadOption) (agentturn.Transcript, error) {
 	answered := map[string]bool{}
 	for _, item := range items {
 		if o, ok := item.(*openresponses.FunctionCallOutput); ok {
 			answered[o.CallID] = true
 		}
 	}
-	return slices.DeleteFunc(agentturn.Transcript(items), func(item openresponses.Item) bool {
-		c, ok := item.(*openresponses.FunctionCall)
-		return ok && !answered[c.CallID]
-	}), heard, nil
+	pending, err := session.Pending(child, append(slices.Clone(opts), session.WithContext(ctx))...)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]agentturn.PendingCall{}
+	for _, p := range pending {
+		known[p.Call.CallID] = p
+	}
+	out := make(agentturn.Transcript, 0, len(items))
+	// owed are the outputs of the calls just read, which go after the last of
+	// a response's calls and outputs.
+	var owed []openresponses.Item
+	for _, item := range items {
+		switch c := item.(type) {
+		case *openresponses.FunctionCall:
+			if !answered[c.CallID] {
+				owed = append(owed, cutOutput(c, known[c.CallID]))
+			}
+		case *openresponses.FunctionCallOutput:
+		default:
+			out, owed = append(out, owed...), nil
+		}
+		out = append(out, item)
+	}
+	return append(out, owed...), nil
+}
+
+// cutOutput is the output of the call c, which p says what the record knows
+// of, the zero one when it says nothing.
+func cutOutput(c *openresponses.FunctionCall, p agentturn.PendingCall) openresponses.Item {
+	switch {
+	case p.Call == nil:
+		return openresponses.NewFunctionCallOutput(c.CallID, cutcall.Unknown)
+	case p.Reason == agentturn.PendingDeferred && !p.Dispatched,
+		p.Reason == agentturn.PendingUndispatched && p.Question != nil:
+		return openresponses.NewFunctionCallOutput(c.CallID, cutcall.Waiting)
+	}
+	return cutcall.Answer(p)
 }
 
 // text is a result of one text.

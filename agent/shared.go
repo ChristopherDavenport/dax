@@ -36,6 +36,7 @@ import (
 
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/extension"
 )
@@ -63,6 +64,9 @@ type sharedTask struct {
 	// agent the name of the agent that made the call, "" the
 	// conversation's own.
 	caller, agent string
+	// session is the session the call is recorded in, for the end of a made
+	// agent's command (recordAgentEnds).
+	session string
 }
 
 // sharedList is the session's list.
@@ -84,6 +88,7 @@ func (l *sharedList) add(ctx context.Context, t sharedTask) {
 	}
 	t.caller, _ = callerOf(ctx)
 	t.agent = extension.AgentNameFrom(ctx)
+	t.session = session.SessionIDFromContext(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if t.caller != "" && l.attached[t.caller] == 0 {

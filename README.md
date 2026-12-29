@@ -966,6 +966,11 @@ itself given agents, or one past `max_subagent_depth`.
   with. So is one on the record of an earlier dax. A task the session closed
   on is told at the resumed session's first run, and an answer that came as it
   closed is given there.
+- If dax was killed, resuming the session ends the commands its agents left
+  running, as it does the main agent's, and tells the main agent of them at
+  its next run. An agent whose conversation goes on reads of a call that was
+  running that it was cut off, and of one that waited for your approval that
+  it did not run.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.

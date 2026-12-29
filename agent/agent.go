@@ -51,6 +51,7 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/cmdline"
 	"github.com/ChristopherDavenport/dax/internal/config"
+	"github.com/ChristopherDavenport/dax/internal/cutcall"
 	"github.com/ChristopherDavenport/dax/internal/render"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
@@ -61,19 +62,14 @@ import (
 // Version is what the session header names as the harness version.
 const Version = "0.1.0-dev"
 
-// What the model sees for a call that will never get a real answer.
-// Each says what the loop's PendingReason says and no more: a call cut
-// off in flight may have taken effect, a deferred call never ran, and
-// a call found unanswered in a transcript the record says nothing
-// about is one nobody can account for.
+// What the model sees for a call that will never get a real answer, in
+// cutcall's words and the session's own.
 const (
-	abortedOutput    = "Error: this call was cut off while it was running; it may have taken effect."
-	deniedOutput     = "Error: the user denied this call. " + policy.NoWorkAround
-	unknownOutput    = "Error: an earlier run left this call unanswered; whether it ran is not recorded."
-	neverRanOutput   = "Error: this call was cut off before it reached its tool; it did not run."
+	abortedOutput    = cutcall.Aborted
+	deniedOutput     = cutcall.Denied
 	unansweredOutput = "Error: this call needed approval and nobody was there to give it, so it did not run. " + policy.NoWorkAround
 	passedOverOutput = "The call was held and did not run, and the conversation went on. Call it again if it is still needed."
-	heldOutput       = "Error: this call was waiting for approval when the session stopped, and may have run before it was held; it will not run again."
+	heldOutput       = cutcall.Held
 )
 
 // Options configure a session.
@@ -1015,34 +1011,6 @@ func coAuthorLine(name, model string) string {
 		"Co-Authored-By: " + who + " <" + coAuthorEmail + ">"
 }
 
-// answerOf is the output the model is given for an unanswered call: a
-// call whose tool returned before a stop is owed what it returned
-// (#162), and every other call what is known of it.
-func answerOf(p agentturn.PendingCall) *openresponses.FunctionCallOutput {
-	if p.Reason == agentturn.PendingReturned && p.Ran != nil {
-		out := *p.Ran
-		out.CallID = p.Call.CallID
-		return &out
-	}
-	return openresponses.NewFunctionCallOutput(p.Call.CallID, output(p))
-}
-
-// output is what the model is told about an unanswered call.
-func output(p agentturn.PendingCall) string {
-	switch p.Reason {
-	case agentturn.PendingDeferred:
-		if p.Dispatched {
-			return heldOutput
-		}
-		return deniedOutput
-	case agentturn.PendingAborted, agentturn.PendingAnswered:
-		return abortedOutput
-	case agentturn.PendingUndispatched:
-		return neverRanOutput
-	}
-	return unknownOutput
-}
-
 func (o Options) log(format string, args ...any) {
 	if o.Log != nil {
 		o.Log(format, args...)
@@ -1962,6 +1930,7 @@ func (s *Session) resumed(id string) error {
 	// What its calls left going is taken up or ended: after the grants, since
 	// a task's end may start a run, and before the servers are watched again.
 	s.takeUp(context.Background())
+	s.takeUpChildren(context.Background())
 	return nil
 }
 
@@ -2571,6 +2540,7 @@ func (s *Session) close() error {
 	}
 	var late error
 	if s.ag != nil {
+		s.recordAgentEnds(ends)
 		if late = closeTasks(closeTasksTimeout); late != nil {
 			s.opts.log("the session's tasks did not end: %v", late)
 		}

@@ -27,6 +27,7 @@ import (
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/internal/askedby"
+	"github.com/ChristopherDavenport/dax/internal/cutcall"
 	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
@@ -150,7 +151,7 @@ func (s *Session) Prompt(ctx context.Context, items ...openresponses.Item) (*age
 func (s *Session) passed(p agentturn.PendingCall) *openresponses.FunctionCallOutput {
 	switch {
 	case !held(p):
-		return answerOf(p)
+		return cutcall.Answer(p)
 	case s.retired(p.Call.Name):
 		// A held call of a removed tool waits on nobody (HeldPermissions):
 		// the model is told what it is told of any unknown tool, in
