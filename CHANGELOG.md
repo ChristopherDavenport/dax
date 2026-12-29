@@ -90,6 +90,7 @@ versions may break flags and the config file.
 - Changed, through agentecosystem: a `fetch` below the root is given the lockfiles of its directory and of those above it; a Go fetch downloads for nested modules too, 64 at most; a uv fetch brings the wheels a project's own build asks for.
 - Fixed, through agentecosystem: a Node check that runs the package manager's `test` sets `CI=true`, so a script such as `react-scripts test` no longer watches until the check times out. Under it new snapshots are not written, and a test script that builds may take warnings for errors.
 - Dependencies: workspace-mcp, agentecosystem, agenttool and agentturn at the versions in `go.mod`, which are not tagged yet.
+- Fixed: when an A2A caller's task was cancelled, failed or was cut as `dax serve --a2a` stopped, the work its agent had given agents it made was not stopped. dax stopped their commands, and they went on calling their models and tools for nobody. Their tasks are cancelled with the caller's now.
 
 ## v0.0.119 - 2026-12-29
 

@@ -611,4 +611,17 @@ func TestAnA2ACallersCancelEndsItsPeersProcess(t *testing.T) {
 			t.Fatalf("pid %d still runs after the cancel", pid)
 		}
 	}
+	// The work the caller's agent had given scout ended with the caller's task, before
+	// dax stopped scout's command, which scout would otherwise go on from.
+	var ends []string
+	for _, e := range s.session(task.ContextID).Entries() {
+		var b agenttool.Background
+		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agenttool.BackgroundNS && json.Unmarshal(c.Data, &b) == nil &&
+			b.Kind == agenttool.BackgroundKindTask && b.Phase != agenttool.BackgroundStarted {
+			ends = append(ends, b.Reason)
+		}
+	}
+	if len(ends) != 1 || !strings.HasPrefix(ends[0], "cancelled") {
+		t.Errorf("the ends on the caller's record are %q, want one, cancelled", ends)
+	}
 }

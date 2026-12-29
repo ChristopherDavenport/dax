@@ -151,7 +151,8 @@ func (p *PeerRecord) ID() string { return p.rec.SessionID() }
 // made, as the session's own end at its next message, so the kit keeps
 // nothing for a conversation between its tasks but its compaction. detach
 // is for when the host lets go of a and its tasks, which it closes first
-// (agentturn's CloseTasks), as front/a2a does: it cancels what a left
+// (agentturn's CloseTasksFunc, ending the work a gave agents dax made), as
+// dax serve has front/a2a do (WithEndedTasks): it cancels what a left
 // running in a workspace, and, when the caller's task is over and not
 // waiting on an answer (callerTaskOver), what the caller's other agents left
 // too (shared.go). It can hold the caller's final status up to

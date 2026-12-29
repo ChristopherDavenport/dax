@@ -36,6 +36,7 @@ import (
 	"github.com/a2aproject/a2a-go/a2a"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 	"github.com/ChristopherDavenport/dax/internal/authn"
 	"github.com/ChristopherDavenport/dax/internal/config"
 	"github.com/ChristopherDavenport/dax/internal/private"
@@ -110,6 +111,9 @@ func newA2APeers(ctx context.Context, sess *agent.Session, o a2aOptions) (*a2aPe
 		fronta2a.WithDeliverWhileBusy(),
 		// As a created peer: a task stays open while its agent watches.
 		fronta2a.WithHoldForWatches(),
+		// The work a caller's agent gave agents it made ends with its task,
+		// before their commands are stopped, which they would go on from.
+		fronta2a.WithEndedTasks(func(k agentturn.KeptTask) bool { return k.Tool == daxa2a.AgentSendTool }),
 	}
 	if o.escalate {
 		opts = append(opts, fronta2a.WithEscalation())
