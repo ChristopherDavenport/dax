@@ -80,8 +80,10 @@ versions may break flags and the config file.
 - Changed, through agentecosystem: a Python check is held to each test file reporting a test, so its pass can be definitive, and a file that reported none fails it.
 - Changed, through agentecosystem: a `fetch` below the root is given the lockfiles of its directory and of those above it; a Go fetch downloads for nested modules too, 64 at most; a uv fetch brings the wheels a project's own build asks for.
 - Fixed, through agentecosystem: a Node check that runs the package manager's `test` sets `CI=true`, so a script such as `react-scripts test` no longer watches until the check times out. Under it new snapshots are not written, and a test script that builds may take warnings for errors.
-- Dependencies: workspace-mcp, agentecosystem, agenttool and agentturn at the versions in `go.mod`, which are not tagged yet.
+- Dependencies: workspace-mcp v0.0.36 (from v0.0.35), agentkit v0.0.37 (from v0.0.36), agentturn v0.0.70 (from v0.0.69), agenttool v0.0.53 (from v0.0.52), agentworkspace v0.0.35 (from v0.0.34), agentecosystem v0.0.13 (from v0.0.12), agentmemory v0.0.18 (from v0.0.17), a2a-mcp v0.0.6 (from v0.0.5), agentpolicy v0.0.26 (from v0.0.25), agentskill v0.0.16 (from v0.0.15) and claude-cli-openresponses-provider v0.0.10 (from v0.0.9).
 - Fixed: when an A2A caller's task was cancelled, failed or was cut as `dax serve --a2a` stopped, the work its agent had given agents it made was not stopped. dax stopped their commands, and they went on calling their models and tools for nobody. Their tasks are cancelled with the caller's now.
+- Fixed: every start of dax takes about 45 ms less, half of `dax --version`: `github.com/mattn/go-runewidth` is v0.0.34 (from v0.0.27), which fills its tables of character widths when a width is first asked for. The notes of v0.0.120 said so, but that version was not in it.
+- Fixed: with the Claude CLI as the model, every request failed after `workspace_create` or `workspace_close` (`the claude CLI sent the model tools that are not this session's`).
 
 ## v0.0.120 - 2026-12-29
 
