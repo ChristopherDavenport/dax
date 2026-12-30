@@ -33,9 +33,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ChristopherDavenport/agentconsole/view"
+	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
+	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
 	"github.com/a2aproject/a2a-go/a2asrv"
 
@@ -108,6 +112,9 @@ func newA2APeers(sess *agent.Session, o a2aOptions) (*a2aPeers, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.takeCuts(o.stop, sess.Recorder(), func(err error) {
+		fmt.Fprintf(os.Stderr, "dax serve: %s\n", view.Clean(err.Error()))
+	})
 	p := &a2aPeers{sess: sess, store: store, cfg: sess.PeerConfig(), version: o.version, base: o.base}
 	p.stop, p.endRuns = context.WithCancel(o.stop)
 	opts := []fronta2a.Option{
@@ -296,6 +303,14 @@ func (p *a2aPeers) recorderFor(ctx context.Context, contextID string, a *agenttu
 	if len(conv) > 64 {
 		conv = conv[:64] + "..."
 	}
+	// Each run marks it, as one a parked agent's answer starts does not come
+	// by here, and a message that is refused starts none.
+	a.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if _, ok := ev.(*agentturn.RunStart); ok {
+			return p.store.mark(contextID)
+		}
+		return nil
+	})
 	rctx, detach, err := rec.Attach(ctx, a, who+", conversation "+strconv.Quote(conv))
 	if err != nil {
 		p.runs.Done()
@@ -399,7 +414,8 @@ func storeRoot(sess *agent.Session, flag string) string {
 // under a directory only the user can read: each conversation's
 // transcript, the calls its last task put to its caller, the task it
 // waits on and the session that records it, in one file replaced whole
-// on each change, and who owns each task and conversation. It is
+// on each change, who owns each task and conversation, and which are at
+// work. It is
 // front/a2a's ConversationStore, EscalationStore, WaitingStore and
 // Owners.
 type a2aStore struct {
@@ -436,7 +452,7 @@ type a2aConversation struct {
 // close, so two never write one conversation. What a write cut short
 // left (.tmp-* files) is swept, which the lock makes safe.
 func openA2AStore(dir string) (*a2aStore, error) {
-	subs := []string{filepath.Join(dir, "conversations"), filepath.Join(dir, "owners")}
+	subs := []string{filepath.Join(dir, "conversations"), filepath.Join(dir, "owners"), filepath.Join(dir, "working")}
 	for _, d := range append([]string{dir}, subs...) {
 		if err := private.SecureDir(d); err != nil {
 			return nil, fmt.Errorf("a2a: %w", err)
@@ -578,6 +594,132 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
+// workingFile marks a conversation at work: front/a2a saves a transcript once
+// a run is over, so what a killed dax serve was at is on the session's record
+// alone, and the marks it left say where to look (takeCuts).
+func (s *a2aStore) workingFile(contextID string) string {
+	return filepath.Join(s.dir, "working", hashedName(contextID))
+}
+
+// takeCuts keeps what the record has of each run that was cut with the last
+// process, before anything goes on from its conversation's transcript. One that
+// cannot be read keeps its mark and is said to say.
+func (s *a2aStore) takeCuts(ctx context.Context, rec *session.Recorder, say func(error)) {
+	marks, err := os.ReadDir(filepath.Join(s.dir, "working"))
+	if err != nil {
+		say(err)
+	}
+	for _, m := range marks {
+		if ctx.Err() != nil {
+			return
+		}
+		contextID, err := os.ReadFile(filepath.Join(s.dir, "working", m.Name()))
+		if err == nil {
+			err = s.takeCut(ctx, rec, string(contextID))
+		}
+		if err != nil {
+			say(fmt.Errorf("a2a conversation %q goes on without its last turn, which was cut off: %w", contextID, err))
+		}
+	}
+}
+
+func (s *a2aStore) takeCut(ctx context.Context, rec *session.Recorder, contextID string) error {
+	id, err := s.sessionOf(contextID)
+	if err != nil {
+		return err
+	}
+	var t agentturn.Transcript
+	if id != "" {
+		t, err = cutTranscript(ctx, rec, id)
+		if errors.Is(err, agentsession.ErrNoSession) || errors.Is(err, errNotCallers) {
+			// It stays so: said once, not at every start.
+			return errors.Join(err, os.Remove(s.workingFile(contextID)))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if t == nil {
+		return os.Remove(s.workingFile(contextID))
+	}
+	return s.Save(ctx, contextID, t)
+}
+
+// cutTranscript is the transcript of the session id, for one whose last run was
+// cut with the process that ran it, each call the cut left answered with what is
+// known of it; nil for any other. It is the whole session, so one that someone
+// else ran in is errNotCallers. One a person resumed and still has open is
+// locked, which is the error.
+func cutTranscript(ctx context.Context, rec *session.Recorder, id string) (agentturn.Transcript, error) {
+	store := rec.Store()
+	sess, err := store.Open(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if r, ok := store.(interface{ Release(string) error }); ok {
+		// Whoever wants the session next may have it: a caller, or a person.
+		defer r.Release(id)
+	}
+	runs, err := sess.Runs(sess.Leaf())
+	if err != nil {
+		return nil, err
+	}
+	if err := callersOnly(runs); err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 || runs[len(runs)-1].End != nil {
+		return nil, nil
+	}
+	opts := append(rec.ReadOptions(), session.WithContext(ctx))
+	items, err := session.Transcript(sess, opts...)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := session.Pending(sess, opts...)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range pending {
+		out := openresponses.MarkError(openresponses.NewFunctionCallOutput(p.Call.CallID, cutOutput))
+		if p.Reason == agentturn.PendingReturned && p.Ran != nil {
+			ran := *p.Ran
+			ran.CallID, out = p.Call.CallID, &ran
+		}
+		items = append(items, out)
+	}
+	return agentturn.Transcript(items), nil
+}
+
+var errNotCallers = errors.New("its session holds a run that is not the caller's")
+
+// callersOnly is errNotCallers unless every run is one caller's, or one the agent
+// raised itself for what came of those: a task's late result or an event.
+func callersOnly(runs []*agentsession.Run) error {
+	caller, seen := "", false
+	for _, run := range runs {
+		by := run.Start.Trigger
+		if by == nil {
+			return fmt.Errorf("%w: one that names nobody", errNotCallers)
+		}
+		switch by.Kind {
+		case agentturn.TriggerCallee, agentturn.TriggerToolEvent, agentturn.TriggerSourceEvent:
+		case agentturn.TriggerA2A:
+			if seen && by.Ref != caller {
+				return fmt.Errorf("%w: another caller's", errNotCallers)
+			}
+			caller, seen = by.Ref, true
+		default:
+			return fmt.Errorf("%w: one of kind %q", errNotCallers, by.Kind)
+		}
+	}
+	return nil
+}
+
+// cutOutput answers a call a kill left open. It never says the call did not
+// run: the end of the record, which would say that it had started, may be lost
+// with the process.
+const cutOutput = "Error: this call was cut off with the process that made it, and the record does not show whether it ran or what it did; check before calling it again"
+
 // Load implements fronta2a.ConversationStore.
 func (s *a2aStore) Load(_ context.Context, contextID string) (agentturn.Transcript, error) {
 	s.mu.Lock()
@@ -586,9 +728,26 @@ func (s *a2aStore) Load(_ context.Context, contextID string) (agentturn.Transcri
 	return c.Transcript, err
 }
 
+// mark says the conversation is at work, until its transcript is saved. It need
+// not outlive the machine: the record it points to may not either.
+func (s *a2aStore) mark(contextID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errStoreClosed
+	}
+	return os.WriteFile(s.workingFile(contextID), []byte(contextID), 0o600)
+}
+
 // Save implements fronta2a.ConversationStore.
 func (s *a2aStore) Save(_ context.Context, contextID string, t agentturn.Transcript) error {
-	return s.update(contextID, func(c *a2aConversation) { c.Transcript = t })
+	if err := s.update(contextID, func(c *a2aConversation) { c.Transcript = t }); err != nil {
+		return err
+	}
+	if err := os.Remove(s.workingFile(contextID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // LoadEscalated implements fronta2a.EscalationStore.

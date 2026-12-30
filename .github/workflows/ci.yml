@@ -8,20 +8,45 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request ends the run of the one before it.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # The tests under the race detector take one machine a quarter of an hour, so
+  # four share them for each Go. A quarter of ./agent's tests read the one place
+  # dax warns, so they run one at a time, and two processes halve that. The last
+  # shard is what the others leave, so a new test or package is in one of them.
   test:
-    name: Test (Go ${{ matrix.go }})
+    name: Test ${{ matrix.shard }} (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # 1.26 is the floor declared in go.mod; stable is the current release.
         go: ["1.26.x", "stable"]
+        shard: [agent-1, agent-2, ext, rest]
+    env:
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
+        id: go
         with:
           go-version: ${{ matrix.go }}
+          # Its cache is the first job's to end, lint, which builds nothing for
+          # the race detector: a run of the tests found none of that in it.
+          cache: false
+      - name: Find the race builds of this go.sum
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: race-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: race-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       # The tests that run a real language server skip without one. gopls
       # v0.24.0 needs a newer Go than the 1.26 floor, so this one step may
       # fetch the toolchain it asks for; the build and the tests stay local.
@@ -29,12 +54,25 @@ jobs:
         run: |
           GOTOOLCHAIN=auto go install golang.org/x/tools/gopls@v0.24.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Build
-        run: make build
-      - name: Vet
-        run: make vet
       - name: Test
-        run: make test
+        run: |
+          set -euo pipefail
+          case "$SHARD" in
+            agent-1) tests='-run ^TestA[A-Z] ./agent' ;;
+            agent-2) tests='-skip ^TestA[A-Z] ./agent' ;;
+            ext) tests=./ext/... ;;
+            rest) tests="$(go list ./... | grep -vE '/dax/(agent|ext/.*)$' | xargs)" ;;
+          esac
+          make test TESTS="$tests"
+      # The root package is in this one, which imports nearly all there is.
+      - name: Keep the race builds
+        if: matrix.shard == 'rest' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   lint:
     name: Lint
@@ -52,6 +90,10 @@ jobs:
           check-latest: true
       - name: Check formatting
         run: make fmt
+      - name: Build
+        run: make build
+      - name: Vet
+        run: make vet
       - name: Check go.mod and go.sum are tidy
         run: make tidy-check
       - name: staticcheck

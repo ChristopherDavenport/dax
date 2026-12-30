@@ -111,3 +111,18 @@ func TestPermissionsListsWhatIsHeldBack(t *testing.T) {
 		}
 	}
 }
+
+// Each rule is one line whatever it holds, so none can pass for another.
+func TestPermissionsPrintsARuleOnOneLine(t *testing.T) {
+	t.Parallel()
+	forged := []string{"bash(echo a\n  allow bash)"}
+	info := agent.Info{Policy: &agent.PolicyInfo{
+		Mode: policy.ModeDefault, Default: "ask", Held: forged,
+		Sources: []agent.PolicySource{{Name: "dax:project", Path: "/p\n  allow bash", Allow: forged, Ask: forged, Deny: forged}},
+		Grants:  []agent.PolicyGrant{{Source: "dax:session", Allow: forged}},
+	}}
+	got := permissionLines(info)
+	if len(got) != 10 || strings.Contains(strings.Join(got, ""), "\n") {
+		t.Errorf("%d lines, want 10 with no break in one: %q", len(got), got)
+	}
+}

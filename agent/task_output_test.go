@@ -150,21 +150,23 @@ func lateOutput(s *Session) string {
 func TestTaskOutputReadsARunningCommandsOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		// serial is a row that sets the process's PATH (fakeSSH).
+		serial bool
 		// where is a session of m's and the directory its command runs in.
 		where func(t *testing.T, m openresponses.Streamer) (Options, string)
 	}{
-		{"here", func(t *testing.T, m openresponses.Streamer) (Options, string) {
+		{"here", false, func(t *testing.T, m openresponses.Streamer) (Options, string) {
 			o := options(t, m)
 			o.Extensions = []extension.Extension{coding.New(0)}
 			o.Policy = confirmPolicy(t)
 			return o, o.Dir
 		}},
-		{"in an executor", func(t *testing.T, m openresponses.Streamer) (Options, string) {
+		{"in an executor", false, func(t *testing.T, m openresponses.Streamer) (Options, string) {
 			box := newRemoteBox(t)
 			ex, _ := box.dial(t)
 			return remoteOptions(t, m, ex), box.dir
 		}},
-		{"over ssh", func(t *testing.T, m openresponses.Streamer) (Options, string) {
+		{"over ssh", true, func(t *testing.T, m openresponses.Streamer) (Options, string) {
 			fakeSSH(t)
 			o := options(t, m)
 			dir, err := filepath.EvalSymlinks(o.Dir)
@@ -176,6 +178,9 @@ func TestTaskOutputReadsARunningCommandsOutput(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if !tc.serial {
+				t.Parallel()
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			m := &outputReader{}

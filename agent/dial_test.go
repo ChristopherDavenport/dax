@@ -401,7 +401,7 @@ func TestASessionRunsItsToolsInTheExecutor(t *testing.T) {
 // hold's reading of each sibling). Read one by one, three reads cost
 // the main agent twelve requests and a sub-agent six. A sub-agent's
 // question lets its batch go, so the calls after it are read in one
-// batch more.
+// batch more, and those held beside it in another when the answer comes.
 func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
 	t.Parallel()
 	reads := [][2]string{{"read", `{"path":"a.txt"}`}, {"read", `{"path":"b.txt"}`}, {"read", `{"path":"c.txt"}`}}
@@ -417,7 +417,7 @@ func TestAResponsesFactsAreReadInTwoRequests(t *testing.T) {
 		{"main agent", reads, nil, 0, 3, 2},
 		{"main agent, its first call asking", asking, nil, 1, 2, 2},
 		{"created peer", peer, reads, 0, 3, 2},
-		{"created peer, its first call asking", peer, asking, 1, 2, 4},
+		{"created peer, its first call asking", peer, asking, 1, 2, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()

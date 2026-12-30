@@ -309,7 +309,8 @@ func TestAnA2ACallersCallIsNotJudged(t *testing.T) {
 
 // unlike are what differs between two records of one conversation: ids, hashes,
 // times and directories.
-var unlike = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|-[0-9a-f]{8}\b|\b[0-9a-f]{12,64}\b|\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)|\b[a-z]+_[0-9A-Za-z]{16,}|"(created|completed)_at":\d+|"[a-z_]*(ms|millis|duration)[a-z_]*":[0-9.]+|/tmp/[^"\\ ]*`)
+var unlike = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|-[0-9a-f]{8}\b|\b[0-9a-f]{12,64}\b|\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)|\b[a-z]+_[0-9A-Za-z]{16,}|"(created|completed)_at":\d+|"[a-z_]*(ms|millis|duration)[a-z_]*":[0-9.]+|` +
+	regexp.QuoteMeta(filepath.Clean(os.TempDir())) + `/[^"\\ ]*`)
 
 // Judging leaves the session as it would have been.
 func TestTheJudgedSessionIsTheSameWithJudgingAndWithout(t *testing.T) {

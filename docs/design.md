@@ -112,7 +112,12 @@ working directory on this machine and workspace (its kind, ref and
 root), locked by the serve that keeps it, so a restart keeps them and
 two serves never share them. Closing stops taking A2A work first, then
 ends and waits for the runs, then refuses every write to the directory
-before it lets go of the lock. a2a-go's tasks are not kept. The
+before it lets go of the lock. front/a2a saves a transcript when a task
+is over, so a run cut by a kill is on the session's record alone. The
+store marks a conversation while it is at work (`working/`), and the next
+serve reads those left marked once, as it starts (`takeCuts`). A run a
+person had going in such a session, or a session they hold, is left alone.
+a2a-go's tasks are not kept. The
 conversations and the served session act in one workspace at the same
 time, as parallel sub-agents do.
 

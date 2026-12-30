@@ -16,6 +16,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentmemory"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -74,6 +75,12 @@ func (s *Session) PeerConfig() agentturn.Config {
 	// The person's mode switches are told to the session's model, not
 	// a caller's (modeTurn).
 	cfg.BeforeTurn = s.Kit.Config().BeforeTurn
+	// A caller's approval is held to the rules in force when it comes.
+	if eng := s.Kit.Engine(); eng != nil {
+		cfg.BeforeRelease = beforeRelease(eng, s.set, func(ctx context.Context) context.Context {
+			return agentpolicy.ContextWithGrantScope(ctx, s.Kit.GrantScope(ctx))
+		})
+	}
 	return cfg
 }
 

@@ -279,6 +279,7 @@ func (p *passer) pass(ctx context.Context, items openresponses.Items, auto bool)
 		MaxTurns:        8,
 		Retry:           agentturn.Retry{MaxAttempts: 2},
 		BeforeToolCall:  p.decide(el, mem, seen, passID, auto, p.env.ChildPolicy(passName)),
+		BeforeRelease:   p.env.ChildRelease(),
 		BeforeModelCall: budget.check,
 		AfterToolCall:   p.env.ChildAfterToolCall(),
 	}

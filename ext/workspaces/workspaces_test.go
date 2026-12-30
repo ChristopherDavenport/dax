@@ -206,6 +206,7 @@ func has(s *agent.Session, prefix string) bool {
 
 // Each case is what the main agent calls, in order, and what the maker is asked for.
 func TestWorkspaces(t *testing.T) {
+	t.Parallel()
 	type step struct {
 		tool, args string
 		// fail has the maker's next call of verb fail with err.
@@ -375,6 +376,7 @@ func TestWorkspaces(t *testing.T) {
 // With dax-toolsearch, a workspace's tools may be held back, and the answer says how
 // to load them.
 func TestTheAnswerSaysHowToLoadHeldTools(t *testing.T) {
+	t.Parallel()
 	for _, search := range []bool{false, true} {
 		var more []extension.Extension
 		if search {
@@ -391,6 +393,7 @@ func TestTheAnswerSaysHowToLoadHeldTools(t *testing.T) {
 // What the maker made that is no container is not used, and nothing stays joined: its
 // tools would have run unasked.
 func TestAPlaceThatIsNoContainerIsNotJoined(t *testing.T) {
+	t.Parallel()
 	m := &fakeMaker{kind: workspace.KindLocal}
 	s := session(t, m, nil)
 	_, err := call(t, t.Context(), s, "workspace_create", `{"name":"w"}`)
@@ -417,6 +420,7 @@ func waits(t *testing.T, done <-chan struct{}, what string) {
 
 // Two closes of one workspace: the second waits for the first, then finds it gone.
 func TestTwoClosesAtOnce(t *testing.T) {
+	t.Parallel()
 	m := &fakeMaker{during: map[string]func(){}}
 	s := session(t, m, nil)
 	if _, err := call(t, t.Context(), s, "workspace_create", `{"name":"w"}`); err != nil {
@@ -445,6 +449,7 @@ func TestTwoClosesAtOnce(t *testing.T) {
 
 // A source is not closed while its copy is being brought into it.
 func TestASourceClosedWhileItsCopyIsBrought(t *testing.T) {
+	t.Parallel()
 	m := &fakeMaker{during: map[string]func(){}}
 	s := session(t, m, nil)
 	for _, args := range []string{`{"name":"a"}`, `{"name":"b","from":"a"}`} {
@@ -476,6 +481,7 @@ func TestASourceClosedWhileItsCopyIsBrought(t *testing.T) {
 // /new with one open: the old session's close ends its connection and no more, and says
 // what is left; the new session has none.
 func TestANewSessionLeavesAWorkspaceOpen(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var logged []string
 	m := &fakeMaker{}
@@ -520,6 +526,7 @@ func TestANewSessionLeavesAWorkspaceOpen(t *testing.T) {
 // A name is used once in a session, and /new and /resume each start one that has used
 // none.
 func TestANameIsFreeInANewSession(t *testing.T) {
+	t.Parallel()
 	s := session(t, &fakeMaker{}, nil)
 	once := func(s *agent.Session) {
 		t.Helper()

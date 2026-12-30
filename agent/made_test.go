@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -272,9 +273,13 @@ func madeMaker(spec func() extension.NewWorkspace) extension.Extension {
 // own bash does not touch the workspace's. Under a rule that covers the whole server the
 // grant is refused, which is said once and is no failure of the create.
 func TestAMadeWorkspacesToolsRunUnasked(t *testing.T) {
+	// The rows run beside each other and share the process's warnings: each names
+	// its workspace, w in the table, as no other does.
+	var warned syncBuffer
+	t.Cleanup(CaptureWarnings(&warned))
 	const bash = "mcp__w__bash"
 	all := []string{bash, "mcp__w__read", "mcp__w__write", "mcp__w__fetch"}
-	for _, c := range []struct {
+	for i, c := range []struct {
 		name  string
 		deny  []string
 		ask   []string
@@ -291,17 +296,23 @@ func TestAMadeWorkspacesToolsRunUnasked(t *testing.T) {
 		{name: "an ask of the whole server", ask: []string{"mcp__w__*"}, asked: all, ran: madeTools, refused: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := fmt.Sprintf("w%d", i)
+			named := func(rules []string) (out []string) {
+				for _, rule := range rules {
+					out = append(out, strings.ReplaceAll(rule, "__w__", "__"+w+"__"))
+				}
+				return out
+			}
 			calls := [][2]string{{"make_ws", `{}`}}
-			for _, n := range all {
+			for _, n := range named(all) {
 				calls = append(calls, [2]string{n, `{}`})
 			}
-			var warned syncBuffer
-			defer CaptureWarnings(&warned)()
 			f := &fakeWorkspace{}
 			o := options(t, &scripted{calls: calls})
 			o.Policy = confirmPolicy(t)
-			o.Policy.User.Deny, o.Policy.User.Ask = c.deny, c.ask
-			o.Extensions = append(o.Extensions, madeMaker(func() extension.NewWorkspace { return f.spec(t, "w", "p1") }))
+			o.Policy.User.Deny, o.Policy.User.Ask = named(c.deny), named(c.ask)
+			o.Extensions = append(o.Extensions, madeMaker(func() extension.NewWorkspace { return f.spec(t, w, "p1") }))
 			s := newSession(t, o)
 			var asked []string
 			if _, err := Drive(t.Context(), s, Rules{Permit: func(call *openresponses.FunctionCall, _ string) PermitAnswer {
@@ -310,20 +321,20 @@ func TestAMadeWorkspacesToolsRunUnasked(t *testing.T) {
 			}}, openresponses.UserText("go")); err != nil {
 				t.Fatal(err)
 			}
-			if want := append([]string{"make_ws"}, c.asked...); !slices.Equal(asked, want) {
+			if want := append([]string{"make_ws"}, named(c.asked)...); !slices.Equal(asked, want) {
 				t.Errorf("asked %v, want %v", asked, want)
 			}
 			if got := f.calls(); !slices.Equal(got, c.ran) {
 				t.Errorf("ran %v, want %v; the model was told %q", got, c.ran, itemsOutputsOf(s))
 			}
-			granted, said := []string{"mcp__w__*"}, 0
+			granted, said := named([]string{"mcp__w__*"}), 0
 			if c.refused {
 				granted, said = nil, 1
 			}
 			if got := sessionGrants(s); !slices.Equal(got, granted) {
 				t.Errorf("granted %v", got)
 			}
-			if got := strings.Count(warned.String(), "dax: workspace w: mcp__w__* was not granted: "); got != said {
+			if got := strings.Count(warned.String(), fmt.Sprintf("dax: workspace %s: mcp__%[1]s__* was not granted: ", w)); got != said {
 				t.Errorf("warned %d times: %s", got, warned.String())
 			}
 		})

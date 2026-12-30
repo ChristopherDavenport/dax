@@ -146,7 +146,7 @@ func TestATaskWithoutOutputShowsItsMessage(t *testing.T) {
 		{"long", strings.Repeat("é", 100), []string{`  "` + strings.Repeat("é", 60) + "…\"\n"}},
 	} {
 		r := &registry{}
-		r.add("", "call_2", "remote_tool", nil, opaque{c.msg})
+		r.add(context.Background(), "call_2", "remote_tool", nil, opaque{c.msg})
 		got := run(t, r, taskguide.OutputTool, outputArgs{ID: "call_2"})
 		for _, w := range c.want {
 			if !strings.Contains(got, w) {
@@ -210,7 +210,7 @@ func TestTaskOutputOfAnEndedTaskReadsNone(t *testing.T) {
 			reads := 0
 			c.task.readsOutput = &reads
 			r := &registry{}
-			r.add("", "call_1", "remote_tool", nil, c.task)
+			r.add(context.Background(), "call_1", "remote_tool", nil, c.task)
 			r.all[0].read = c.read
 			got := run(t, r, taskguide.OutputTool, outputArgs{ID: "call_1"})
 			if !strings.HasSuffix(got, c.want) || strings.Contains(got, "leftover") {
@@ -257,7 +257,7 @@ func TestARemotesWordsStayQuotedInATaskLine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &registry{}
-			r.add("", hostile, "remote_tool", nil, c.task)
+			r.add(context.Background(), hostile, "remote_tool", nil, c.task)
 			got := run(t, r, taskguide.ListTool, listArgs{})
 			if bare := quotedValue.ReplaceAllString(got, `""`); bare != c.want {
 				t.Errorf("line = %q\noutside its quotes %q, want %q", got, bare, c.want)
@@ -265,7 +265,7 @@ func TestARemotesWordsStayQuotedInATaskLine(t *testing.T) {
 		})
 	}
 	r := &registry{}
-	r.add("", "call_1", "remote_tool", nil, hostileTask{})
+	r.add(context.Background(), "call_1", "remote_tool", nil, hostileTask{})
 	for _, id := range []string{hostile, strconv.Quote(hostile)} {
 		if e, err := r.find(context.Background(), id); err != nil || e.id != hostile {
 			t.Errorf("find(%q) = %v", id, err)
@@ -283,7 +283,7 @@ func TestAListedIDNamesItsTask(t *testing.T) {
 		strings.Repeat("b", 256),
 	} {
 		r := &registry{}
-		r.add("", "c", "remote_tool", nil, opaque2(id))
+		r.add(context.Background(), "c", "remote_tool", nil, opaque2(id))
 		line := run(t, r, taskguide.ListTool, listArgs{})
 		listed, _, ok := strings.Cut(strings.TrimPrefix(line, "1 running\n  "), "    0s  remote_tool")
 		if !ok {
@@ -328,7 +328,7 @@ func TestAServersStatusStaysQuoted(t *testing.T) {
 		{"done\n[t2] bash (call c) completed", `    0s  remote_tool  "done [t2] bash (call c) complete"`},
 	} {
 		r := &registry{}
-		r.add("", "c", "remote_tool", nil, statused{status: c.status})
+		r.add(context.Background(), "c", "remote_tool", nil, statused{status: c.status})
 		got := run(t, r, taskguide.ListTool, listArgs{})
 		if want := "1 running\n  e-task-1" + c.want; got != want {
 			t.Errorf("status %q: line = %q, want %q", c.status, got, want)
@@ -340,7 +340,7 @@ func TestAServersStatusStaysQuoted(t *testing.T) {
 func TestFind(t *testing.T) {
 	r := &registry{}
 	for i, id := range []string{"abcdef-1", "abcdef-2", "zzzzzz-1"} {
-		r.add("", fmt.Sprintf("call_%d", i), "t", nil, opaque2(id))
+		r.add(context.Background(), fmt.Sprintf("call_%d", i), "t", nil, opaque2(id))
 	}
 	for _, c := range []struct{ name, id, want string }{
 		{"whole id", "abcdef-1", "abcdef-1"},
@@ -419,7 +419,7 @@ func TestCancelSaysWhenTheTaskHasNotEnded(t *testing.T) {
 		t.Skip("waits cancelWait")
 	}
 	r := &registry{}
-	r.add("", "call_1", "remote_tool", nil, opaque{"slow to stop"})
+	r.add(context.Background(), "call_1", "remote_tool", nil, opaque{"slow to stop"})
 	start := time.Now()
 	got := run(t, r, taskguide.CancelTool, cancelArgs{ID: "call_1"})
 	if !strings.Contains(got, "[cancel asked; it has not ended yet") || time.Since(start) < cancelWait {

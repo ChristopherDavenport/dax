@@ -5,6 +5,22 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Added: `compact` in your config sets the compaction budget, as `--compact` does for one start: 16384 or more, since the budget covers the instructions and the tools too, or 0 for no compaction. A project's file may not set it.
+- Fixed: `/permissions` printed a rule with a line break in it as two lines, and the second could read as a rule there is not. Each rule is one line now.
+- Changed: when dax refuses the allow rules in a project's `.dax/config.json`, the message names them.
+- Fixed: what a library logged while the terminal client had the screen, such as a message an agent refused since it was busy, was written over the bottom of it and stayed there. Warnings and errors of that kind are held with dax's own now and shown when it exits; lines below a warning are dropped, in every front.
+- Changed: `dax -p` exits 5, not 0, when `--timeout` or an interrupt ends it while it waits for background work or an agent's question after the model's answer, as the README said. `--result` then has `reason` `aborted` and the timeout as its `error`. A script that took 0 for such a run sees 5 now.
+- Fixed: a run that ended well exited 1, and wrote no `--result`, when its `--trajectory` could not be written. That is said on standard error now, and the exit status and the result are the run's.
+- Fixed: after `dax serve --a2a` was killed in the middle of a caller's run, the conversation went on without that turn, though its session held it. The model now reads the message, the calls and their results, and that a call which was running was cut off. If you, or another caller, also worked in that session, the turn is left out and `dax serve` says so, as the caller would read your part too. A command that ran on this machine is still not stopped by such a kill.
+- Fixed: `task_cancel` and `task_output` told an agent that a task's end comes to it when another of its conversations had started the task. They say now that it does not.
+- Fixed: every start of dax filled two tables of character widths, a megabyte each, whether it drew anything or not: some 45 ms, half of a start with no Windows directory on `PATH`. They are filled when a width is first asked for.
+- Dependencies: `github.com/mattn/go-runewidth` v0.0.34 (from v0.0.27), which does so.
+- Security: a sub-agent's call you approved and one an A2A caller approved under `--a2a-escalate` ran by the rules in force when it was asked about, though you had switched to `plan` or `dontAsk` meanwhile. The rules in force when the answer comes count now, as they do for the main agent's own calls: a call they deny does not run, approved or not, and the model is told why.
+- Changed: the public API of `extension`: `Env` gains `ChildRelease`, the `BeforeRelease` of an agent whose calls `ChildPolicy` decides.
+- Dependencies: agentturn, `front/a2a` and `session` v0.0.69 (from v0.0.68), whose `Config.BeforeRelease` decides a waiting call again.
+
 ## v0.0.119 - 2026-12-29
 
 - Fixed: in a box over a folder where no ecosystem is detected, commands run with the image's PATH, so a `go`, `cargo` or `node` that the image keeps outside the system directories is found. A persistent box made before this keeps the old PATH until it is made again.

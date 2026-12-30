@@ -41,6 +41,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agentturn/session"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
@@ -85,8 +86,8 @@ const (
 // and its end, however it came, is the call's late result.
 const endedNote = "[this task has ended; its output is no longer read here: its result is the call's late result, delivered once, by itself]"
 
-// endedOtherNote is endedNote of another agent's task, whose late result
-// the reader does not get.
+// endedOtherNote is endedNote of a task of another agent, or of another
+// conversation of the reader's, whose late result the reader does not get.
 const endedOtherNote = "[this task has ended; its output is no longer read here]"
 
 // detachedNote is what task_output says of a task whose handle stopped
@@ -177,6 +178,9 @@ type entry struct {
 	// back (extension.Env.Caller), "" the person's: the agents of each see
 	// their own alone.
 	caller string
+	// session is the session of the run whose call handed the task back, which
+	// its end is told to: a made agent's conversations share one registry.
+	session string
 	// other is set for another agent's task, whose end the reader is not
 	// told, and by says in its line whose it is.
 	other bool
@@ -208,12 +212,13 @@ func (r *registry) after(ctx context.Context, info agentturn.ToolResultInfo) (*a
 	if info.Tool != nil {
 		tool = info.Tool.Name()
 	}
-	r.add(r.caller(ctx), call, tool, args, info.Result.Task)
+	r.add(ctx, call, tool, args, info.Result.Task)
 	return nil, nil
 }
 
-// add keeps t, handed back by the call call of tool with args, of caller's.
-func (r *registry) add(caller, call, tool string, args json.RawMessage, t agenttool.Task) {
+// add keeps t, handed back by the call call of tool with args, on ctx.
+func (r *registry) add(ctx context.Context, call, tool string, args json.RawMessage, t agenttool.Task) {
+	caller := r.caller(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byID == nil {
@@ -226,7 +231,7 @@ func (r *registry) add(caller, call, tool string, args json.RawMessage, t agentt
 		// The ID is another task's now, whose owner uses it again.
 		r.all = slices.DeleteFunc(r.all, func(e *entry) bool { return e == had })
 	}
-	e := &entry{id: t.ID(), call: call, tool: tool, args: args, started: time.Now(), task: t, caller: caller}
+	e := &entry{id: t.ID(), call: call, tool: tool, args: args, started: time.Now(), task: t, caller: caller, session: session.SessionIDFromContext(ctx)}
 	r.all = append(r.all, e)
 	r.byID[e.id] = e
 	r.trim(caller)
@@ -266,6 +271,13 @@ func (e *entry) ended() bool {
 	default:
 		return false
 	}
+}
+
+// elsewhere says that e's end is told to another conversation of the agent's
+// than the one ctx is. A reader whose session is not known is no other one.
+func (e *entry) elsewhere(ctx context.Context) bool {
+	here := session.SessionIDFromContext(ctx)
+	return !e.other && e.session != "" && here != "" && e.session != here
 }
 
 // view is the tasks the agent on ctx sees: its own, oldest first, then
@@ -487,10 +499,13 @@ func (r *registry) cancelTool(ctx context.Context, in cancelArgs) (string, error
 	if err := e.task.Cancel(agenttool.ContextWithCancelReason(context.WithoutCancel(ctx), CancelReason)); err != nil {
 		return "", err
 	}
-	// Its end is told to the agent whose call started it, and no other.
+	// Its end is told to the conversation whose call started it, and no other.
 	done, asked := "[cancelled; its end comes to you as the call's late result]", "[cancel asked; it has not ended yet, and its end comes to you as the call's late result]"
-	if e.other {
+	switch {
+	case e.other:
 		done, asked = "[cancelled]", "[cancel asked; it has not ended yet]"
+	case e.elsewhere(ctx):
+		done, asked = "[cancelled; its end goes to your other conversation, which started it]", "[cancel asked; it has not ended yet, and its end goes to your other conversation, which started it]"
 	}
 	t := time.NewTimer(cancelWait)
 	defer t.Stop()
@@ -574,7 +589,7 @@ func (r *registry) list(ctx context.Context) string {
 // session no longer follows (detachedNote).
 func (r *registry) output(ctx context.Context, e *entry) string {
 	ended := endedNote
-	if e.other {
+	if e.other || e.elsewhere(ctx) {
 		ended = endedOtherNote
 	}
 	st, err := e.task.State(ctx)

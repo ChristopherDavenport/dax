@@ -234,6 +234,11 @@ func calledIn(t *testing.T, dir string) []string {
 // warns, fails the call, and is tried again by the next.
 func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 	ctx := context.Background()
+	// The rows run beside each other and share the process's warnings: each names
+	// its server, srv in the table, as no other does.
+	var warned syncBuffer
+	t.Cleanup(CaptureWarnings(&warned))
+	rows := 0
 	for _, where := range []struct {
 		name string
 		// workspace, when set, is the session's: one that cannot start
@@ -254,7 +259,8 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 			name  string
 			tools []string
 			// between runs while the server is down; after is the call
-			// made then, and check what it and the record say.
+			// made then, and check what it and the record say, given the row's
+			// name for a word with srv in it.
 			between func(t *testing.T, dir string)
 			after   string
 			// outside makes the call after outside any run, so the
@@ -262,7 +268,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 			outside bool
 			// added starts the server with /mcp add, not the config.
 			added bool
-			check func(t *testing.T, s *Session, model *offering, dir string, out string, pid int)
+			check func(t *testing.T, s *Session, model *offering, dir string, out string, pid int, named func(string) string)
 			// warned and recorded are what the warnings and the record
 			// say, after check.
 			warned   []string
@@ -270,7 +276,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 		}{
 			{
 				name: "same tools", tools: []string{"where"}, after: "mcp__srv__where",
-				check: func(t *testing.T, _ *Session, _ *offering, _ string, out string, pid int) {
+				check: func(t *testing.T, _ *Session, _ *offering, _ string, out string, pid int, named func(string) string) {
 					if again, _ := whereFrom(t, out); again == pid {
 						t.Errorf("the call ran in the ended server %d", pid)
 					}
@@ -280,7 +286,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 			},
 			{
 				name: "same tools, outside a run", tools: []string{"where"}, after: "mcp__srv__where", outside: true,
-				check: func(t *testing.T, _ *Session, _ *offering, _ string, out string, pid int) {
+				check: func(t *testing.T, _ *Session, _ *offering, _ string, out string, pid int, named func(string) string) {
 					if again, _ := whereFrom(t, out); again == pid {
 						t.Errorf("the call ran in the ended server %d", pid)
 					}
@@ -290,7 +296,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 			},
 			{
 				name: "same tools, added by /mcp add", tools: []string{"where"}, after: "mcp__srv__where", added: true,
-				check: func(t *testing.T, _ *Session, _ *offering, _ string, out string, pid int) {
+				check: func(t *testing.T, _ *Session, _ *offering, _ string, out string, pid int, named func(string) string) {
 					if again, _ := whereFrom(t, out); again == pid {
 						t.Errorf("the call ran in the ended server %d", pid)
 					}
@@ -303,7 +309,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 				between: func(t *testing.T, dir string) {
 					must(t, os.WriteFile(filepath.Join(dir, "tools"), []byte("where\nnew\n"), 0o644))
 				},
-				check: func(t *testing.T, s *Session, model *offering, dir string, out string, _ int) {
+				check: func(t *testing.T, s *Session, model *offering, dir string, out string, _ int, named func(string) string) {
 					if !strings.HasPrefix(out, "Error: ") || !strings.Contains(out, "the tool changed when the server restarted") || !strings.Contains(out, "not sent") {
 						t.Errorf("a call of a tool the server no longer lists: %q", out)
 					}
@@ -312,8 +318,8 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 					}
 					// The model is offered the restarted server's tools
 					// from the next request.
-					callOnce(context.Background(), t, s, model, "mcp__srv__new")
-					if names := model.offered(); slices.Contains(names, "mcp__srv__gone") || !slices.Contains(names, "mcp__srv__new") {
+					callOnce(context.Background(), t, s, model, named("mcp__srv__new"))
+					if names := model.offered(); slices.Contains(names, named("mcp__srv__gone")) || !slices.Contains(names, named("mcp__srv__new")) {
 						t.Errorf("tools offered after the restart: %v", names)
 					}
 					if !slices.Contains(calledIn(t, dir), "new") {
@@ -329,13 +335,13 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 				between: func(t *testing.T, dir string) {
 					must(t, os.WriteFile(filepath.Join(dir, "refuse"), nil, 0o644))
 				},
-				check: func(t *testing.T, s *Session, model *offering, dir string, out string, pid int) {
+				check: func(t *testing.T, s *Session, model *offering, dir string, out string, pid int, named func(string) string) {
 					if !strings.HasPrefix(out, "Error: ") || !strings.Contains(out, "could not be restarted; the next request tries again") {
 						t.Errorf("a call to a server that cannot start: %q", out)
 					}
 					// The next call tries again, and now it starts.
 					must(t, os.Remove(filepath.Join(dir, "refuse")))
-					out = callOnce(context.Background(), t, s, model, "mcp__srv__where")
+					out = callOnce(context.Background(), t, s, model, named("mcp__srv__where"))
 					if again, _ := whereFrom(t, out); again == pid {
 						t.Errorf("the call ran in the ended server %d", pid)
 					}
@@ -350,9 +356,11 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 				},
 			},
 		} {
+			rows++
+			srv := fmt.Sprintf("srv%d", rows)
 			t.Run(where.name+"/"+tc.name, func(t *testing.T) {
-				var warned syncBuffer
-				defer CaptureWarnings(&warned)()
+				t.Parallel()
+				named := strings.NewReplacer("srv", srv).Replace
 				dir, command := restartable(t, tc.tools...)
 				model := &offering{}
 				o := options(t, model)
@@ -360,7 +368,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 					o.Workspace = where.workspace(t, o)
 				}
 				if !tc.added {
-					o.MCP = []MCPServer{{Name: "srv", Command: command}}
+					o.MCP = []MCPServer{{Name: srv, Command: command}}
 				}
 				s, err := New(ctx, o)
 				if err != nil {
@@ -373,22 +381,23 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 					}
 				}()
 				if tc.added {
-					if _, err := s.AddMCP(ctx, "srv", command); err != nil {
+					if _, err := s.AddMCP(ctx, srv, command); err != nil {
 						t.Fatal(err)
 					}
 				}
-				pid, _ := whereFrom(t, callOnce(ctx, t, s, model, "mcp__srv__where"))
+				pid, _ := whereFrom(t, callOnce(ctx, t, s, model, named("mcp__srv__where")))
 				if tc.between != nil {
 					tc.between(t, dir)
 				}
 				must(t, syscall.Kill(pid, syscall.SIGKILL))
 				exited(t, pid)
-				out := callAfterEnd(ctx, t, s, model, tc.after, tc.outside)
-				tc.check(t, s, model, dir, out, pid)
+				out := callAfterEnd(ctx, t, s, model, named(tc.after), tc.outside)
+				tc.check(t, s, model, dir, out, pid, named)
 
 				got := warned.String()
 				at := 0
 				for _, w := range tc.warned {
+					w = named(w)
 					i := strings.Index(got[at:], w)
 					if i < 0 {
 						t.Fatalf("warnings %q lack %q after offset %d", got, w, at)
@@ -407,7 +416,7 @@ func TestAnMCPServerThatEndsIsStartedAgain(t *testing.T) {
 						recs[i].Error = ""
 					}
 				}
-				if fmt.Sprint(recs) != fmt.Sprint(tc.recorded) {
+				if fmt.Sprint(recs) != named(fmt.Sprint(tc.recorded)) {
 					t.Errorf("recorded restarts:\n%+v\nwant\n%+v", recs, tc.recorded)
 				}
 			})

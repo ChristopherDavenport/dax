@@ -17,6 +17,7 @@ func mode(t *testing.T, p string) os.FileMode {
 }
 
 func TestSecureDir(t *testing.T) {
+	stderr := Warnings()
 	for _, tc := range []struct {
 		name   string
 		before os.FileMode // 0: absent
@@ -48,7 +49,7 @@ func TestSecureDir(t *testing.T) {
 			if tc.warn == "" && got.Len() != 0 || !strings.Contains(got.String(), tc.warn) {
 				t.Errorf("warned %q, want %q", got.String(), tc.warn)
 			}
-			if Warnings() != os.Stderr {
+			if Warnings() != stderr {
 				t.Error("Capture's restore did not put standard error back")
 			}
 		})

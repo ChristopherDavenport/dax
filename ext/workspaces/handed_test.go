@@ -195,7 +195,7 @@ func slowly(verbs ...string) func(*handSession) {
 					}
 					return false
 				}
-				for end := time.Now().Add(20 * time.Second); !told() && time.Now().Before(end); {
+				for end := time.Now().Add(time.Minute); !told() && time.Now().Before(end); {
 					time.Sleep(5 * time.Millisecond)
 				}
 				time.Sleep(200 * time.Millisecond)
@@ -223,7 +223,7 @@ func (h *handSession) send(o string) string {
 
 func (h *handSession) ordered(o string, wait bool) string {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(h.t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(h.t.Context(), time.Minute)
 	defer cancel()
 	allow := agent.Rules{Permit: func(*openresponses.FunctionCall, string) agent.PermitAnswer { return agent.PermitAnswer{Allow: true} }}
 	end, err := agent.Drive(ctx, h.s, allow, openresponses.UserText("do:"+o))
@@ -249,6 +249,7 @@ func (h *handSession) want(o, part string) {
 // holder lacks; a closed workspace ends what it takes, and a resumed session
 // does not run it.
 func TestAPeerOfAWorkspaceIsHandedOn(t *testing.T) {
+	t.Parallel()
 	t.Run("at once", func(t *testing.T) { handedOn(t) })
 	t.Run("the workspace slow to make and to close", func(t *testing.T) { handedOn(t, slowly("make", "return")) })
 }
@@ -287,6 +288,7 @@ func handedOn(t *testing.T, edit ...func(*handSession)) {
 
 // A workspace an instance is at work in is not closed under it.
 func TestClosingAWorkspaceAnInstanceWorksIn(t *testing.T) {
+	t.Parallel()
 	model := &handOrders{gate: make(chan struct{}), entered: make(chan struct{})}
 	h := newHandSession(t, model)
 	defer close(model.gate)
@@ -295,7 +297,7 @@ func TestClosingAWorkspaceAnInstanceWorksIn(t *testing.T) {
 	}
 	select {
 	case <-model.entered:
-	case <-time.After(20 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the instance never ran")
 	}
 	// The message is unanswered while the gate holds, so nothing waits for it.
@@ -307,6 +309,7 @@ func TestClosingAWorkspaceAnInstanceWorksIn(t *testing.T) {
 // A peer given to another that cannot be built is tried again at the next
 // message: the holder can neither close it nor make it again.
 func TestAGivenPeerThatCouldNotBeBuiltIsTriedAgain(t *testing.T) {
+	t.Parallel()
 	h := newHandSession(t, &handOrders{})
 	h.want(`workspace_close {"name":"w"}`, "Workspace w is closed")
 	for _, input := range []string{"one", "two"} {

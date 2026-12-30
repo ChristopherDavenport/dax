@@ -374,16 +374,17 @@ func (f *printFront) run(ctx context.Context, t agentturn.Control, ctl agent.Con
 		stop()
 	}
 	if end != nil && f.info.Trajectory != "" {
-		w, ok := t.(interface {
-			WriteTrajectory(context.Context, string, agent.Price) error
-		})
-		if !ok {
-			return errors.Join(err, errors.New("--trajectory: this session cannot be exported"))
-		}
 		// Written under the caller's context: --timeout's deadline has
-		// passed by now for a run it ended.
-		if werr := w.WriteTrajectory(context.WithoutCancel(ctx), f.info.Trajectory, f.info.Price); werr != nil {
-			return errors.Join(err, werr)
+		// passed by now for a run it ended. One not written is said, and is
+		// not the run's failure, as a snapshot is.
+		werr := errors.New("trajectory: this session cannot be exported")
+		if w, ok := t.(interface {
+			WriteTrajectory(context.Context, string, agent.Price) error
+		}); ok {
+			werr = w.WriteTrajectory(context.WithoutCancel(ctx), f.info.Trajectory, f.info.Price)
+		}
+		if werr != nil {
+			fmt.Fprintf(stderr, "dax: %s\n", view.Clean(werr.Error()))
 		}
 	}
 	var snaps *agent.Snapshots
@@ -1420,7 +1421,8 @@ var osExit = os.Exit
 // which answers and resumes it and returns how that ended; with a nil
 // asked it is left as it is. It stops waiting at ctx's end (-p's
 // --timeout or interrupt, the editor's cancel), leaving the tasks to
-// whoever holds the session. The agent says when its tasks are at rest: a
+// whoever holds the session, and the end returned is then aborted, with
+// ctx's cause: what the request asked for was cut. The agent says when its tasks are at rest: a
 // task leaves its list before its late result starts a run. Input left
 // queued then, which no run will take, stays on the record for a resume.
 func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd, asked func(context.Context, *agentturn.RunEnd) (*agentturn.RunEnd, error)) (*agentturn.RunEnd, error) {
@@ -1449,8 +1451,8 @@ func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd,
 			if e.Reason == agentturn.ReasonInputRequired && asked != nil {
 				// The end is told while the run is still going, and an
 				// answer given at once would find the agent running.
-				if ag.Agent().WaitForIdle(ctx) != nil {
-					return end, nil
+				if err := ag.Agent().WaitForIdle(ctx); err != nil {
+					return waitEnded(ctx, end, err)
 				}
 				next, err := asked(ctx, e)
 				if err != nil {
@@ -1461,10 +1463,28 @@ func awaitTasks(ctx context.Context, t agentturn.Control, end *agentturn.RunEnd,
 				}
 			}
 		case err := <-rest:
+			if err != nil {
+				return waitEnded(ctx, end, err)
+			}
 			// A run's end is told before the agent is at rest.
-			if err != nil || len(ends) == 0 {
+			if len(ends) == 0 {
 				return end, nil
 			}
 		}
 	}
+}
+
+// waitEnded is how a run that ended with end stands when the wait for its tasks
+// failed with err: aborted, with ctx's cause, where ctx ended it, and else as it
+// was, with the error.
+func waitEnded(ctx context.Context, end *agentturn.RunEnd, err error) (*agentturn.RunEnd, error) {
+	if ctx.Err() == nil {
+		return end, err
+	}
+	var e agentturn.RunEnd
+	if end != nil {
+		e = *end
+	}
+	e.Reason, e.Cause, e.Err = agentturn.ReasonAborted, "", context.Cause(ctx)
+	return &e, nil
 }

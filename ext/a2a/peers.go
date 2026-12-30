@@ -809,6 +809,9 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 	// given. What it would queue for a peer is the answer of work the peer had given
 	// that completes as the peer's own task ends: it stays with the peer's agent.
 	cfg.RedeliverLate = nil
+	// The user's yes to a call of its is held to the rules in force when it
+	// comes.
+	cfg.BeforeRelease = c.env.ChildRelease()
 	// The consent is from the verdicts of the peer's own calls
 	// (Env.ChildPolicy): what an agent it sends to says while its task works
 	// wakes this peer as one wakes the main agent.
