@@ -39,6 +39,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"os"
 	"slices"
 
@@ -124,6 +126,7 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 	for _, o := range opts {
 		o(&p)
 	}
+	holdLogs()
 	if err := run(ctx, args, p); err != nil {
 		// A -p run that ended other than done has said how; its status
 		// says it again for the caller.
@@ -148,6 +151,15 @@ func Main(ctx context.Context, args []string, opts ...Option) int {
 		return 1
 	}
 	return 0
+}
+
+// holdLogs sends what the libraries write to Go's own loggers, a2a-go's and
+// net/http's among them, where dax warns: a line on standard error while the
+// terminal client has the screen is drawn over it and stays there. Below a
+// warning they say what the call's own result says, so that is dropped.
+func holdLogs() {
+	log.SetOutput(render.CleanWriter(agent.LabelledWarnings("dax")))
+	slog.SetLogLoggerLevel(slog.LevelWarn)
 }
 
 // daxExtensions are dax's extensions WithoutExtension leaves out, and
