@@ -19,6 +19,7 @@ versions may break flags and the config file.
 - Dependencies: `github.com/mattn/go-runewidth` v0.0.34 (from v0.0.27), which does so.
 - Security: a sub-agent's call you approved and one an A2A caller approved under `--a2a-escalate` ran by the rules in force when it was asked about, though you had switched to `plan` or `dontAsk` meanwhile. The rules in force when the answer comes count now, as they do for the main agent's own calls: a call they deny does not run, approved or not, and the model is told why.
 - Changed: the public API of `extension`: `Env` gains `ChildRelease`, the `BeforeRelease` of an agent whose calls `ChildPolicy` decides.
+- Dependencies: agentturn, `front/a2a` and `session` v0.0.69 (from v0.0.68), whose `Config.BeforeRelease` decides a waiting call again.
 
 ## v0.0.119 - 2026-12-29
 
