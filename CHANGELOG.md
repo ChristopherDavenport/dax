@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.121 - 2026-12-29
 
 - Security: a `secret_env` value of several lines, such as a key file, passed the redaction whole. Each line of 8 bytes or more is redacted by itself now. A shorter line is not, as it would be found inside the server's own messages, and a value with no line that long is refused at the start; the white space around a line does not count. A PEM block's `BEGIN` and `END` lines are not redacted: they are no secret, every server that reads a key prints them, and a value of only such lines is refused. The same holds for a box unit's secrets.
 - Changed: a subscription to an MCP server's events is one watch for the session's life. An outage of the server no longer ends it in the record and starts another: dax goes on polling, at most a minute apart, and says a failure in the same words at most once in ten minutes.
