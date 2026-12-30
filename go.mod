@@ -4,32 +4,32 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8
-	github.com/ChristopherDavenport/a2a-mcp v0.0.6-0.20261229175636-e713e1643c92
+	github.com/ChristopherDavenport/a2a-mcp v0.0.6
 	github.com/ChristopherDavenport/agentconsole v0.0.48
-	github.com/ChristopherDavenport/agentecosystem v0.0.13-0.20261229191907-bc05f41eb2f4
+	github.com/ChristopherDavenport/agentecosystem v0.0.13
 	github.com/ChristopherDavenport/agenteval v0.0.23
-	github.com/ChristopherDavenport/agentkit v0.0.37-0.20261229181641-d0d66abfd7aa
-	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b
+	github.com/ChristopherDavenport/agentkit v0.0.37
+	github.com/ChristopherDavenport/agentmemory v0.0.18
 	github.com/ChristopherDavenport/agentmonitor v0.0.3
-	github.com/ChristopherDavenport/agentpolicy v0.0.25
+	github.com/ChristopherDavenport/agentpolicy v0.0.26
 	github.com/ChristopherDavenport/agentredact v0.0.10
 	github.com/ChristopherDavenport/agentsession v0.0.50
-	github.com/ChristopherDavenport/agentskill v0.0.15
+	github.com/ChristopherDavenport/agentskill v0.0.16
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.53-0.20261229175342-49e57191580b
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.53-0.20261229175342-49e57191580b
-	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.53-0.20261229175342-49e57191580b
-	github.com/ChristopherDavenport/agentturn v0.0.69-0.20261229184547-325912591130
-	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.69-0.20261229184547-325912591130
-	github.com/ChristopherDavenport/agentturn/session v0.0.69-0.20261229184547-325912591130
-	github.com/ChristopherDavenport/agentworkspace v0.0.35-0.20261229102019-0950d48579b1
-	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.35-0.20261229102019-0950d48579b1
-	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.35-0.20261229102019-0950d48579b1
-	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.9
+	github.com/ChristopherDavenport/agenttool v0.0.53
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.53
+	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.53
+	github.com/ChristopherDavenport/agentturn v0.0.70
+	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.70
+	github.com/ChristopherDavenport/agentturn/session v0.0.70
+	github.com/ChristopherDavenport/agentworkspace v0.0.35
+	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.35
+	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.35
+	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.10
 	github.com/ChristopherDavenport/openresponses v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.28
-	github.com/ChristopherDavenport/workspace-mcp v0.0.36-0.20261229223129-ee6f9dfebb82
+	github.com/ChristopherDavenport/workspace-mcp v0.0.36
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
@@ -50,10 +50,10 @@ require (
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.20.0 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
-	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.13-0.20261229191907-bc05f41eb2f4 // indirect
-	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b
+	github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.13 // indirect
+	github.com/ChristopherDavenport/agentmemory/server v0.0.18
 	github.com/ChristopherDavenport/agentredact/secrets v0.0.10 // indirect
-	github.com/ChristopherDavenport/agentworkspace/compose v0.0.35-0.20261229102019-0950d48579b1 // indirect
+	github.com/ChristopherDavenport/agentworkspace/compose v0.0.35 // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
