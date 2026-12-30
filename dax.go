@@ -209,9 +209,8 @@ type choice struct {
 	// MemoryIndex are the memory scopes ("user", "project") the block
 	// renders as an index (memory.index_scopes).
 	MemoryIndex []string
-	// Peers are dax-a2a's remote agents. dax-a2a is always built, and
-	// offers nothing without them.
-	Peers []a2a.Remote
+	// RemoteAgents are the A2A agents of the user's config, for dax-a2a.
+	RemoteAgents []a2a.Remote
 	// Hooks are the user's hooks: dax-hooks is built when there is one.
 	Hooks hooks.Options
 	// LanguageServers are the ecosystems whose language servers dax-language
@@ -247,7 +246,7 @@ func (p program) selected(c choice) ([]extension.Extension, error) {
 	if c.MemoryDir != "" {
 		defaults = append(defaults, memory.New(c.MemoryDir, memory.WithBackground(c.MemoryBackground), memory.WithIndex(c.MemoryIndex...)))
 	}
-	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.Peers, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
+	defaults = append(defaults, a2a.New(a2a.Options{Remotes: c.RemoteAgents, Subagent: agents.Options{Model: c.SubagentModel, Models: c.Models}, NoCreate: !c.Agents}), plan.New(), toolsearch.New(), tasks.New(), boxfetch.New())
 	if c.ExecutorSession || c.Checks != nil {
 		defaults = append(defaults, boxcheck.New(boxcheck.Options{Local: c.Checks}))
 	}

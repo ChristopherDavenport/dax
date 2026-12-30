@@ -12,7 +12,7 @@ import (
 // and two that have it are still an error.
 func TestARetiredNamesDrawingGivesWay(t *testing.T) {
 	gone := Extension{
-		Name: "old", Retired: []string{"fork"},
+		Name: "old", Retired: map[string]string{"fork": ""},
 		Renderers: func(string) toolview.Renderers { return toolview.Renderers{"fork": nil} },
 		Origins:   map[string]toolview.Origin{"fork": toolview.Harness},
 	}

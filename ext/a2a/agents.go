@@ -33,13 +33,12 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	mcpclient "github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
 	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/foreign"
 	"github.com/ChristopherDavenport/dax/internal/heldtask"
 )
 
@@ -62,9 +61,7 @@ func agentTools() []string {
 	return []string{AgentsTool, AgentSendTool, AgentReadTool, AgentCancelTool}
 }
 
-// entry is an agent a loop reaches by its name, one the user configured or one a
-// loop made. What the two are treated differently in is here; nothing else asks
-// which an agent is.
+// entry is an agent the user configured.
 type entry struct {
 	name   string
 	client *a2av2client.Client
@@ -72,15 +69,9 @@ type entry struct {
 	// err is why it could not be connected.
 	err error
 	// at is the origin a message to it goes to, which the message claims
-	// (PeerCall), and each file to it (peerFilesCall); "" for one served here,
-	// whose own calls the session's policy decides, and which claims neither.
+	// (PeerCall), and each file to it (peerFilesCall). One made here, whose own
+	// calls the session's policy decides, claims neither.
 	at string
-	// kept says its tasks outlive the session, whose close leaves them.
-	kept bool
-	// mine is the peer a loop made, which is asked what new work goes to, and
-	// whose is a context or a task a model names (peers_ids.go); nil for a
-	// configured agent, which decides both itself.
-	mine *peer
 }
 
 // dial fetches r's card and makes its client (a2a-mcp's connect), which
@@ -111,14 +102,7 @@ func dial(ctx context.Context, r Remote, timeout time.Duration, rt http.RoundTri
 // (extension.Run.OpenWorld), a configured one may say anything.
 func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 	var out []agenttool.Tool
-	if h.creates {
-		made, err := h.makingTools()
-		if err != nil {
-			return nil, err
-		}
-		out = made
-	}
-	server, err := a2amcp.New(a2amcp.Options{}).Server()
+	server, err := a2amcp.New(a2amcp.Options{Maker: &peerSet{hub: h}}).Server()
 	if err != nil {
 		return nil, err
 	}
@@ -142,11 +126,19 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 		fn   loopTool
 		opts []agenttool.Option
 	}{
+		// A model the user did not choose is asked about (ModelCall, peers_rules.go), and
+		// what closing claims, drop_work too (peers_close.go).
+		{CreateTool, (*peerSet).create, []agenttool.Option{agenttool.WithCallResource(resourceOf(nameField)), agenttool.WithFacts(h.createFacts)}},
+		{CloseTool, (*peerSet).closePeer, []agenttool.Option{agenttool.WithCallResource(resourceOf(nameField)), agenttool.WithFacts(h.closeFacts)}},
 		{AgentsTool, (*peerSet).list, nil},
 		{AgentSendTool, (*peerSet).send, []agenttool.Option{agenttool.WithFacts(h.agentFacts("send a message to the agent %s (%s)", namedFiles)), agenttool.WithTaskResumer(h.agentResume), agenttool.WithCallResource(resourceOf(agentField))}},
 		{AgentReadTool, pass(AgentReadTool), nil},
 		{AgentCancelTool, pass(AgentCancelTool), []agenttool.Option{agenttool.WithFacts(h.agentFacts("cancel a task of the agent %s (%s)", nil))}},
 	} {
+		making := d.name == CreateTool || d.name == CloseTool
+		if making && !h.creates {
+			continue
+		}
 		t := listed[d.name]
 		if t == nil {
 			return nil, fmt.Errorf("a2a-mcp serves no tool %s", d.name)
@@ -158,12 +150,15 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 			}
 			does += " When an agent sent you the message you are working on, the agent " + SenderPeer + " is that one: what you send it, input alone, reaches it while you go on."
 		}
-		if d.name != AgentsTool {
-			does += " Where you no longer have the result that gave a task's id, " + taskguide.ListTool + " lists what runs and the first line of " + taskguide.OutputTool + " gives the ids for here."
+		if d.name != AgentsTool && !making {
+			does += " Where you no longer have the result that gave a task's id, " + tasktools.ListTool + " lists what runs and the first line of " + tasktools.OutputTool + " gives the ids for here."
 		}
-		is := agenttool.AnnotationsOf(t)
-		is.OpenWorld = is.OpenWorld && len(h.remotes) > 0
-		out = append(out, agenttool.NewFunc(d.name, does, params, h.in(d.fn), append(d.opts, agenttool.WithAnnotations(is))...))
+		if !making {
+			is := agenttool.AnnotationsOf(t)
+			is.OpenWorld = is.OpenWorld && len(h.remotes) > 0
+			d.opts = append(d.opts, agenttool.WithAnnotations(is))
+		}
+		out = append(out, agenttool.NewFunc(d.name, does, params, h.in(d.fn), d.opts...))
 	}
 	return out, nil
 }
@@ -176,10 +171,6 @@ type agentLink struct {
 	// ctx ends when the link closes.
 	ctx  context.Context
 	stop context.CancelFunc
-	// joined are the agents in the set, by name.
-	joining sync.Mutex
-	joined  map[string]*entry
-
 	// hearing guards the rest, and the mirrors' told: how the loop hears what
 	// its agents say and make while they work (hear).
 	hearing sync.Mutex
@@ -195,44 +186,20 @@ type agentLink struct {
 	unheard []unheard
 }
 
-func (l *agentLink) close() {
+// close closes the way of the loop c, which has ended, to its agents.
+func (l *agentLink) close(c *peerSet) {
 	l.stop()
 	// The client first, so it reads no more of the tasks; then the follows
-	// are dropped, which cancels nothing at any agent.
+	// are dropped, which cancels nothing at a configured agent.
 	_ = l.remote.Close()
 	_ = l.server.Close()
-	l.joining.Lock()
-	defer l.joining.Unlock()
-	for name := range l.joined {
-		l.set.Forget(name)
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	if err := l.set.Close(ctx); err != nil {
+		c.env.Log("agents made here: %v", err)
 	}
-}
-
-// join has the set hold e, which it may already. The caller has e open.
-func (l *agentLink) join(e *entry) error {
-	l.joining.Lock()
-	defer l.joining.Unlock()
-	if l.joined[e.name] == e {
-		return nil
-	}
-	var opts []a2amcp.AgentOption
-	if e.mine != nil {
-		opts = append(opts, a2amcp.WithMessageMetadata(e.mine.origin))
-	}
-	if err := l.set.Add(e.name, e.client, e.card, opts...); err != nil {
-		return err
-	}
-	l.joined[e.name] = e
-	return nil
-}
-
-// leave has the set forget e, whose tasks are over.
-func (l *agentLink) leave(e *entry) {
-	l.joining.Lock()
-	defer l.joining.Unlock()
-	if l.joined[e.name] == e {
+	for _, e := range c.reaches {
 		l.set.Forget(e.name)
-		delete(l.joined, e.name)
 	}
 }
 
@@ -243,33 +210,6 @@ func (c *peerSet) configured(name string) (*entry, bool) {
 		return nil, false
 	}
 	return c.reaches[i], true
-}
-
-// agent is the agent the loop reaches by that name: a configured one, or one it
-// made or was given, built if it is not yet (ensure). An error says why it
-// cannot be reached; nil is an agent there is none of.
-func (c *peerSet) agent(ctx context.Context, name string) (*entry, error) {
-	if e, ok := c.configured(name); ok {
-		if e.err != nil {
-			return nil, errors.New(e.notConnected())
-		}
-		return e, nil
-	}
-	err := c.open(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	p, why := c.ensure(ctx, name)
-	switch {
-	case p != nil:
-		return p.entry, nil
-	case c.closingNames[name]:
-		return nil, errClosing(name)
-	case why != "":
-		return nil, errors.New(why)
-	}
-	return nil, nil
 }
 
 // notConnected says why a model cannot reach the configured agent a, in the
@@ -286,14 +226,14 @@ func (e *entry) notConnected() string {
 // agentTool is the tool on of the loop's own server, which is made at its
 // first use and closed with the loop. Nothing of it is under the set's mu or
 // the hub's setsMu.
-func (c *peerSet) agentTool(on string) (agenttool.Tool, error) {
+func (c *peerSet) agentTool(ctx context.Context, on string) (agenttool.Tool, error) {
 	c.agentsMu.Lock()
 	defer c.agentsMu.Unlock()
 	if err := c.ended(); err != nil {
 		return nil, err
 	}
 	if c.link == nil {
-		l, err := c.connectAgents()
+		l, err := c.connectAgents(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("the agents cannot be reached: %w", err)
 		}
@@ -307,13 +247,33 @@ func (c *peerSet) agentTool(on string) (agenttool.Tool, error) {
 	return nil, fmt.Errorf("a2a-mcp serves no tool %s", on)
 }
 
-func (c *peerSet) connectAgents() (*agentLink, error) {
-	l := &agentLink{set: a2amcp.New(a2amcp.Options{Approve: c.approve, PollInterval: taskPoll}), joined: map[string]*entry{}, soon: make(chan struct{}, 1)}
+// connectAgents makes the loop's server, of the configured agents it reaches and those
+// it made.
+func (c *peerSet) connectAgents(call context.Context) (*agentLink, error) {
+	made, err := c.restore(call)
+	if err != nil {
+		return nil, err
+	}
+	most := maxCreated
+	if strings.HasPrefix(c.key, callerPrefix) {
+		most = maxCallerCreated
+	}
+	l := &agentLink{soon: make(chan struct{}, 1), set: a2amcp.New(a2amcp.Options{Approve: c.approve, PollInterval: taskPoll,
+		Maker: c, Keep: c.keep, MaxMade: most, Limits: c.limits(), CloseWait: closeStopWait})}
+	for _, e := range c.reaches {
+		if e.err == nil {
+			err = errors.Join(err, l.set.Add(e.name, e.client, e.card))
+		}
+	}
+	if err = errors.Join(err, l.set.Restore(made)); err != nil {
+		return nil, err
+	}
 	l.ctx, l.stop = context.WithCancel(context.Background())
 	server, err := l.set.Server()
 	if err != nil {
 		return nil, err
 	}
+	c.callsOf(server)
 	// Not the call's context: the connection outlives it, and holds nothing
 	// of it.
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
@@ -324,7 +284,7 @@ func (c *peerSet) connectAgents() (*agentLink, error) {
 	}
 	// Of all servers this one alone is asked which agent a call reached: the
 	// recorder takes the answer for the session's own word (agent's linkedTools).
-	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents(), mcpclient.WithRecords(a2amcp.ReachedNS)); err != nil {
+	if l.remote, err = c.env.ConnectMCP(ctx, "agents", ct, mcpclient.WithEvents(), mcpclient.WithRecords(a2amcp.ReachedNS), mcpclient.WithClientSetup(numbered)); err != nil {
 		_ = l.server.Close()
 		return nil, err
 	}
@@ -335,7 +295,7 @@ func (c *peerSet) connectAgents() (*agentLink, error) {
 		// The first poll gives no event, only where they begin.
 		res, err := l.remote.PollEvents(ctx, mcpclient.PollParams{Name: typ})
 		if err != nil {
-			l.close()
+			l.close(c)
 			return nil, err
 		}
 		l.from = append(l.from, mcpclient.PollParams{Name: typ, Cursor: res.Cursor})
@@ -343,13 +303,15 @@ func (c *peerSet) connectAgents() (*agentLink, error) {
 	return l, nil
 }
 
-// closeAgents closes the loop's way to the agents, once the loop has ended.
+// closeAgents closes the loop's way to the agents, once the loop has ended, and the
+// agents it made with it.
 func (c *peerSet) closeAgents() {
 	c.agentsMu.Lock()
-	defer c.agentsMu.Unlock()
-	if c.link != nil {
-		c.link.close()
-		c.link = nil
+	l := c.link
+	c.link = nil
+	c.agentsMu.Unlock()
+	if l != nil {
+		l.close(c)
 	}
 }
 
@@ -419,49 +381,19 @@ func (h *hub) agentFacts(says string, files func(json.RawMessage) (toolList, err
 	}
 }
 
-// reach is the agent a call names, in the loop's set, and the loop's tool on:
-// refused for one that cannot be reached, and for a context or a task that is
-// not the loop's to name (entry.allows). The agent is nil for a name there is
-// none of, which the server refuses.
+// reach is the loop's tool on, and the configured agent a call of it names, nil for
+// any other name: refused for one that is not connected.
 func (c *peerSet) reach(ctx context.Context, on string, args json.RawMessage) (*entry, agenttool.Tool, error) {
 	name, err := agentArg(args)
 	if err != nil {
 		return nil, nil, err
 	}
-	e, err := c.agent(ctx, name)
-	if err != nil {
-		return nil, nil, err
+	e, _ := c.configured(name)
+	if e != nil && e.err != nil {
+		return nil, nil, errors.New(e.notConnected())
 	}
-	if e != nil {
-		if err := e.allows(args); err != nil {
-			return nil, nil, err
-		}
-	}
-	t, err := c.agentTool(on)
-	if err == nil && e != nil {
-		err = c.join(e)
-	}
+	t, err := c.agentTool(ctx, on)
 	return e, t, err
-}
-
-// join puts e into the loop's set, unless it is being closed.
-func (c *peerSet) join(e *entry) error {
-	c.agentsMu.Lock()
-	l := c.link
-	c.agentsMu.Unlock()
-	if l == nil {
-		return errLoopEnded
-	}
-	if p := e.mine; p != nil {
-		// A close marks the peer under this lock (beginClose), and has the set
-		// forget it after.
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.closing.Load() {
-			return errClosing(p.name)
-		}
-	}
-	return l.join(e)
 }
 
 // pass is a tool that only passes its call on.
@@ -475,14 +407,15 @@ func pass(on string) loopTool {
 	}
 }
 
-// send is agent_send. A task handed back is work going on, counted among the
-// loop's messages (room) until it ends; a message to a
-// task already going takes no place. A message to sender is not the server's:
+// send is agent_send. A task handed back is work going on until it ends. A message
+// to sender is not the server's:
 // it goes back over the task the call's own run works on.
 func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	if name, err := agentArg(call.Args); err != nil {
+	name, err := agentArg(call.Args)
+	if err != nil {
 		return agenttool.Result{}, err
-	} else if name == SenderPeer {
+	}
+	if name == SenderPeer {
 		return tellSender(ctx, call.Args)
 	}
 	if c.senderOnly() {
@@ -492,24 +425,29 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if call.Args, err = c.withFiles(ctx, e, call.Args); err != nil {
+	var ids struct{ Context, Task string }
+	_ = json.Unmarshal(call.Args, &ids) // the server refuses what it cannot read
+	if call.Args, err = c.withFiles(ctx, e != nil || c.def(name).Name != "", call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
-	w, err := e.work(ctx, &call.Args)
-	if err != nil {
-		return agenttool.Result{}, err
+	w := &agentCall{ctx: ctx, id: call.ID, name: name, message: true, context: ids.Context, task: ids.Task}
+	on, done := c.at(ctx, w)
+	defer done()
+	// Looked at while the peer counts as working, which a close of the
+	// workspace sees (atWork).
+	if p := c.peer(name); p != nil && p.workspaceGone() != "" {
+		return agenttool.Result{}, fmt.Errorf("the agent %s takes no message: %s", name, p.workspaceGone())
 	}
-	defer e.sending(w.context, call.ID)()
-	going := c.atAgent(w.agent, w.task)
-	if going == nil {
-		if err := c.room(); err != nil {
-			w.over(nil)
-			return agenttool.Result{}, err
+	going := c.atAgent(name, w.task)
+	res, err := t.Execute(on, call)
+	c.mu.Lock()
+	w.answered = true
+	p := c.peers[name] // the message may have had it built
+	c.mu.Unlock()
+	if p != nil && err == nil {
+		if why := p.unwatched(w.context); why != "" {
+			appendText(&res, why)
 		}
-	}
-	res, err := t.Execute(ctx, call)
-	if why := e.unwatched(w.context); why != "" && err == nil {
-		appendText(&res, why)
 	}
 	if res.Task != nil {
 		if rec, err := agenttool.RecordOf(res.Details); err == nil && rec != nil && rec.NS == a2amcp.ReachedNS && w.context == "" {
@@ -518,17 +456,28 @@ func (c *peerSet) send(ctx context.Context, call agenttool.Call) (agenttool.Resu
 			_ = json.Unmarshal(rec.Data, &at)
 			w.context = at.Context
 		}
-		res.Task = c.agentTask(ctx, e, w, res.Task, going == nil)
+		res.Task = c.agentTask(name, p, w, res.Task)
 		return res, err
 	}
-	w.over(nil)
-	switch {
-	case going == nil:
-		c.unsent()
-	case err == nil && !res.IsError:
+	w.rests()
+	if going != nil && err == nil && !res.IsError {
 		going.link.again(going)
 	}
 	return res, err
+}
+
+// rests gives up what the call w holds of the conversation its message went into.
+func (w *agentCall) rests() {
+	if w.rest != nil {
+		w.rest()
+	}
+}
+
+// peer is the loop's made agent name, nil for one that is not built or not made here.
+func (c *peerSet) peer(name string) *peer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.peers[name]
 }
 
 // agentResume is agent_send's agenttool.TaskResumer: a task handed back
@@ -541,57 +490,39 @@ func (h *hub) agentResume(ctx context.Context, started agenttool.Background) (ag
 	}
 	defer done()
 	name, _, _ := a2amcp.SplitTaskID(started.ID)
-	e, ok := c.configured(name)
-	var t agenttool.Tool
-	switch {
-	case ok && e.err != nil:
+	t, err := c.agentTool(ctx, AgentSendTool)
+	if e, ok := c.configured(name); err != nil {
+	} else if ok && e.err != nil {
 		err = errors.New(e.notConnected())
-	case !ok && !c.made(ctx, name):
+	} else if !ok && c.def(name).Name == "" {
 		err = fmt.Errorf("this session has no agent %q now", name)
-	case !ok:
+	} else if !ok {
 		err = fmt.Errorf("the task of the agent %s ended when the session restarted: the work of an agent you made does not outlive the session, and its answer was not delivered. Its context is kept: go on with it by %s, or ask what was done", name, AgentSendTool)
-	default:
-		if t, err = c.agentTool(AgentSendTool); err == nil {
-			err = c.join(e)
-		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
+	var task agenttool.Task
+	if err == nil {
+		task, err = agenttool.ResumeTaskOf(ctx, t, started)
 	}
-	task, err := agenttool.ResumeTaskOf(ctx, t, started)
 	if err != nil {
 		if !errors.Is(err, agenttool.ErrTaskLost) {
 			err = fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
 		}
 		return nil, err
 	}
-	// Found, it takes its place with no room asked.
-	return c.agentTask(ctx, e, work{agent: name, found: true, over: func(agenttool.Task) string { return "" }}, task, false), nil
+	call, _ := agenttool.CallFrom(ctx)
+	return c.agentTask(name, nil, &agentCall{ctx: ctx, id: call.ID, found: true}, task), nil
 }
 
-// made says whether the loop made or was given an agent called name, built or
-// not.
-func (c *peerSet) made(ctx context.Context, name string) bool {
-	if err := c.open(ctx); err != nil {
-		c.env.Log("agents: %v", err)
-		return false
-	}
-	defer c.mu.Unlock()
-	_, unbuilt := c.defs[name]
-	_, given := c.handed[name]
-	return unbuilt || given || c.peers[name] != nil
-}
-
-// agentTask counts t, the task of the work w at e, as the loop's work while it
-// runs (hub.mirror), and is t as the loop has it. The end of the loop that began
-// it cancels it (cancelUnder), and the session's close one that is not kept.
+// agentTask counts t, the task of the work w at the agent name, as the loop's while it
+// runs (hub.mirror), and is t as the loop has it; p is the agent when the loop made
+// it. The end of the loop that began
+// it cancels it (cancelUnder), and the session's close that of a made one.
 // What the agent says and makes meanwhile goes to the inbox of the agent_send
-// call ctx is, as its events; a call with none (an agent that takes no events)
+// call w is of, as its events; a call with none (an agent that takes no events)
 // is told nothing before the task's result, which then says of an artifact
 // another call's poll fetched that agent_read shows it.
-func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.Task, placed bool) agenttool.Task {
-	call, _ := agenttool.CallFrom(ctx)
-	inbox, _ := agenttool.EventsFrom(ctx)
+func (c *peerSet) agentTask(name string, p *peer, w *agentCall, t agenttool.Task) agenttool.Task {
+	inbox, _ := agenttool.EventsFrom(w.ctx)
 	c.agentsMu.Lock()
 	l := c.link
 	c.agentsMu.Unlock()
@@ -599,18 +530,24 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 		l = &agentLink{}
 	}
 	h := &heardTask{Task: t, done: make(chan struct{}), found: w.found, context: w.context}
-	if !e.kept {
-		h.made = c.hub
+	m := &mirror{agent: name, context: w.context, loop: c.key, kept: p == nil, call: w.id, task: h, rec: context.WithoutCancel(w.ctx), link: l, inbox: inbox}
+	if p != nil {
+		h.made, m.owner = c.hub, c.ownerOf(w.context)
 	}
-	m := &mirror{agent: e.name, context: w.context, owner: w.owner, loop: c.key, kept: e.kept, call: call.ID, task: h, rec: context.WithoutCancel(ctx), link: l, inbox: inbox}
-	c.track(m, placed)
+	c.track(m)
 	l.begin(c)
 	go func() {
 		<-t.Done()
-		left := c.leftBy(m.rec, e, t)
+		left := ""
+		if p != nil {
+			left = c.leftBy(m.rec, name, t)
+		}
 		l.end(c)
 		c.rested(m)
-		h.left = strings.TrimSpace(w.over(t) + "\n" + left)
+		if p != nil {
+			left = strings.TrimSpace(p.landed(w, t) + "\n" + left)
+		}
+		h.left = left
 		close(h.done)
 		c.forget(m)
 	}()
@@ -620,8 +557,8 @@ func (c *peerSet) agentTask(ctx context.Context, e *entry, w work, t agenttool.T
 // leftBy is what is said of the commands that a made agent whose work t ended
 // in an error left running (leftNote), "" for any other end. The session's
 // close ends them.
-func (c *peerSet) leftBy(ctx context.Context, e *entry, t agenttool.Task) string {
-	if e.mine == nil || c.hub.ended() != nil {
+func (c *peerSet) leftBy(ctx context.Context, name string, t agenttool.Task) string {
+	if c.hub.ended() != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, closeWait)
@@ -629,7 +566,7 @@ func (c *peerSet) leftBy(ctx context.Context, e *entry, t agenttool.Task) string
 	if st, err := t.State(ctx); err != nil || st.Result == nil || !st.Result.IsError {
 		return ""
 	}
-	return c.leftNote(ctx, e.name)
+	return c.leftNote(ctx, name)
 }
 
 // heardTask is an agent's task that ends, for the loop, once all the agent
@@ -672,7 +609,7 @@ func (t *heardTask) Cancel(ctx context.Context) error {
 	return err
 }
 
-// Names implements extension.NamedTask. An id that is not of a2a-mcp's form
+// Names implements tasktools.Named. An id that is not of a2a-mcp's form
 // names no task: an empty one given to agent_send would begin other work.
 func (t *heardTask) Names() string {
 	var ids []string
@@ -691,6 +628,9 @@ func (t *heardTask) Names() string {
 // About implements agenttool.TaskAbout, which a wrapped task's does not show by
 // itself.
 func (t *heardTask) About() string { return agenttool.AboutOf(t.Task) }
+
+// Ref implements agenttool.TaskRef, for the same reason.
+func (t *heardTask) Ref() json.RawMessage { return agenttool.TaskRefOf(t.Task) }
 
 // Done implements agenttool.Task.
 func (t *heardTask) Done() <-chan struct{} { return t.done }
@@ -874,7 +814,7 @@ func (c *peerSet) tell(m *mirror, u unheard) {
 	}
 	if err != nil {
 		// The inbox is closed for good: its agent has ended.
-		c.env.Log("agent %s: an event of its task %s was not taken: %v", m.agent, foreign.ID(u.d.Task), err)
+		c.env.Log("agent %s: an event of its task %s was not taken: %v", m.agent, tasktools.ID(u.d.Task), err)
 	}
 }
 
@@ -910,7 +850,7 @@ const callWait = 5 * time.Second
 // away, the question waits. An agent that no longer asks is told nothing, nor
 // is one by a session that is closing.
 func (c *peerSet) approve(ctx context.Context, a a2amcp.Approval) (a2amcp.Decision, bool) {
-	e, on := c.askedOn(ctx, a)
+	on, made := c.askedOn(ctx, a)
 	on, cancel := context.WithCancel(heldtask.With(on))
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
@@ -930,7 +870,7 @@ func (c *peerSet) approve(ctx context.Context, a a2amcp.Approval) (a2amcp.Decisi
 		}
 		return ans, err
 	}
-	d, ok := agentturn.Ask(agenttool.ContextWithElicitor(on, keep), e.asked(a))
+	d, ok := agentturn.Ask(agenttool.ContextWithElicitor(on, keep), asked(a, made))
 	if ctx.Err() != nil || c.ended() != nil {
 		return a2amcp.Decision{}, false
 	}
@@ -941,7 +881,7 @@ func (c *peerSet) approve(ctx context.Context, a a2amcp.Approval) (a2amcp.Decisi
 	case out.By == agenttool.ByPolicy:
 		out.Note = nobodyDecides
 	}
-	if e.mine == nil {
+	if !made {
 		// An agent that is not dax's own does not take who decided.
 		out.By = ""
 	}
@@ -952,31 +892,24 @@ func (c *peerSet) approve(ctx context.Context, a a2amcp.Approval) (a2amcp.Decisi
 // nobody could be asked.
 const nobodyDecides = "nobody can be asked to allow this call, so it was not allowed: go on without it, and say so in your answer"
 
-// askedOn is the agent that asks, and the context of the agent_send call whose
-// work it asks for. A made agent's is noted before the message goes (startedBy). A
-// configured one may ask before that call has its task, which is waited for; a
-// call that was given none has the loop's context alone.
-func (c *peerSet) askedOn(ctx context.Context, a a2amcp.Approval) (*entry, context.Context) {
+// askedOn is the context of the agent_send call whose work the agent asks for, and
+// whether the loop made the agent. A made agent's is noted before the message goes
+// (startedBy). A configured one may ask before that call has its task, which is
+// waited for; a call that was given none has the loop's context alone.
+func (c *peerSet) askedOn(ctx context.Context, a a2amcp.Approval) (on context.Context, made bool) {
 	alone := extension.WithOwner(context.Background(), c.key)
-	c.mu.Lock()
-	p := c.peers[a.Agent]
-	c.mu.Unlock()
-	if p != nil {
+	if c.peer(a.Agent) != nil {
 		if on := c.originCtx(c.ownerOf(a.Context)); on != nil {
-			return p.entry, on
+			return on, true
 		}
-		return p.entry, alone
-	}
-	e, ok := c.configured(a.Agent)
-	if !ok {
-		return &entry{name: a.Agent}, alone
+		return alone, true
 	}
 	for until := time.Now().Add(callWait); ctx.Err() == nil && time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
 		if m := c.atAgent(a.Agent, a.Task); m != nil {
-			return e, m.rec
+			return m.rec, false
 		}
 	}
-	return e, alone
+	return alone, false
 }
 
 // asked is a as the call the person is asked about. A made agent's is a call of
@@ -985,9 +918,9 @@ func (c *peerSet) askedOn(ctx context.Context, a a2amcp.Approval) (*entry, conte
 // askedWords). The words of any other are of any form: each is one line of a
 // bounded length, and the arguments JSON; and its call's id is none of this
 // session's, whatever it says, so that no rule is offered with it.
-func (e *entry) asked(a a2amcp.Approval) agentturn.AskedCall {
+func asked(a a2amcp.Approval, made bool) agentturn.AskedCall {
 	id, name, args, reason := a.CallID, a.Name, a.Arguments, a.Reason
-	if e.mine == nil {
+	if !made {
 		oneLine := func(s string, n int) string { return clip(view.CleanLine(s), n) }
 		if !json.Valid(args) {
 			args, _ = json.Marshal(string(args))

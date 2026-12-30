@@ -5,7 +5,6 @@ package a2a_test
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentsession"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/ext/a2a"
-	"github.com/ChristopherDavenport/dax/ext/tasks"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
 )
@@ -62,9 +60,9 @@ func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 		t.Errorf("asked %q, want the one question about the model no rule allows", asked)
 	}
 	for i, want := range []string{
-		"description: say in a line what the agent is for",
-		"description: one line; put the rest in instructions",
-		"description: 201 bytes, at most 200",
+		"description is empty: say in a line what the agent is for",
+		"description: want one line of at most 200 bytes",
+		"description: want one line of at most 200 bytes",
 		"instructions: 32769 bytes, at most 32768",
 		`argument "Model" is "model" in another case`,
 		"the user denied this call",
@@ -77,159 +75,56 @@ func TestPeerCreateRefusesPastItsLimits(t *testing.T) {
 	}
 }
 
-// A rule naming a configured peer's tool of before v0.0.71 is told of
-// at the start, once a rule, whatever its layer. Only a bare name can be
-// such a rule: the per-peer tools had no matcher, so a rule with a
-// specifier, painter(*), failed the session's start then as now.
-func TestAStaleRuleOfAConfiguredPeerIsLogged(t *testing.T) {
+// A rule on a tool that is gone, or by the name it had up to v0.0.112, would match
+// nothing, a deny too: it stops the session with the name to write, unless the program
+// has a tool of that name itself.
+func TestARuleOnAnOldToolNameIsAnError(t *testing.T) {
 	t.Parallel()
-	up := serve(t, echoing{})
-	var mu sync.Mutex
-	var logged []string
-	_, err := agent.New(t.Context(), agent.Options{
-		Model: "scripted", Streamer: &peerScript{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-		Policy: &policy.Settings{Builtin: true, Fallback: "ask",
-			UserPath: "/home/u/.dax/config.json", User: policy.Rules{Allow: []string{"painter", "peer(painter)", "painterly"}},
-			ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Deny: []string{"painter"}}},
-		Extensions: []extension.Extension{a2a.New(a2a.Options{Subagent: scriptedSub, Remotes: []a2a.Remote{{Name: "painter", URL: up.URL}}, CardTimeout: patience})},
-		Log: func(format string, args ...any) {
-			mu.Lock()
-			defer mu.Unlock()
-			logged = append(logged, fmt.Sprintf(format, args...))
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	var stale []string
-	for _, l := range logged {
-		if strings.Contains(l, "before v0.0.71") {
-			t.Logf("logged: %s", l)
-			stale = append(stale, l)
-		}
-	}
-	want := []string{
-		`[allow rule "painter" (user, /home/u/.dax/config.json) names the tool the agent painter was before v0.0.71, which no longer exists, so it matches nothing: write peer(painter) instead]`,
-		`[deny rule "painter" (project, /work/.dax/config.json) names the tool the agent painter was before v0.0.71, which no longer exists, so it matches nothing: write peer(painter) instead]`,
-	}
-	if strings.Join(stale, "\n") != strings.Join(want, "\n") {
-		t.Errorf("logged %q, want %q", stale, want)
-	}
-}
-
-// A rule naming the task tool, or its model claim, which were removed
-// in v0.0.80, is told of at the start, once a rule, with what to write in
-// its place; a rule of the project's as one of the user's. The session
-// starts with a specifier on task_model, which had a matcher.
-func TestAStaleRuleOfTheTaskToolIsLogged(t *testing.T) {
-	t.Parallel()
-	user := func(r policy.Rules) *policy.Settings {
-		return &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json", User: r}
-	}
-	const said = "names the task tool, removed in v0.0.80, so it matches nothing: "
 	for _, tc := range []struct {
 		name   string
-		policy *policy.Settings
-		want   []string
+		policy policy.Settings
+		own    string // a tool of the program's
+		want   string // "" for a session that starts
 	}{
-		{name: "allow", policy: user(policy.Rules{Allow: []string{"task", "task_model", "task_model(opus-*)"}}), want: []string{
-			`[allow rule "task" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the agent tools are allowed]`,
-			`[allow rule "task_model" (user, /home/u/.dax/config.json) ` + said + `write peer_model instead]`,
-			`[allow rule "task_model(opus-*)" (user, /home/u/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
-		}},
-		{name: "ask", policy: user(policy.Rules{Ask: []string{"task", "task_model", "task_model(opus-*)"}}), want: []string{
-			`[ask rule "task" (user, /home/u/.dax/config.json) ` + said + `write agent_create instead]`,
-			`[ask rule "task_model" (user, /home/u/.dax/config.json) ` + said + `write peer_model instead]`,
-			`[ask rule "task_model(opus-*)" (user, /home/u/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
-		}},
-		{name: "deny, the project's", policy: &policy.Settings{Builtin: true, Fallback: "ask", ProjectPath: "/work/.dax/config.json",
-			Project: policy.Rules{Deny: []string{"task", "task_model", "task_model(opus-*)"}}}, want: []string{
-			`[deny rule "task" (project, /work/.dax/config.json) ` + said + `write agent_create instead]`,
-			`[deny rule "task_model" (project, /work/.dax/config.json) ` + said + `write peer_model instead]`,
-			`[deny rule "task_model(opus-*)" (project, /work/.dax/config.json) ` + said + `write peer_model(opus-*) instead]`,
-		}},
-		{name: "none", policy: user(policy.Rules{Allow: []string{"tasks", "task_output", "task_cancel", "peer_model(opus-*)"}})},
+		{name: "the user's deny", policy: policy.Settings{UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"peer_create"}}},
+			want: `the deny rule "peer_create" (user, /home/u/config.json) names a tool that is gone: write agent_create`},
+		{name: "one with a specifier", policy: policy.Settings{User: policy.Rules{Allow: []string{"bash", "peer_close(peer:drop:*)"}}},
+			want: `the allow rule "peer_close(peer:drop:*)" (user) names a tool that is gone: write agent_close(peer:drop:*)`},
+		{name: "the project's ask", policy: policy.Settings{ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Ask: []string{"peers"}}},
+			want: `the ask rule "peers" (project, /work/.dax/config.json) names a tool that is gone: write agents`},
+		{name: "a deny of a tool that is gone", policy: policy.Settings{UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"task"}}},
+			want: `the deny rule "task" (user, /home/u/config.json) names a tool that is gone: write agent_create`},
+		{name: "an ask of another", policy: policy.Settings{Project: policy.Rules{Ask: []string{"fork"}}},
+			want: `the ask rule "fork" (project) names a tool that is gone: write agent_create`},
+		{name: "one of a tool of the program's own", policy: policy.Settings{User: policy.Rules{Deny: []string{"task"}, Ask: []string{"peers"}}}, own: "task",
+			want: `the ask rule "peers"`},
+		{name: "a deny of the program's own alone", policy: policy.Settings{User: policy.Rules{Deny: []string{"task"}}}, own: "task"},
+		// A rule's tool name is matched as written, so another spelling names no tool that was.
+		{name: "another spelling is another name", policy: policy.Settings{User: policy.Rules{Deny: []string{"Task", "Peers"}}}},
+		{name: "the claim a model was once asked about by", policy: policy.Settings{UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"task_model(gpt-*)"}}},
+			want: `the deny rule "task_model(gpt-*)" (user, /home/u/config.json) names a tool that is gone: write peer_model(gpt-*)`},
+		{name: "every one in the one error", policy: policy.Settings{
+			UserPath: "/home/u/config.json", User: policy.Rules{Deny: []string{"task"}},
+			ProjectPath: "/work/.dax/config.json", Project: policy.Rules{Ask: []string{"peers"}}},
+			want: "the deny rule \"task\" (user, /home/u/config.json) names a tool that is gone: write agent_create\n" +
+				`the ask rule "peers" (project, /work/.dax/config.json) names a tool that is gone: write agents`},
+		{name: "one that was saved", policy: policy.Settings{Saved: []string{"peer_send", "peer_close(peer:drop:*)", "task_model(opus-9)"}}},
+		{name: "the claims, which keep their names", policy: policy.Settings{User: policy.Rules{Allow: []string{"peer(staging)", "peer_model(opus-*)", "peer_files(staging:*)"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var mu sync.Mutex
-			var stale []string
-			s, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: &peerScript{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-				Policy:     tc.policy,
-				Extensions: []extension.Extension{tasks.New(), a2a.New(a2a.Options{Subagent: scriptedSub})},
-				Log: func(format string, args ...any) {
-					mu.Lock()
-					defer mu.Unlock()
-					if l := fmt.Sprintf(format, args...); strings.Contains(l, "v0.0.80") {
-						stale = append(stale, l)
-					}
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
+			o := peerOptions(&told{}, agentsession.NewMemoryStore(), t.TempDir(), t.TempDir())
+			tc.policy.Builtin, tc.policy.Fallback = true, "ask"
+			o.Policy = &tc.policy
+			if tc.own != "" {
+				o.Extensions = append(o.Extensions, extension.Extension{Name: "own", Owns: []string{tc.own}})
 			}
-			s.Close()
-			mu.Lock()
-			defer mu.Unlock()
-			if strings.Join(stale, "\n") != strings.Join(tc.want, "\n") {
-				t.Errorf("logged %q, want %q", stale, tc.want)
+			s, err := agent.New(t.Context(), o)
+			if err == nil {
+				s.Close()
 			}
-		})
-	}
-}
-
-// A rule naming the fork tool, which was removed, is told of as one
-// naming task is, and stops no session. Only a bare name can be such a
-// rule: the tool had no matcher, so a rule with a specifier failed the
-// session's start then as now.
-func TestAStaleRuleOfTheForkToolIsLogged(t *testing.T) {
-	t.Parallel()
-	const said = "names the fork tool, which has been removed, so it matches nothing: "
-	for _, tc := range []struct {
-		name   string
-		policy *policy.Settings
-		want   []string
-	}{
-		{name: "allow", policy: &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json",
-			User: policy.Rules{Allow: []string{"fork"}}}, want: []string{
-			`[allow rule "fork" (user, /home/u/.dax/config.json) ` + said + `nothing is needed in its place, since the agent tools are allowed]`,
-		}},
-		{name: "ask", policy: &policy.Settings{Builtin: true, Fallback: "ask", UserPath: "/home/u/.dax/config.json",
-			User: policy.Rules{Ask: []string{"fork"}}}, want: []string{
-			`[ask rule "fork" (user, /home/u/.dax/config.json) ` + said + `write agent_create instead]`,
-		}},
-		{name: "deny, the project's", policy: &policy.Settings{Builtin: true, Fallback: "ask", ProjectPath: "/work/.dax/config.json",
-			Project: policy.Rules{Deny: []string{"fork"}}}, want: []string{
-			`[deny rule "fork" (project, /work/.dax/config.json) ` + said + `write agent_create instead]`,
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var mu sync.Mutex
-			var stale []string
-			s, err := agent.New(t.Context(), agent.Options{
-				Model: "scripted", Streamer: &peerScript{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
-				Policy:     tc.policy,
-				Extensions: []extension.Extension{a2a.New(a2a.Options{Subagent: scriptedSub})},
-				Log: func(format string, args ...any) {
-					mu.Lock()
-					defer mu.Unlock()
-					if l := fmt.Sprintf(format, args...); strings.Contains(l, "matches nothing") {
-						stale = append(stale, l)
-					}
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.Close()
-			mu.Lock()
-			defer mu.Unlock()
-			if strings.Join(stale, "\n") != strings.Join(tc.want, "\n") {
-				t.Errorf("logged %q, want %q", stale, tc.want)
+			if got := fmt.Sprint(err); tc.want == "" && err != nil || !strings.Contains(got, tc.want) {
+				t.Errorf("the session = %v, want %q", err, tc.want)
 			}
 		})
 	}

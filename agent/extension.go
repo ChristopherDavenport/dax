@@ -57,8 +57,9 @@ type assembly struct {
 	// whether its matcher gives subjects of its own (bind).
 	owned map[string]ownedName
 	// retired are the names the extensions declare removed
-	// (extension.Extension.Retired).
-	retired map[string]bool
+	// (extension.Extension.Retired), and claimed those the extensions have, in
+	// lower case, by which one.
+	retired, claimed map[string]string
 	// grantRules are the extensions' GrantRule, by tool: the rule "yes,
 	// always" grants for a call of it. An extension's tool with none is
 	// offered its bare name.
@@ -151,9 +152,9 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 	if err != nil {
 		return nil, err
 	}
-	a := &assembly{bound: map[string]bool{}, told: told, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]bool{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
+	a := &assembly{bound: map[string]bool{}, told: told, set: set, frames: map[string]eventFramer{}, matchers: map[string]agentpolicy.ToolMatcher{}, aliases: map[string][]string{}, owned: map[string]ownedName{}, retired: map[string]string{}, claimed: map[string]string{}, grantRules: map[string]func(context.Context, string, json.RawMessage) string{}, personOnly: map[string]bool{}}
 	extNames := map[string]bool{}
-	claimed := map[string]string{} // lower-case name -> the extension that has it
+	claimed := a.claimed
 	claim := func(ext, name, what string) error {
 		low := strings.ToLower(name)
 		switch {
@@ -179,9 +180,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		}
 		extNames[e.Name] = true
 		// Not claimed: a session may have a tool by a retired name today.
-		for _, n := range e.Retired {
-			a.retired[n] = true
-		}
+		maps.Copy(a.retired, e.Retired)
 		own := map[string]bool{}
 		var tools []connect.Bound
 		for _, t := range set.Tools() {
@@ -352,7 +351,7 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 			// An extension whose tools are only its Set's (Tools nil) may name
 			// one the executor does not serve: the name is then offered to no
 			// one, so nothing is refused by it.
-			if !own[n] && (e.Tools != nil || e.Set.ID == "") {
+			if !own[n] && (e.Serves() || e.Set.ID == "") {
 				return nil, fmt.Errorf("extension %s: keeps %q to the person, which is not one of its tools", e.Name, n)
 			}
 			a.personOnly[n] = true
@@ -387,6 +386,29 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 		a.hooks = append([]func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error){h}, a.hooks...)
 	}
 	return a, nil
+}
+
+// goneRule is an error for the rules that name a tool that is gone, and that no
+// extension of the session has, a line each: such a rule would match nothing, a deny too.
+// One that "yes, always" saved is no such: it only allows, so the call asks again.
+func (a *assembly) goneRule(rules []extension.Rule) error {
+	var all []error
+	for _, r := range rules {
+		tool, spec, has := strings.Cut(r.Text, "(")
+		now, gone := a.retired[tool]
+		if !gone || a.claimed[strings.ToLower(tool)] != "" || r.Layer == "saved" {
+			continue
+		}
+		write := "remove it"
+		if now != "" {
+			write = "write " + now
+			if has {
+				write += "(" + spec
+			}
+		}
+		all = append(all, fmt.Errorf("the %s rule %q (%s) names a tool that is gone: %s", r.Effect, r.Text, strings.TrimSuffix(r.Layer+", "+r.Path, ", "), write))
+	}
+	return errors.Join(all...)
 }
 
 // kitTool is the tool of an owned name in the session's kit, once the

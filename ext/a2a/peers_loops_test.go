@@ -5,12 +5,12 @@ package a2a
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"testing"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -26,10 +26,11 @@ type callerIn struct{}
 // what the context says.
 type loopEnv struct{ extension.Env }
 
-func (loopEnv) Kit() *agentkit.Kit                            { return &agentkit.Kit{} }
-func (loopEnv) OnClose(func())                                {}
-func (loopEnv) EndsWithSession(func(agentturn.KeptTask) bool) {}
-func (loopEnv) Log(string, ...any)                            {}
+func (loopEnv) Kit() *agentkit.Kit                                                    { return &agentkit.Kit{} }
+func (loopEnv) OnClose(func())                                                        {}
+func (loopEnv) EndsWithSession(func(agentturn.KeptTask) bool)                         {}
+func (loopEnv) Log(string, ...any)                                                    {}
+func (loopEnv) SharedTasks(context.Context, func(string) bool) []extension.SharedTask { return nil }
 func (loopEnv) Caller(ctx context.Context) (string, bool) {
 	who, ok := ctx.Value(callerIn{}).(string)
 	return who, ok
@@ -84,74 +85,20 @@ type mostEnv struct {
 
 func (e mostEnv) MaxSubagents() int { return e.most }
 
-// A loop has max_subagents messages being worked on, and a class of loops, the
-// person's or the A2A callers', four times that: neither class uses up the
-// other's.
+// The loops of a class, the person's or the A2A callers', share one limit beside each
+// loop's own: neither class uses up the other's.
 func TestACallersMessagesAreNotThePersons(t *testing.T) {
 	t.Parallel()
-	const full = " messages to agents are being worked on, the most there may be (max_subagents)"
-	people := []string{"", "peer_a_main", "peer_b_main", "peer_c_main"}
-	callers := []string{"caller:a", "caller:b", "caller:c", "caller:d"}
-	for _, tc := range []struct {
-		name string
-		most int
-		full []string
-		each int
-		ask  string
-		want string
-	}{
-		{"callers full, the person asks", 8, callers, 8, "", ""},
-		{"the person full, a caller asks", 8, people, 8, "caller:e", ""},
-		{"callers full, a caller asks", 8, callers, 8, "caller:e", "32" + full},
-		{"the person full, a peer asks", 8, people, 8, "peer_d_main", "32" + full},
-		{"one short of one conversation's", 8, []string{""}, 7, "", ""},
-		{"one conversation's", 8, []string{""}, 8, "", "8" + full},
-		{"a set value, the total", 2, people, 2, "peer_d_main", "8" + full},
-		{"a very large one", math.MaxInt, []string{"caller:a"}, 16, "caller:e", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHub(mostEnv{most: tc.most}, agents.Options{})
-			for _, key := range tc.full {
-				for range tc.each {
-					running(h, key)
-				}
-			}
-			err := (&peerSet{hub: h, key: tc.ask}).room()
-			switch {
-			case tc.want == "" && err != nil:
-				t.Errorf("room = %v, want some", err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Errorf("room = %v, want %q", err, tc.want)
-			}
-		})
-	}
-}
-
-// A message counts from before it is sent, until it comes to no task or its
-// task takes over its place.
-func TestAMessageBeingSentHasItsPlace(t *testing.T) {
-	t.Parallel()
-	h := newHub(mostEnv{most: 2}, agents.Options{})
-	c := h.main()
-	take := func() error { return c.room() }
-	if err := errors.Join(take(), take()); err != nil {
-		t.Fatal(err)
-	}
-	if take() == nil {
-		t.Fatal("a third message found room")
-	}
-	c.unsent() // one of them came to no task
-	if err := take(); err != nil {
-		t.Fatalf("after one gave its place up: %v", err)
-	}
-	m := &mirror{loop: c.key}
-	c.track(m, true) // one has its task
-	if take() == nil {
-		t.Fatal("the task and the message being sent leave no room")
-	}
-	c.forget(m)
-	if err := take(); err != nil {
-		t.Fatalf("after the task ended: %v", err)
+	for _, most := range []int{2, math.MaxInt} {
+		h := newHub(mostEnv{most: most}, agents.Options{})
+		of := func(key string) []*a2amcp.Limit { return (&peerSet{hub: h, key: key}).limits() }
+		main, peer, alice, bob := of(""), of("peer_a_main"), of("caller:a"), of("caller:b/peer_a_main")
+		if main[0] == peer[0] || alice[0] == bob[0] {
+			t.Error("two loops share the limit of one")
+		}
+		if main[1] != peer[1] || alice[1] != bob[1] || main[1] == alice[1] {
+			t.Error("the loops of a class do not share its limit, or the classes one")
+		}
 	}
 }
 

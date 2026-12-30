@@ -1,8 +1,7 @@
 // Package toolrender draws dax's tool calls in the terminal client: a
 // [toolview.Renderer] for each of dax-coding's read, write, edit, glob,
-// grep, ls and bash (Renderers), for the fork, task and explore calls of
-// older records (SubAgents), and for dax-a2a's calls to remote agents
-// (Peers). Each extension hands its own through
+// grep, ls and bash (Renderers), and for dax-a2a's calls to agents
+// (Agents). Each extension hands its own through
 // extension.Extension.Renderers, and a front gives the client the
 // extensions' together (extension.Renderers) through
 // console.WithToolRenderers. Summarizers are the one-line sums of a
@@ -53,51 +52,17 @@ func Renderers(dir string) toolview.Renderers {
 	}
 }
 
-// SubAgents are the renderers of fork, task and explore, sub-agent tools
-// dax had (task until v0.0.80, explore until v0.0.69), which are drawn
-// for the records that hold their calls: the brief, and
-// the start of the report, or for a background start the id it ran
-// under. A renderer requires of the schema only the properties every
-// version of its tool had, input and model: task's context, which it
-// took until v0.0.68, and its tools, which it took from v0.0.69, are
-// drawn where a call gave them.
-func SubAgents() toolview.Renderers {
-	return toolview.Renderers{
-		"task":    agentRenderer{props: []string{"input", "model"}},
-		"explore": agentRenderer{props: []string{"input", "model"}},
-		"fork":    agentRenderer{props: []string{"input"}},
-	}
-}
-
-// Peers are the renderers of dax-a2a's tools: agent_create (the agent's
+// Agents are the renderers of dax-a2a's tools: agent_create (the agent's
 // name, model, tools and description), agent_close (the agent, and what
-// became of it and its place), agent_send (the agent, the message and the
+// became of it), agent_send (the agent, the message and the
 // start of the answer, or what became of the message), agent_read and
 // agent_cancel (the agent, its task and what it says) and agents (the
-// listing); and, for the records that hold their calls, of peer_create,
-// peer_close, peer_send and peers, which are agent_create, agent_close,
-// agent_send and agents now, and of the tools a configured remote agent called names was until
-// v0.0.71: the request, and the start of the answer, or the question
-// the agent asked that nobody answered.
-func Peers(names ...string) toolview.Renderers {
-	out := toolview.Renderers{}
-	for _, n := range names {
-		out[n] = peerRenderer{}
+// listing).
+func Agents() toolview.Renderers {
+	return toolview.Renderers{
+		agentCreateTool: createRenderer{}, agentCloseTool: closeRenderer{}, agentListTool: listRenderer{},
+		agentSendTool: agentCallRenderer{}, agentReadTool: agentCallRenderer{}, agentCancelTool: agentCallRenderer{},
 	}
-	for _, n := range []string{agentCreateTool, peerCreateTool} {
-		out[n] = createRenderer{}
-	}
-	for _, n := range []string{agentCloseTool, peerCloseTool} {
-		out[n] = closeRenderer{}
-	}
-	out[peerSendTool] = sendRenderer{}
-	for _, n := range []string{agentSendTool, agentReadTool, agentCancelTool} {
-		out[n] = agentCallRenderer{}
-	}
-	for _, n := range []string{agentListTool, peerListTool} {
-		out[n] = listRenderer{}
-	}
-	return out
 }
 
 const (
@@ -110,15 +75,15 @@ const (
 	// tailLines is how much of a failing command's output a collapsed
 	// call shows, from its end.
 	tailLines = 3
-	// reportLines is how much of a sub-agent's report a collapsed call
+	// reportLines is how much of an agent's answer a collapsed call
 	// shows, from its start.
 	reportLines = 2
 	// lineRunes is the most of one line a collapsed body shows, so a
 	// minified file or a long log line stays a row or two.
 	lineRunes = 160
-	// headRunes is the most of a sub-agent's brief the head shows.
+	// headRunes is the most of a message to an agent the head shows.
 	headRunes = 80
-	// modelRunes is the most of a model id a sub-agent's head shows.
+	// modelRunes is the most of a model id or an agent's name a head shows.
 	modelRunes = 40
 )
 

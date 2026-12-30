@@ -3,50 +3,28 @@ package boxplace
 // This file is a box's MCP units beside its place: workspace-mcp's units
 // (package unit), each in containers of its own made from the box host
 // config's unit, with its secrets resolved on this machine when it is
-// started, and the sweep of what a dax that died left behind.
+// started.
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/container"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
-	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
 	"github.com/ChristopherDavenport/workspace-mcp/tools"
 	"github.com/ChristopherDavenport/workspace-mcp/unit"
 )
 
-// unitLabel is the docker label every unit's container and egress sidecar
-// carries, with the program's name as its value: the sweep takes only those.
-const unitLabel = "io.github.christopherdavenport.dax.box.unit"
-
-// sweepTimeout bounds the sweep, and resolveTimeout the reading of one unit's
-// secrets.
-const (
-	sweepTimeout   = 2 * time.Minute
-	resolveTimeout = time.Minute
-)
-
-// unresolved stands for a secret's value where a unit is only checked and
-// described: what a unit's statement and the units' digest say holds no
-// value, and no unit of that set with a secret is ever started.
-const unresolved = "unresolved"
-
 // mapUnit is the unit that runs s, a resolved unit of the box host config,
-// from image with the secret values: its command and description, its
+// from image with secrets: its command and description, its
 // runtime, its limits and its internet. It mounts nothing, so a unit with
 // files is refused.
-func mapUnit(s boxconfig.Settings, image string, secrets map[string]string) (unit.Unit, error) {
+func mapUnit(s boxconfig.Settings, image string, secrets map[string]unit.Secret) (unit.Unit, error) {
 	if s.Files != (boxconfig.Files{}) {
 		return unit.Unit{}, fmt.Errorf("box: unit %s mounts files (%s), which a unit beside a place cannot", s.Unit, s.Files)
 	}
@@ -93,99 +71,32 @@ func unitRuntime(docker string) (container.Runtime, string) {
 	return container.RuntimeRunc, docker
 }
 
-// units are a box's MCP units as its server offers them (box.Units). Those
-// with no secret are started by declared, the set of every unit, which also
-// lists them and says their statements and digest. One with secrets is
-// started by a set of its own, made with the values as they are resolved at
-// that start.
-type units struct {
-	declared *unit.Set
-	// secret are the units with secrets, by name, and images each one's image
-	// by content id.
-	secret map[string]boxconfig.Settings
-	images map[string]string
-	opts   unit.Options
-	// resolve is the value of the secret reference ref.
-	resolve func(ctx context.Context, ref string) (string, error)
-	// never are the variables no unit is given.
-	never []string
-
-	// base ends the resolving of a secret when Close is called.
-	base context.Context
-	stop context.CancelFunc
-
-	mu     sync.Mutex
-	closed bool
-	// made are the sets the units with secrets were last started by, and sets
-	// every one made, which Close closes. A set replaced because a value
-	// changed is kept until then, since a process of it may still run: a
-	// command: that mints a value at each start adds a set, its starter and
-	// its values at each restart of that unit.
-	made map[string]withValues
-	sets []*unit.Set
-	// failed is why the last start of a unit failed, by name, until it is
-	// asked for (failure).
-	failed map[string]error
-}
-
-type withValues struct {
-	values map[string]string
-	set    *unit.Set
-}
-
-var _ wsbox.Units = (*units)(nil)
-
-// newUnits are the units of resolved, the profile's MCP units, each image made
-// ready through images and named by its content id. A unit with hosts goes
-// out through a sidecar of this dax in sidecarImage, the workspace's image,
-// which has what the binary needs. Nothing is started and no secret is read.
-func newUnits(ctx context.Context, o Options, resolved []boxconfig.Settings, sidecarImage, program string, images *Images) (*units, error) {
+// newUnits are the units of declared, the profile's MCP units, each image made
+// ready through images and named by its content id, and the image of their egress
+// sidecars: sidecarImage, the workspace's, which has what the binary needs. Nothing is
+// started and no secret is read.
+func newUnits(ctx context.Context, o Options, declared []boxconfig.Settings, sidecarImage string, images *Images) ([]unit.Unit, string, error) {
 	sidecar, err := container.ImageDigest(ctx, o.Docker, sidecarImage)
 	if err != nil {
-		return nil, fmt.Errorf("box: %w", err)
+		return nil, "", fmt.Errorf("box: %w", err)
 	}
-	u := &units{
-		secret: map[string]boxconfig.Settings{},
-		images: map[string]string{},
-		made:   map[string]withValues{},
-		failed: map[string]error{},
-		never:  o.Never,
-		opts: unit.Options{
-			Proxy:   &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}, Image: sidecar},
-			LockDir: o.LockDir,
-			Labels:  map[string]string{unitLabel: program},
-			Docker:  o.Docker,
-		},
-		resolve: resolver(o),
-	}
-	var declared []unit.Unit
-	for _, s := range resolved {
+	resolve := resolver(o)
+	var units []unit.Unit
+	for _, s := range declared {
 		if err := images.PrepareImage(ctx, s.Image, s.Build); err != nil {
-			return nil, fmt.Errorf("box: unit %s: %w", s.Unit, err)
+			return nil, "", fmt.Errorf("box: unit %s: %w", s.Unit, err)
 		}
 		id, err := container.ImageDigest(ctx, o.Docker, s.Image)
 		if err != nil {
-			return nil, fmt.Errorf("box: unit %s: %w", s.Unit, err)
+			return nil, "", fmt.Errorf("box: unit %s: %w", s.Unit, err)
 		}
-		var placeholders map[string]string
-		if len(s.Secrets) > 0 {
-			placeholders = map[string]string{}
-			for name := range s.Secrets {
-				placeholders[name] = unresolved
-			}
-			u.secret[s.Unit], u.images[s.Unit] = s, id
-		}
-		m, err := mapUnit(s, id, placeholders)
+		u, err := mapUnit(s, id, secretsOf(s, o.Never, resolve))
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		declared = append(declared, m)
+		units = append(units, u)
 	}
-	if u.declared, err = unit.New(declared, u.opts); err != nil {
-		return nil, fmt.Errorf("box: %w", err)
-	}
-	u.base, u.stop = context.WithCancel(context.Background())
-	return u, nil
+	return units, sidecar, nil
 }
 
 // resolver resolves a unit's secret reference on this machine, in this
@@ -292,189 +203,26 @@ func within(p, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// values are the values of s's secrets, resolved now. An error names the
-// secret and the kind of its reference, never a value, and not the line of a
-// command.
-func (u *units) values(ctx context.Context, s boxconfig.Settings) (map[string]string, error) {
-	// The start's own context is not the request's (the server's process
-	// table is held while it runs), so a command that waits is bounded here.
-	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
-	defer cancel()
-	defer context.AfterFunc(u.base, cancel)()
-	out := map[string]string{}
-	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
-		ref := s.Secrets[name]
+// secretsOf are s's secrets, each resolved when its unit starts. An error names the
+// kind of its reference, never a value, and not the line of a command.
+func secretsOf(s boxconfig.Settings, never []string, resolve func(context.Context, string) (string, error)) map[string]unit.Secret {
+	out := map[string]unit.Secret{}
+	for name, ref := range s.Secrets {
 		kind, rest, _ := strings.Cut(ref, ":")
 		said := ref
 		if kind == "command" {
 			said = "command:"
 		}
-		if kind == "env" && slices.Contains(u.never, rest) {
-			return nil, fmt.Errorf("secret %s: %s: %s holds the model's key or another credential of dax's own, which no unit is given", name, said, rest)
+		out[name] = func(ctx context.Context) (string, error) {
+			if kind == "env" && slices.Contains(never, rest) {
+				return "", fmt.Errorf("%s: %s holds the model's key or another credential of dax's own, which no unit is given", said, rest)
+			}
+			v, err := resolve(ctx, ref)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", said, err)
+			}
+			return v, nil
 		}
-		v, err := u.resolve(ctx, ref)
-		if err != nil {
-			return nil, fmt.Errorf("secret %s: %s: %w", name, said, err)
-		}
-		out[name] = v
 	}
-	return out, nil
-}
-
-// withSecrets is the set that runs s with its secrets as they resolve now: the
-// last one when they are the same, so its starter is kept.
-func (u *units) withSecrets(ctx context.Context, s boxconfig.Settings) (*unit.Set, map[string]string, error) {
-	values, err := u.values(ctx, s)
-	if err != nil {
-		return nil, nil, err
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.closed {
-		return nil, nil, errors.New("the box's units are closed")
-	}
-	if have, ok := u.made[s.Unit]; ok && maps.Equal(have.values, values) {
-		return have.set, values, nil
-	}
-	m, err := mapUnit(s, u.images[s.Unit], values)
-	if err != nil {
-		return nil, nil, err
-	}
-	set, err := unit.New([]unit.Unit{m}, u.opts)
-	if err != nil {
-		return nil, nil, err
-	}
-	u.made[s.Unit] = withValues{values, set}
-	u.sets = append(u.sets, set)
-	return set, values, nil
-}
-
-// UnitSecrets is what a unit of s started under o would be given, read as a
-// start reads it, with nothing started. The tests of dax's command line check
-// by it that the Options it builds keep dax's own keys from every unit.
-func UnitSecrets(ctx context.Context, o Options, s boxconfig.Settings) (map[string]string, error) {
-	u := &units{base: context.Background(), never: o.Never, resolve: resolver(o)}
-	return u.values(ctx, s)
-}
-
-// Servers lists the units.
-func (u *units) Servers(ctx context.Context) ([]agentworkspace.Server, error) {
-	return u.declared.Servers(ctx)
-}
-
-// Place is the statement of the unit called name. It needs no docker and no
-// secret, and starts nothing.
-func (u *units) Place(name string) (agentworkspace.Place, bool) { return u.declared.Place(name) }
-
-// Digest is the digest of the units' declaration.
-func (u *units) Digest() string { return u.declared.Digest() }
-
-// StartServer starts the unit called name, reading its secrets first. A start
-// that fails says why, with no secret's value, and the cause is kept for
-// failure. An earlier start's cause is dropped as this one begins, so it is
-// never given for this one.
-func (u *units) StartServer(ctx context.Context, name string, stderr io.Writer) (agentworkspace.Process, error) {
-	u.failure(name)
-	p, err := u.start(ctx, name, stderr)
-	if err != nil {
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		u.failed[name] = err
-	}
-	return p, err
-}
-
-// failure takes why the last start of the unit called name failed, nil when it
-// did not.
-func (u *units) failure(name string) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	err := u.failed[name]
-	delete(u.failed, name)
-	return err
-}
-
-func (u *units) start(ctx context.Context, name string, stderr io.Writer) (agentworkspace.Process, error) {
-	s, ok := u.secret[name]
-	if !ok {
-		return u.declared.StartServer(ctx, name, stderr)
-	}
-	set, values, err := u.withSecrets(ctx, s)
-	if err != nil {
-		return nil, fmt.Errorf("unit %q: %w", name, err)
-	}
-	p, err := set.StartServer(ctx, name, stderr)
-	if err != nil {
-		return nil, redact(err, values)
-	}
-	return p, nil
-}
-
-// Close ends every unit's processes and their containers, and refuses another
-// start.
-func (u *units) Close() error {
-	u.stop()
-	u.mu.Lock()
-	u.closed = true
-	sets := append([]*unit.Set{u.declared}, u.sets...)
-	u.mu.Unlock()
-	errs := make([]error, len(sets))
-	var wg sync.WaitGroup
-	for i, s := range sets {
-		wg.Go(func() { errs[i] = s.Close() })
-	}
-	wg.Wait()
-	return errors.Join(errs...)
-}
-
-// redact is err with each of values out of its text. errors.Is reaches err,
-// and its text is not reached through it.
-func redact(err error, values map[string]string) error {
-	msg := err.Error()
-	for name, v := range values {
-		msg = strings.ReplaceAll(msg, v, "[REDACTED "+name+"]")
-	}
-	return redacted{msg, err}
-}
-
-type redacted struct {
-	msg string
-	err error
-}
-
-func (e redacted) Error() string        { return e.msg }
-func (e redacted) Is(target error) bool { return errors.Is(e.err, target) }
-
-// sweep removes what the units of a dax that died left, as workspace-mcp's box
-// command does: container.Sweep takes only what this user's lock directory
-// made, under a lock no live process holds, and of the containers and sidecars
-// only those with the program's unit label, so places and other programs' are
-// left. It says a line for what it removed and for what failed.
-func sweep(ctx context.Context, o Options, program string, say func(string)) {
-	ctx, cancel := context.WithTimeout(ctx, sweepTimeout)
-	defer cancel()
-	var opts []container.Option
-	if o.Docker != nil {
-		opts = append(opts, container.WithDocker(o.Docker))
-	}
-	if o.LockDir != "" {
-		opts = append(opts, container.WithLockDir(o.LockDir))
-	}
-	removed, err := container.Sweep(ctx, map[string]string{unitLabel: program}, nil, opts...)
-	if len(removed) > 0 {
-		say("box: sweep: removed the unit containers a session left: " + strings.Join(removed, ", "))
-	}
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		say(fmt.Sprintf("box: sweep: the units' containers were not all swept in %v; the next session sweeps again", sweepTimeout))
-	case ctx.Err() != nil:
-		// Cut short by the session's end.
-	case err != nil:
-		say("box: sweep: the units: " + oneLine(err.Error()))
-	}
-}
-
-// oneLine is s with its lines joined.
-func oneLine(s string) string {
-	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }), "; ")
+	return out
 }

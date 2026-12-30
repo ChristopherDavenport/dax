@@ -89,7 +89,7 @@ func TestPeerCloseWithDropWorkCutsAMessageBeingWorkedOn(t *testing.T) {
 	model.then(map[string][][2]string{"main": {dropping("reviewer"), listThem}})
 	out := answered(t, s, agent.Rules{})
 	next(t, cut, "cut of the agent's run")
-	if len(out) != 2 || !strings.Contains(out[0], "Closed the agent reviewer. Its running work was cancelled") || strings.Contains(out[1], "reviewer") {
+	if len(out) != 2 || !strings.Contains(out[0], "Closed the agent reviewer. Its work was cancelled") || strings.Contains(out[1], "reviewer") {
 		t.Errorf("the close and agents after it: %q", out)
 	}
 	if late := lateOf(s, sent); late == sent || !strings.Contains(late, " canceled; ") || strings.Contains(late, "R says") {

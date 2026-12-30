@@ -362,6 +362,7 @@ func boxOver(t *testing.T, m *peerFakeMaker) *box.Server {
 		},
 		Persistent: m.Persistent,
 		KeptRuns:   m.KeptRuns(),
+		Allow:      box.Allow{Groups: true},
 		Request:    workspace.MakeRequest{Location: m.root, Image: "fake"},
 		Offer:      func(workspace.Made) []string { return []string{"workspace-offer", "workspace-mcp", "serve"} },
 		Sets:       []toolset.Builder{toolset.Standard()},

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,7 +52,8 @@ func ended(t *testing.T, name string, s *agentsession.Session, reason string) {
 	for _, reasons := range endsOn(t, s) {
 		all = append(all, reasons)
 	}
-	if len(all) != 1 || !slices.Equal(all[0], []string{reason}) {
+	// What the agent that had the task said of its end follows the reason.
+	if len(all) != 1 || len(all[0]) != 1 || !strings.HasPrefix(all[0][0]+": ", reason+": ") {
 		t.Errorf("%s: the ends on the record are %q, want %q once", name, all, reason)
 	}
 }

@@ -142,8 +142,8 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 	cases := []struct {
 		name, model, want string
 	}{
-		{name: "an entry", model: `"deep"`, want: "Created the agent reviewer on scripted"},
-		{name: "the default", model: `""`, want: "Created the agent reviewer on scripted"},
+		{name: "an entry", model: `"deep"`, want: "It runs scripted with the tools"},
+		{name: "the default", model: `""`, want: "It runs scripted with the tools"},
 		{name: "main", model: `"main"`, want: `model "main": there are no roles; name one of the entries deep, fast`},
 		{name: "subagent", model: `"subagent"`, want: `model "subagent": there are no roles`},
 	}
@@ -158,41 +158,5 @@ func TestPeerCreateNamesAnEntryNotARole(t *testing.T) {
 				t.Errorf("agent_create = %q, want %q", out, tc.want)
 			}
 		})
-	}
-}
-
-// A peer created before the catalogue, on a role, is built again on the
-// resume on the model the role resolved to, not refused as a role.
-func TestAPeerRecordedOnARoleIsBuiltAgain(t *testing.T) {
-	t.Parallel()
-	store := agentsession.NewMemoryStore()
-	dir, userDir := t.TempDir(), t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), patience)
-	defer cancel()
-	first, err := agent.New(t.Context(), peerOptions(&peerScript{}, store, dir, userDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if end, err := driven(t, ctx, first, agent.Rules{}, openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
-		first.Close()
-		t.Fatalf("the first session's run: %+v, %v", end, err)
-	}
-	def := daxa2a.Definition{Name: "reviewer", Description: "reviews", Instructions: "You are ROLE-R.", Model: "main", ResolvedModel: "scripted"}
-	if _, err := first.Recorder().Annotate(ctx, daxa2a.PeerNS, def); err != nil {
-		first.Close()
-		t.Fatal(err)
-	}
-	mainID := first.ID()
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	resumed, err := agent.Resume(t.Context(), peerOptions(&told{}, store, dir, userDir), mainID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { resumed.Close() })
-	if _, out := tellMain(t, resumed, daxa2a.AgentSendTool, agentCall("reviewer", "one", "")); !strings.Contains(out, `R heard ["one"]`) {
-		t.Errorf("a message to the peer recorded on main = %q, want its answer", out)
 	}
 }

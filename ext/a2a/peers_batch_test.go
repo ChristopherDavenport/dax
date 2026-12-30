@@ -12,7 +12,6 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
-	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
 // Two create and send pairs of one response run alongside each other: the
@@ -41,7 +40,7 @@ func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
 	if len(out) != 4 {
 		t.Fatalf("outputs %q", out)
 	}
-	for i, want := range []string{"Created the agent one", "one answers", "Created the agent two", "two answers"} {
+	for i, want := range []string{"Made the agent one", "one answers", "Made the agent two", "two answers"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q in it", i, out[i], want)
 		}
@@ -53,7 +52,7 @@ func TestTwoCreateAndSendPairsRunAtOnce(t *testing.T) {
 func TestASendBeforeItsCreateFails(t *testing.T) {
 	t.Parallel()
 	sess, _, _ := rolesSession(t, inOneResponse(&roles{}, sendAgent("scout", "look"), made("scout", "S", "")))
-	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], `there is no agent "scout"`) || !strings.Contains(out[1], "Created the agent scout") {
+	if out := answered(t, sess, agent.Rules{}); len(out) != 2 || !strings.Contains(out[0], `there is no agent "scout"`) || !strings.Contains(out[1], "Made the agent scout") {
 		t.Errorf("outputs %q, want the send refused and the creation done", out)
 	}
 }
@@ -67,7 +66,7 @@ func TestACreateTheUserIsAskedAboutAndItsSend(t *testing.T) {
 		allow bool
 		want  [2]string
 	}{
-		{"approved", true, [2]string{"Created the agent scout", "S says: "}},
+		{"approved", true, [2]string{"Made the agent scout", "S says: "}},
 		{"refused", false, [2]string{"the user denied this call", `there is no agent "scout"`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,9 +109,9 @@ func TestASessionMayCreate256Peers(t *testing.T) {
 	created, refused := 0, 0
 	for _, o := range answered(t, sess, agent.Rules{}) {
 		switch {
-		case strings.Contains(o, "Created the agent"):
+		case strings.Contains(o, "Made the agent"):
 			created++
-		case strings.Contains(o, "this session has created 256 agents, the most it may; send to one of them with "+daxa2a.AgentSendTool):
+		case strings.Contains(o, "there are 256 agents made here, the most there may be"):
 			refused++
 		default:
 			t.Errorf("output %.200q", o)

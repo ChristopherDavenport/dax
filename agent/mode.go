@@ -85,6 +85,8 @@ type modes struct {
 	// of them again when a server comes or goes (grantsinforce.go).
 	given []string
 	kept  keptGrants
+	// matched says whether a rule's specifier on tool can match at all.
+	matched func(tool string) bool
 	// swapped, set by a test, runs right after a switch has put its
 	// policy in the engine.
 	swapped func()

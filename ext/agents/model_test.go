@@ -103,8 +103,6 @@ func TestAPeerOnAnotherModelAsks(t *testing.T) {
 			user: policy.Rules{Allow: []string{"peer_model"}}, asks: 1},
 		{name: "a user's deny refuses a model without asking", calls: onModel("opus-9", nil, false),
 			user: policy.Rules{Deny: []string{"peer_model"}}},
-		{name: "a rule written for task_model allows no peer's model", calls: onModel("opus-9", nil, false),
-			user: policy.Rules{Allow: []string{"task_model(opus-9)"}}, asks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

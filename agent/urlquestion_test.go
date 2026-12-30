@@ -21,9 +21,9 @@ import (
 	"github.com/ChristopherDavenport/agenttool/mcpserver"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -396,7 +396,7 @@ func TestAHeldTasksURLQuestionWaits(t *testing.T) {
 			t.Fatal("the task's question never reached dax")
 		}
 	}
-	r.run(t, taskguide.ListTool)
+	r.run(t, tasktools.ListTool)
 	listed := outputs(r.s)
 	if last := listed[len(listed)-1]; !strings.Contains(last, "mcp__ci__deploy") || !strings.Contains(last, "input_required") {
 		t.Errorf("tasks = %q, want the task waiting", last)

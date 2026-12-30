@@ -50,6 +50,8 @@ func TestAProjectWithNoCheckIsNamedInTheStatement(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "package.json"), `{"scripts":{"test":"vitest run"}}`)
+	// A yarn project has no check: its lockfile is not one a fetch or a check reads.
+	write(t, filepath.Join(dir, "yarn.lock"), "")
 	for enabled, want := range map[string]int{"typescript": 1, "go": 0} {
 		m, err := checksFor(config.Settings{EcosystemChecks: []string{enabled}}, dir)
 		if err != nil {

@@ -10,12 +10,12 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"maps"
 	"sync"
 
 	"github.com/ChristopherDavenport/agenttool"
-
-	"github.com/ChristopherDavenport/dax/extension"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 )
 
 // taskIDs are the session's running tasks by the ID each has, over every
@@ -87,9 +87,13 @@ func (t renamedTask) State(ctx context.Context) (agenttool.TaskState, error) {
 // About implements agenttool.TaskAbout.
 func (t renamedTask) About() string { return agenttool.AboutOf(t.Task) }
 
-// Names implements extension.NamedTask.
+// Ref implements agenttool.TaskRef: by it a resumed session ends what the task
+// left running, whatever the ID.
+func (t renamedTask) Ref() json.RawMessage { return agenttool.TaskRefOf(t.Task) }
+
+// Names implements tasktools.Named.
 func (t renamedTask) Names() string {
-	if n, ok := t.Task.(extension.NamedTask); ok {
+	if n, ok := t.Task.(tasktools.Named); ok {
 		return n.Names()
 	}
 	return ""

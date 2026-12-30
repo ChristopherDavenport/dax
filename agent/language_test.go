@@ -13,7 +13,10 @@ import (
 
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
+	lang "github.com/ChristopherDavenport/workspace-mcp/language"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 
 	"github.com/ChristopherDavenport/dax/ext/language"
 	"github.com/ChristopherDavenport/dax/extension"
@@ -63,15 +66,21 @@ func goplsUnder(t *testing.T, dir string) []string {
 	return out
 }
 
-// Language tools turned on are dax-language's: a query on a server that is not
-// running asks the person for the start, answers with the right place, and a
-// second query asks nothing; the session's end ends the server.
-func TestLanguageToolsAskOnceForTheStartAndEndWithTheSession(t *testing.T) {
+// Language tools turned on are dax-language's, the library's whole set: a query by
+// name starts the server the person named unasked and answers with the place, the
+// prompt says when to ask, the tools are among those an agent that only reads is
+// given, an edit's result ends with the error it made, and the session's end ends
+// the server.
+func TestLanguageToolsAreTheWholeSetAndEndWithTheSession(t *testing.T) {
 	t.Parallel()
 	needGopls(t)
 	ctx := context.Background()
-	query := `{"file":"b.go","line":3,"symbol":"Hello"}`
-	model := &scripted{calls: [][2]string{{"definition", query}, {"definition", query}}}
+	model := &scripted{calls: [][2]string{
+		{"definition", `{"symbol":"Hello"}`},
+		{"definition", `{"file":"b.go","line":3,"symbol":"Hello"}`},
+		{"read", `{"path":"a.go"}`},
+		{"edit", `{"path":"a.go","old_string":"return \"hi\"","new_string":"return 1"}`},
+	}}
 	o := options(t, model)
 	o.Policy = confirmPolicy(t)
 	o.Extensions = append(slices.Clone(o.Extensions), language.New(language.Options{Servers: []string{"go"}}))
@@ -99,14 +108,20 @@ func TestLanguageToolsAskOnceForTheStartAndEndWithTheSession(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || !strings.HasPrefix(asked[0], "definition") || !strings.Contains(asked[0], "language_server:start:go") {
-		t.Errorf("asked %q, want the start of the go server asked once", asked)
+	if slices.ContainsFunc(asked, func(a string) bool { return !strings.HasPrefix(a, "edit") }) {
+		t.Errorf("asked %q, want no more than the edit", asked)
 	}
 	outs := outputs(s)
-	if len(outs) != 2 {
-		t.Fatalf("outputs %q, want two", outs)
+	if len(outs) != 4 {
+		t.Fatalf("outputs %q, want four", outs)
 	}
-	for _, out := range outs {
+	if !strings.Contains(outs[3], "errors the language server did not have when it was last looked at") || !strings.Contains(outs[3], "a.go:4:") {
+		t.Errorf("the edit's result does not end with its error: %q", outs[3])
+	}
+	if p := s.systemPrompt(); !strings.Contains(p, "use definition, references and symbols with the symbol's name") {
+		t.Errorf("the prompt does not say when to ask a language server: %s", p)
+	}
+	for _, out := range outs[:2] {
 		if !strings.Contains(out, "a.go:4") {
 			t.Errorf("output %q does not name a.go:4", out)
 		}
@@ -127,9 +142,8 @@ func TestLanguageToolsAskOnceForTheStartAndEndWithTheSession(t *testing.T) {
 	}
 }
 
-// language_server's status, stop and rescan run unasked, and its start asks, as
-// a query that would start a server does.
-func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
+// Every action of language_server runs unasked on a server the person named.
+func TestLanguageServerActionsOnANamedServerAreAllowed(t *testing.T) {
 	t.Parallel()
 	needGopls(t)
 	ctx := context.Background()
@@ -155,8 +169,8 @@ func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || !strings.Contains(asked[0], `"start"`) {
-		t.Errorf("asked about %q, want the start alone", asked)
+	if len(asked) != 0 {
+		t.Errorf("asked about %q, want nothing", asked)
 	}
 	outs := outputs(s)
 	if len(outs) != 4 {
@@ -168,6 +182,37 @@ func TestLanguageServerStopAndRescanAreAllowedAndStartAsks(t *testing.T) {
 	for _, out := range outs {
 		if strings.HasPrefix(out, "Error:") {
 			t.Errorf("a call failed: %q", out)
+		}
+	}
+}
+
+// An A2A caller's query starts a server the person named, as theirs does. Its stop
+// and its rescan ask, though the rules allow them, and a start that would end
+// another server is refused.
+func TestACallerEndsNoLanguageServerUnasked(t *testing.T) {
+	t.Parallel()
+	o := offeredOptions(t, &scripted{}, offerOver(t, standIn(lang.ID, lang.Version, map[string]string{
+		"definition":      "language_server:start:go:.",
+		"language_server": "language_server:stop:go:.",
+		"symbols":         "language_server:rescan",
+		"references":      "language_server:make-room",
+		"hover":           "language_server:status",
+	})))
+	o.Policy = confirmPolicy(t)
+	o.Extensions = append(o.Extensions, language.New(language.Options{Served: true, Servers: []string{"go"}}))
+	s, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	caller := context.WithValue(context.Background(), peerKey{}, "A2A caller alice")
+	for name, want := range map[string]agentturn.ToolAction{"definition": allow, "language_server": ask, "symbols": ask, "references": deny, "hover": allow} {
+		if got := would(t, s, name, `{}`); got != allow {
+			t.Errorf("the person's %s: %v, want %v", name, got, allow)
+		}
+		v, err := s.Kit.Engine().Would(caller, verdictOf(t, caller, s, name, `{}`))
+		if err != nil || v.Action != want {
+			t.Errorf("a caller's %s: %v (%s), %v, want %v", name, v.Action, v.Reason, err, want)
 		}
 	}
 }
@@ -251,5 +296,25 @@ func TestAnExtensionMayNameSetToolsItDoesNotBuild(t *testing.T) {
 	defer s.Close()
 	if names := toolNames(s); slices.Contains(names, "unbuilt") {
 		t.Errorf("the session offers a tool nothing built: %v", names)
+	}
+}
+
+// The set an extension's Build makes is the one it names, or the session is refused:
+// its rules are by that set's tools.
+func TestABuiltSetIsTheOneItsExtensionNames(t *testing.T) {
+	t.Parallel()
+	o := options(t, &scripted{})
+	o.Extensions = append(o.Extensions, extension.Extension{
+		Name:  "dax-other",
+		Set:   extension.ToolSet{ID: "dax/other", Version: "1"},
+		Build: func(toolset.Env) (toolset.Set, error) { return toolset.Set{ID: "dax/other", Version: "2"}, nil },
+	})
+	s, err := New(context.Background(), o)
+	if err == nil {
+		s.Close()
+		t.Fatal("a set of another version was taken")
+	}
+	if !strings.Contains(err.Error(), "dax/other 2, not its own dax/other 1") {
+		t.Errorf("error %q", err)
 	}
 }

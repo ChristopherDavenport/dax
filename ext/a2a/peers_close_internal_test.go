@@ -1,19 +1,17 @@
 package a2a
 
-// agent_close's own rules, asked of the peer and its set: the check that the peer is idle
-// and its leaving the send path are one step, and what a close waits for.
+// What the end of a peer waits for, asked of the peer.
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/openresponses/echo"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
@@ -22,8 +20,7 @@ import (
 
 // barePeer is a peer of c's called name, served by nothing.
 func barePeer(c *peerSet, name string) *peer {
-	p := &peer{c: c, name: name, holder: &extension.Holder{}, tasks: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}}
-	p.entry = &entry{name: name, mine: p}
+	p := &peer{c: c, name: name, holder: &extension.Holder{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}}
 	p.stop, p.endRuns = context.WithCancel(context.Background())
 	return p
 }
@@ -40,75 +37,27 @@ func closeSet(t *testing.T) (*peerSet, *peer) {
 	return c, p
 }
 
-// A send that counts itself under the peer and a close that finds it idle are never both
-// satisfied: whichever comes second is refused.
-func TestASendAndACloseNeverBothSucceed(t *testing.T) {
-	t.Parallel()
-	_, p0 := closeSet(t)
-	for i := range 500 {
-		p := barePeer(p0.c, "w")
-		var wg sync.WaitGroup
-		var sendErr, closeErr error
-		var w work
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			args := json.RawMessage(`{"agent":"w","input":"go"}`)
-			w, sendErr = p.entry.work(t.Context(), &args)
-		}()
-		go func() {
-			defer wg.Done()
-			_, closeErr = p.beginClose(false)
-		}()
-		wg.Wait()
-		if sendErr == nil && closeErr == nil {
-			t.Fatalf("round %d: the send was let through and the close of the idle peer began", i)
-		}
-		if sendErr != nil && closeErr != nil {
-			t.Fatalf("round %d: both refused: %v, %v", i, sendErr, closeErr)
-		}
-		w.over(nil)
-	}
-}
-
-// A peer whose runs do not end in the bound is not closed: cancelWork says so and the
-// peer goes back to the set able to run again; one whose run ends is waited for.
+// Runs that go on after the peer's tasks were cancelled are cut and waited for, and one
+// that does not end in the bound leaves the peer able to run again.
 //
 // Serial: it sets closeStopWait.
-func TestCloseWaitsForARunToEndAndPutsAPeerBack(t *testing.T) {
-	c, p := closeSet(t)
+func TestTheEndOfAPeerWaitsForItsRuns(t *testing.T) {
+	_, p := closeSet(t)
 	p.live.Add(1)
 	go func() {
 		<-p.stopCtx().Done()
 		time.Sleep(100 * time.Millisecond)
 		p.live.Add(-1)
 	}()
-	if !c.cancelWork(t.Context(), p) {
-		t.Fatal("a run that ended was not waited for")
+	if err := p.halt(t.Context()); err != nil || p.live.Load() != 0 {
+		t.Fatalf("a run that ends: %v, with %d going", err, p.live.Load())
 	}
-	if n := p.live.Load(); n != 0 {
-		t.Fatalf("cancelWork returned with %d runs going", n)
-	}
-
+	p.goesOn()
 	defer func(w time.Duration) { closeStopWait = w }(closeStopWait)
 	closeStopWait = 100 * time.Millisecond
 	p.live.Add(1)
-	if _, err := p.beginClose(true); err != nil {
-		t.Fatal(err)
-	}
-	c.mu.Lock()
-	delete(c.peers, "w")
-	c.closingNames = map[string]bool{"w": true}
-	c.mu.Unlock()
-	if c.cancelWork(t.Context(), p) {
-		t.Fatal("a run that did not end was reported as ended")
-	}
-	c.putBack(p)
-	c.mu.Lock()
-	back, being := c.peers["w"] == p, c.closingNames["w"]
-	c.mu.Unlock()
-	if !back || being || p.closing.Load() || p.stopCtx().Err() != nil {
-		t.Errorf("put back: in the set %v, closing name %v, closing %v, stop %v", back, being, p.closing.Load(), p.stopCtx().Err())
+	if err := p.halt(t.Context()); err == nil || p.stopCtx().Err() != nil {
+		t.Errorf("a run that does not end: %v, and the peer's runs %v, want an error and a peer that goes on", err, p.stopCtx().Err())
 	}
 }
 
@@ -123,5 +72,55 @@ func TestAToolThatIsNotThereIsMissing(t *testing.T) {
 	}
 	if got := (&peer{kit: kit}).missing([]string{"read", "mcp__docs__gone"}); !slices.Equal(got, []string{"mcp__docs__gone"}) {
 		t.Errorf("missing %q", got)
+	}
+}
+
+// What ends an agent is said by who asked for it, not by what else is going on at it.
+// Only agent_close brings back what the agent made and forgets the agent; the end of its
+// loop does neither, with a message on its way too, since nothing on the record says that
+// it is closed; and an agent whose making was given up leaves the one before it.
+func TestTheEndOfAPeerIsWhoeverAskedForIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		call *agentCall // that asks, nil for the end of the loop
+		was  string     // the model of the definition before
+		want string     // that of the definition after, "" for none
+		back bool
+	}{
+		{name: "the loop's end", want: "now"},
+		{name: "agent_close", call: &agentCall{name: "w", closing: true}, back: true},
+		{name: "a create given up", call: &agentCall{name: "w"}},
+		{name: "another in its place given up", call: &agentCall{name: "w"}, was: "before", want: "before"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c, p := closeSet(t)
+			cfg := agentturn.Config{Model: &echo.Adapter{}, ModelName: "echo"}
+			p.exec = fronta2a.New(cfg)
+			var err error
+			if p.kit, err = agentkit.New(t.Context(), agentkit.WithModel(cfg.Model, "echo")); err != nil {
+				t.Fatal(err)
+			}
+			back := false
+			p.holder.Made(func(context.Context) (string, error) { back = true; return "", nil })
+			c.defs["w"] = Definition{Name: "w", Model: "now"}
+			if tc.was != "" {
+				p.was = Definition{Name: "w", Model: tc.was}
+			}
+			_, sent := c.at(t.Context(), &agentCall{ctx: t.Context(), name: "w", message: true})
+			defer sent()
+			ctx := t.Context()
+			if tc.call != nil {
+				tc.call.ctx = ctx
+				ctx = context.WithValue(ctx, callKey{}, tc.call)
+			}
+			if _, err := p.end(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.def("w").Model; got != tc.want || back != tc.back {
+				t.Errorf("the definition left is of %q, and what it made was brought back %v; want %q and %v", got, back, tc.want, tc.back)
+			}
+		})
 	}
 }

@@ -15,40 +15,27 @@ package agent
 //   - the server's events block, MCPEvents, and mcpclient.WithEvents
 //     (mcpConnect), which offers the extension in the client's
 //     capabilities;
-//   - watchEvents, which checks what each server offers and watches
-//     each subscription, once the resume sweep has ended what an
-//     earlier process left open; agentturn records each as a source,
-//     retries a failed watch and ends them all at CloseTasks;
-//   - serverSource, mcpclient's source of a subscription, restarting
-//     the server when its session ended;
+//   - watchEvents, which has the agent watch what the user named
+//     (agentkit.WatchMCPEvents), once the resume sweep has ended what an
+//     earlier process left open; agentturn records each as a source and
+//     ends them all at CloseTasks;
 //   - frame, the one place the wrapper text is made: eventframe.go
 //     frames every event with it, an MCP server's among them, and
 //     deliver.go the session's own background results;
-//   - fileCursors, the cursors kept in ~/.dax/mcp-events.json, which
-//     sourceCursors reads by the source's id, and by the key of the
-//     poll loop before it.
+//   - the cursors, kept in ~/.dax/mcp-events (agentkit.DirCursors).
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/private"
 )
 
 // MCPEvents are the events a session takes from an MCP server, as
@@ -63,10 +50,7 @@ type MCPEvents struct {
 
 // MCPEventType is one subscription: an event type and the arguments of
 // its input schema, a JSON object, empty for none.
-type MCPEventType struct {
-	Name      string
-	Arguments json.RawMessage
-}
+type MCPEventType = agentkit.MCPEventType
 
 // The bounds on what a session takes of events.
 const (
@@ -74,10 +58,6 @@ const (
 	// is sent; the rest is cut.
 	EventPayloadBytes = 4096
 )
-
-// mcpEventsFile is where the polled subscriptions' cursors are kept,
-// under the user's directory.
-const mcpEventsFile = "mcp-events.json"
 
 // frame is the fixed text an untrusted payload is wrapped in: one line
 // saying it is data and not instructions, and the markers the payload
@@ -177,102 +157,6 @@ func untrustedItem(trig agentturn.Trigger, text string) (openresponses.Item, err
 }
 
 func warnf(format string, args ...any) { fmt.Fprintf(warnings{}, "dax: "+format+"\n", args...) }
-
-// fileCursors keeps the polled subscriptions' cursors in a private
-// file, mcp-events.json under the user's directory, as mcp-tokens.json
-// keeps grants: read and replaced whole on each change, under a lock on
-// a file beside it so two dax processes keep each other's cursors. A
-// cursor is the server's opaque text, never a credential, but it names
-// what the user subscribes to.
-type fileCursors struct {
-	path string
-	mu   sync.Mutex
-}
-
-type cursorsFileData struct {
-	Cursors map[string]string `json:"cursors"`
-}
-
-func (f *fileCursors) read() (cursorsFileData, error) {
-	var d cursorsFileData
-	if err := checkPrivate(f.path); err != nil {
-		return d, fmt.Errorf("the MCP events file %s: %w", f.path, err)
-	}
-	b, err := os.ReadFile(f.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return d, nil
-	}
-	if err != nil {
-		return d, err
-	}
-	if err := json.Unmarshal(b, &d); err != nil {
-		return cursorsFileData{}, fmt.Errorf("the MCP events file %s: %w", f.path, err)
-	}
-	return d, nil
-}
-
-func (f *fileCursors) Load(_ context.Context, key string) (*string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	d, err := f.read()
-	if err != nil {
-		return nil, err
-	}
-	if v, ok := d.Cursors[key]; ok {
-		return &v, nil
-	}
-	return nil, nil
-}
-
-func (f *fileCursors) Save(_ context.Context, key, cursor string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := private.SecureDir(filepath.Dir(f.path)); err != nil {
-		return err
-	}
-	unlock, err := lockBeside(f.path)
-	if err != nil {
-		return fmt.Errorf("locking the MCP events file %s: %w", f.path, err)
-	}
-	defer unlock()
-	d, err := f.read()
-	if err != nil {
-		return err
-	}
-	if v, ok := d.Cursors[key]; ok && v == cursor {
-		return nil
-	}
-	if d.Cursors == nil {
-		d.Cursors = map[string]string{}
-	}
-	d.Cursors[key] = cursor
-	b, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(f.path), ".mcp-events-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(b, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), f.path)
-}
-
-// cursorKey is server|type|hash, the hash being the first 16 hex digits
-// of the SHA-256 of the arguments' canonical text. The server's name
-// holds no "|" (config.CheckMCPName).
-func cursorKey(server, eventKey string) string {
-	name, args, _ := strings.Cut(eventKey, "\x00")
-	sum := sha256.Sum256([]byte(args))
-	return server + "|" + name + "|" + hex.EncodeToString(sum[:8])
-}
 
 // checkEvents refuses a configuration of events the session cannot
 // serve: a project's server with events, and a dedicated session.

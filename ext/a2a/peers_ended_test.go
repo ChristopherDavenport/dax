@@ -129,7 +129,7 @@ func TestTheEndOfWorkThatStopsSlowlyIsOnTheRecord(t *testing.T) {
 	g := givesOn(t, false)
 	g.lingers = 500 * time.Millisecond
 	g.end(t, "cancel")
-	if ay := g.ay(t); !strings.Contains(ay, `"reason":"cancelled: the task of the agent that began it ended"`) {
+	if ay := g.ay(t); !strings.Contains(ay, `"reason":"cancelled: the task of the agent that began it ended: agent `) {
 		t.Errorf("ay's record does not say why the work it gave ended:\n%s", ay)
 	}
 	if got := g.painted(t); got != "interrupted" {
@@ -193,7 +193,7 @@ func TestWhatEndsWithTheAgentThatGaveIt(t *testing.T) {
 			}
 			// Nothing closed the session. What goes on, or was cancelled at a configured
 			// agent, has no end on the record of the agent that gave it.
-			reason := `"reason":"cancelled: the task of the agent that began it ended"`
+			reason := `"reason":"cancelled: the task of the agent that began it ended: agent `
 			waitUntil(t, "ay's record to say why its work ended", func() bool {
 				return strings.Contains(g.ay(t), reason) == (!tc.configured && tc.told != "")
 			})
@@ -225,7 +225,7 @@ func TestACloseSaysTheWorkLeftGoingIsCancelled(t *testing.T) {
 	g := givesOn(t, true)
 	g.end(t, "failure")
 	g.model.then(map[string][][2]string{"main": {{daxa2a.CloseTool, `{"name":"ay"}`}}})
-	if got, want := answered(t, g.s, agent.Rules{})[0], "Closed the agent ay. The work it had given painter was cancelled with it."; got != want {
+	if got, want := answered(t, g.s, agent.Rules{})[0], "Closed the agent ay.\nThe work it had given painter was cancelled with it."; got != want {
 		t.Errorf("the close said %q, want %q", got, want)
 	}
 	waitUntil(t, "the cancel to arrive", func() bool { return g.up.count("tasks/cancel") == 1 })

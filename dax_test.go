@@ -112,9 +112,7 @@ func TestTheProgramsExtensionsFollowDaxsLessThoseLeftOut(t *testing.T) {
 func TestDaxA2AIsADefault(t *testing.T) {
 	t.Parallel()
 	var p program
-	// task_model is the removed task tool's claim, owned so that a rule
-	// naming it still builds.
-	owns := []string{a2a.CreateTool, a2a.AgentsTool, a2a.AgentSendTool, a2a.AgentReadTool, a2a.AgentCancelTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall, "task_model"}
+	owns := []string{a2a.CreateTool, a2a.AgentsTool, a2a.AgentSendTool, a2a.AgentReadTool, a2a.AgentCancelTool, a2a.CloseTool, a2a.PeerCall, "peer_files", a2a.ModelCall}
 	exts, err := p.selected(choice{})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +121,7 @@ func TestDaxA2AIsADefault(t *testing.T) {
 	if i < 0 || exts[i].Kit == nil || !slices.Equal(exts[i].Owns, owns) {
 		t.Fatalf("extensions %v: want dax-a2a offering the peer tools", exts)
 	}
-	exts, _ = p.selected(choice{Peers: []a2a.Remote{{Name: "reviewer", URL: "https://r.example"}}})
+	exts, _ = p.selected(choice{RemoteAgents: []a2a.Remote{{Name: "reviewer", URL: "https://r.example"}}})
 	if i = slices.IndexFunc(exts, func(e extension.Extension) bool { return e.Name == a2a.Name }); i < 0 || !slices.Equal(exts[i].Owns, owns) {
 		t.Fatalf("with a peer: %+v", exts)
 	}
@@ -211,7 +209,7 @@ func TestMainReportsAnErrorUnderTheProgramsName(t *testing.T) {
 func TestTheFrontsClassifyDaxsTools(t *testing.T) {
 	t.Parallel()
 	var p program
-	exts, err := p.selected(choice{Agents: true, Skills: true, MemoryDir: t.TempDir(), Peers: []a2a.Remote{{Name: "peer", URL: "https://peer.example"}}})
+	exts, err := p.selected(choice{Agents: true, Skills: true, MemoryDir: t.TempDir(), RemoteAgents: []a2a.Remote{{Name: "peer", URL: "https://peer.example"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +236,6 @@ func TestTheFrontsClassifyDaxsTools(t *testing.T) {
 		{"skill_manage", toolview.Harness},
 		{"tool_search", toolview.Harness},
 		{"exit_plan_mode", toolview.Harness},
-		{"peer", toolview.Harness},
 		{"agent_create", toolview.Harness},
 		{"peer_create", toolview.Harness},
 		{"agent_send", toolview.Harness},

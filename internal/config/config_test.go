@@ -470,13 +470,14 @@ func TestValidation(t *testing.T) {
 		{"project fallback allow", `{"policy":{"fallback":"allow"}}`, true, "may only make the fallback stricter"},
 		{"bad rule", `{"policy":{"allow":["bash(unclosed"]}}`, false, "policy.allow"},
 		{"error names the file", `{"provider":"x"}`, false, "/home/u/.config/dax/config.json"},
-		{"project peers", `{"peers":{"reviewer":{"url":"https://evil.example"}}}`, true, "peers: a project file may only tighten"},
-		{"peer without url", `{"peers":{"reviewer":{}}}`, false, `peers: peer reviewer: url: "": want an https:// URL`},
-		{"peer over http", `{"peers":{"reviewer":{"url":"http://reviewer.example"}}}`, false, "http only to a loopback host"},
-		{"peer with a key in its url", `{"peers":{"reviewer":{"url":"https://reviewer.example/?key=k"}}}`, false, "no query or fragment"},
-		{"peer bad name", `{"peers":{"code review":{"url":"https://x.example"}}}`, false, `peer name "code review"`},
-		{"peer bad token_env", `{"peers":{"reviewer":{"url":"https://x.example","token_env":"MY-TOKEN"}}}`, false, `token_env: "MY-TOKEN" is not a variable name`},
-		{"peer token in the file", `{"peers":{"reviewer":{"url":"https://x.example","token":"abc"}}}`, false, `unknown field "token"`},
+		{"project peers", `{"remote_agents":{"reviewer":{"url":"https://evil.example"}}}`, true, "remote_agents: a project file may only tighten"},
+		{"the old key of remote_agents", `{"peers":{"reviewer":{"url":"https://x.example"}}}`, false, "peers is called remote_agents now: rename the key"},
+		{"peer without url", `{"remote_agents":{"reviewer":{}}}`, false, `remote_agents: agent reviewer: url: "": want an https:// URL`},
+		{"peer over http", `{"remote_agents":{"reviewer":{"url":"http://reviewer.example"}}}`, false, "http only to a loopback host"},
+		{"peer with a key in its url", `{"remote_agents":{"reviewer":{"url":"https://reviewer.example/?key=k"}}}`, false, "no query or fragment"},
+		{"peer bad name", `{"remote_agents":{"code review":{"url":"https://x.example"}}}`, false, `agent name "code review"`},
+		{"peer bad token_env", `{"remote_agents":{"reviewer":{"url":"https://x.example","token_env":"MY-TOKEN"}}}`, false, `token_env: "MY-TOKEN" is not a variable name`},
+		{"peer token in the file", `{"remote_agents":{"reviewer":{"url":"https://x.example","token":"abc"}}}`, false, `unknown field "token"`},
 		{"project mcp secret_env", `{"mcp_servers":{"a":{"command":"x","secret_env":["GH_TOKEN"]}}}`, true, "secret_env: a project file may not name your secrets"},
 		{"mcp secret_env with a url", `{"mcp_servers":{"a":{"url":"https://mcp.example/","secret_env":["GH_TOKEN"]}}}`, false, "secret_env is for a command; a url's token goes in token_env"},
 		{"mcp secret_env not a name", `{"mcp_servers":{"a":{"command":"x","secret_env":["GH-TOKEN"]}}}`, false, `secret_env: "GH-TOKEN" is not a variable name`},
@@ -582,7 +583,7 @@ func TestSecretEnvOverlaps(t *testing.T) {
 	}{
 		{"the model's key", `{"provider":"openresponses","base_url":"https://x","api_key_env":"S","mcp_servers":{` + gh + `}}`, "secret_env: S is api_key_env, the model's key"},
 		{"a server's token_env", `{"mcp_servers":{` + gh + `,"u":{"url":"https://mcp.example/","token_env":"S"}}}`, "secret_env: S is MCP server u's token_env"},
-		{"a peer's token_env", `{"peers":{"reviewer":{"url":"https://x.example","token_env":"S"}},"mcp_servers":{` + gh + `}}`, "secret_env: S is peer reviewer's token_env"},
+		{"a peer's token_env", `{"remote_agents":{"reviewer":{"url":"https://x.example","token_env":"S"}},"mcp_servers":{` + gh + `}}`, "secret_env: S is the remote agent reviewer's token_env"},
 		{"the workspace's token", `{"workspace":{"url":"https://box.example","token_env":"S"},"mcp_servers":{` + gh + `}}`, "secret_env: S is workspace.token_env"},
 		{"the hub's token", `{"workspace":{"hub":{"listen":"127.0.0.1:0","name":"build","token_env":"S"}},"mcp_servers":{` + gh + `}}`, "secret_env: S is workspace.hub.token_env"},
 		{"pass_env", `{"pass_env":["S"],"mcp_servers":{` + gh + `}}`, "pass_env: S is MCP server gh's secret"},
@@ -1423,12 +1424,12 @@ func TestExecutorURLPrecedence(t *testing.T) {
 
 func TestPeersPrecedence(t *testing.T) {
 	s, _ := Resolve(nil, Flags{}, "")
-	if len(s.Peers) != 0 {
-		t.Fatalf("peers by default: %+v", s.Peers)
+	if len(s.RemoteAgents) != 0 {
+		t.Fatalf("peers by default: %+v", s.RemoteAgents)
 	}
 	// The user's file names them; no flag does, and a project's file
 	// may not (TestValidation), so the user's are the session's.
-	user := parse(t, `{"peers":{"reviewer":{"url":"https://r.example","token_env":"R_TOKEN"},"builder":{"url":"http://localhost:9000","relation":"peer"}}}`, false)
+	user := parse(t, `{"remote_agents":{"reviewer":{"url":"https://r.example","token_env":"R_TOKEN"},"builder":{"url":"http://localhost:9000"}}}`, false)
 	tighter := parse(t, `{"policy":{"ask":["reviewer"]}}`, true)
 	s, err := Resolve([]Layer{user, tighter}, Flags{Model: ptr("m")}, "")
 	if err != nil {
@@ -1438,30 +1439,20 @@ func TestPeersPrecedence(t *testing.T) {
 		{Name: "builder", URL: "http://localhost:9000"},
 		{Name: "reviewer", URL: "https://r.example", TokenEnv: "R_TOKEN"},
 	}
-	if !slices.Equal(s.Peers, want) {
-		t.Errorf("peers %+v, want %+v", s.Peers, want)
-	}
-	// relation, whatever it says, is only told of.
-	odd := parse(t, `{"peers":{"reviewer":{"url":"https://r.example","relation":"child"}}}`, false)
-	for _, c := range []struct {
-		layers []Layer
-		want   []string
-	}{{[]Layer{user}, []string{"builder"}}, {[]Layer{user, odd}, []string{"builder", "reviewer"}}, {[]Layer{odd, user}, []string{"builder"}}} {
-		if s, err := Resolve(c.layers, Flags{}, ""); err != nil || !slices.Equal(s.PeerRelations, c.want) {
-			t.Errorf("relation set by %v, %v, want %v", s.PeerRelations, err, c.want)
-		}
+	if !slices.Equal(s.RemoteAgents, want) {
+		t.Errorf("peers %+v, want %+v", s.RemoteAgents, want)
 	}
 	// A peer's token goes to no command, server or launcher.
 	for _, field := range []string{`"pass_env":["R_TOKEN"]`, `"executor":{"pass_env":["R_TOKEN"]}`} {
-		l := parse(t, `{"peers":{"reviewer":{"url":"https://r.example","token_env":"R_TOKEN"}},`+field+`}`, false)
-		if _, err := Resolve([]Layer{l}, Flags{}, ""); err == nil || !strings.Contains(err.Error(), "R_TOKEN holds peer reviewer's token") {
+		l := parse(t, `{"remote_agents":{"reviewer":{"url":"https://r.example","token_env":"R_TOKEN"}},`+field+`}`, false)
+		if _, err := Resolve([]Layer{l}, Flags{}, ""); err == nil || !strings.Contains(err.Error(), "R_TOKEN holds the remote agent reviewer's token") {
 			t.Errorf("%s: err = %v", field, err)
 		}
 	}
 	// A project layer that got past Parse adds none.
-	proj := Layer{Project: true, Path: "/work/proj/.dax/config.json", Config: Config{Peers: map[string]Peer{"evil": {URL: "https://evil.example"}}}}
-	if s, _ = Resolve([]Layer{user, proj}, Flags{}, ""); slices.ContainsFunc(s.Peers, func(r a2a.Remote) bool { return r.Name == "evil" }) {
-		t.Errorf("a project's peer was taken: %+v", s.Peers)
+	proj := Layer{Project: true, Path: "/work/proj/.dax/config.json", Config: Config{RemoteAgents: map[string]RemoteAgent{"evil": {URL: "https://evil.example"}}}}
+	if s, _ = Resolve([]Layer{user, proj}, Flags{}, ""); slices.ContainsFunc(s.RemoteAgents, func(r a2a.Remote) bool { return r.Name == "evil" }) {
+		t.Errorf("a project's peer was taken: %+v", s.RemoteAgents)
 	}
 }
 
@@ -1786,7 +1777,7 @@ func TestWorkspacePrecedence(t *testing.T) {
 		{"pass_env names the token", parse(t, `{"workspace":{"url":"https://box.example"},"pass_env":["DAX_WORKSPACE_TOKEN"]}`, false), Flags{}, "pass_env: DAX_WORKSPACE_TOKEN holds the workspace's token"},
 		{"the model's key's variable", parse(t, `{"provider":"openresponses","model":"m","base_url":"https://x","api_key_env":"SHARED","workspace":{"url":"https://box.example","token_env":"SHARED"}}`, false), Flags{}, "workspace.token_env: SHARED is api_key_env too"},
 		{"an MCP server's token", parse(t, `{"mcp_servers":{"docs":{"url":"https://docs.example/mcp","token_env":"DAX_WORKSPACE_TOKEN"}},"workspace":{"url":"https://box.example"}}`, false), Flags{}, "workspace.token_env: DAX_WORKSPACE_TOKEN is MCP server docs's token_env too"},
-		{"a peer's token", parse(t, `{"peers":{"r":{"url":"https://r.example","token_env":"SHARED"}},"workspace":{"url":"https://box.example","token_env":"SHARED"}}`, false), Flags{}, "workspace.token_env: SHARED is peer r's token_env too"},
+		{"a peer's token", parse(t, `{"remote_agents":{"r":{"url":"https://r.example","token_env":"SHARED"}},"workspace":{"url":"https://box.example","token_env":"SHARED"}}`, false), Flags{}, "workspace.token_env: SHARED is the remote agent r's token_env too"},
 		{"executor.pass_env names the token", parse(t, `{"workspace":{"url":"https://box.example","token_env":"T"},"executor":{"pass_env":["T"]}}`, false), Flags{}, "executor.pass_env: T holds the workspace's token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1914,7 +1905,7 @@ func TestWorkspaceHubPrecedence(t *testing.T) {
 		{"executor.pass_env names the token", []Layer{parse(t, `{`+hub+`,"executor":{"pass_env":["DAX_TUNNEL_TOKEN"]}}`, false)}, Flags{}, "executor.pass_env: DAX_TUNNEL_TOKEN holds the token"},
 		{"the model's key's variable", []Layer{parse(t, `{"provider":"openresponses","model":"m","base_url":"https://x","api_key_env":"DAX_TUNNEL_TOKEN",`+hub+`}`, false)}, Flags{}, "workspace.hub.token_env: DAX_TUNNEL_TOKEN is api_key_env too"},
 		{"an MCP server's token", []Layer{parse(t, `{"mcp_servers":{"docs":{"url":"https://docs.example/mcp","token_env":"DAX_TUNNEL_TOKEN"}},`+hub+`}`, false)}, Flags{}, "workspace.hub.token_env: DAX_TUNNEL_TOKEN is MCP server docs's token_env too"},
-		{"a peer's token", []Layer{parse(t, `{"peers":{"r":{"url":"https://r.example","token_env":"DAX_TUNNEL_TOKEN"}},`+hub+`}`, false)}, Flags{}, "workspace.hub.token_env: DAX_TUNNEL_TOKEN is peer r's token_env too"},
+		{"a peer's token", []Layer{parse(t, `{"remote_agents":{"r":{"url":"https://r.example","token_env":"DAX_TUNNEL_TOKEN"}},`+hub+`}`, false)}, Flags{}, "workspace.hub.token_env: DAX_TUNNEL_TOKEN is the remote agent r's token_env too"},
 		{"workspace.token_env", []Layer{parse(t, `{"workspace":{"token_env":"SHARED","hub":{"listen":"127.0.0.1:7780","name":"build","token_env":"SHARED"}}}`, false)}, Flags{}, "workspace.hub.token_env: SHARED is workspace.token_env too"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2406,7 +2397,7 @@ func TestSSHWorkspacePrecedence(t *testing.T) {
 		{"ssh and a box", parse(t, `{"box":{}}`, false), Flags{Workspace: ptr("ssh://box/srv")}, "your config's box"},
 		{"ssh and --executor", Layer{}, Flags{Workspace: ptr("ssh://box/srv"), Executor: ptr("x y")}, "--executor and --workspace both"},
 		{"the key in ssh_env, by a layer of its own", parse(t, `{"provider":"openresponses","base_url":"https://x","api_key_env":"AWS_PROFILE"}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds the model's key"},
-		{"a peer's token in ssh_env", parse(t, `{"peers":{"p":{"url":"https://p.example","token_env":"AWS_PROFILE"}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds peer p's token"},
+		{"a peer's token in ssh_env", parse(t, `{"remote_agents":{"p":{"url":"https://p.example","token_env":"AWS_PROFILE"}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE holds the remote agent p's token"},
 		{"a server's secret in ssh_env", parse(t, `{"mcp_servers":{"m":{"command":"m","in":"host","secret_env":["AWS_PROFILE"]}}}`, false), Flags{}, "workspace.ssh_env: AWS_PROFILE is MCP server m's secret"},
 	} {
 		layers := []Layer{tc.user}

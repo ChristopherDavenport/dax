@@ -313,7 +313,7 @@ func TestAnA2ACallersPeersAreItsOwnAndNotThePersons(t *testing.T) {
 			}
 		}
 	}
-	if len(outs) != 3 || !strings.Contains(outs[0], "There are no agents.") || !strings.Contains(outs[1], "Created the agent scout") || !strings.Contains(outs[2], `agent "scout"`) {
+	if len(outs) != 3 || !strings.Contains(outs[0], "There are no agents.") || !strings.Contains(outs[1], "Made the agent scout") || !strings.Contains(outs[2], `agent "scout"`) {
 		t.Errorf("the caller's calls: %q, want an empty list, a creation and a list of one", outs)
 	}
 	// The person's own list, after the caller's creation, holds only
@@ -557,7 +557,7 @@ func TestAnA2ACallersConversationCreatesAtMostSixteenPeers(t *testing.T) {
 	s := serveA2A(t, rig, false, t.TempDir())
 	say1(s, "c1", "many")
 	out := callerOutputs(s, "c1")
-	if len(out) != 17 || !strings.Contains(out[15], "Created the agent p15") || !strings.Contains(out[16], "this conversation has created 16 agents, the most it may") {
+	if len(out) != 17 || !strings.Contains(out[15], "Made the agent p15") || !strings.Contains(out[16], "there are 16 agents made here, the most there may be") {
 		t.Errorf("the creations: %q, want the seventeenth refused", out)
 	}
 }
@@ -610,5 +610,18 @@ func TestAnA2ACallersCancelEndsItsPeersProcess(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("pid %d still runs after the cancel", pid)
 		}
+	}
+	// The work the caller's agent had given scout ended with the caller's task, before
+	// dax stopped scout's command, which scout would otherwise go on from.
+	var ends []string
+	for _, e := range s.session(task.ContextID).Entries() {
+		var b agenttool.Background
+		if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agenttool.BackgroundNS && json.Unmarshal(c.Data, &b) == nil &&
+			b.Kind == agenttool.BackgroundKindTask && b.Phase != agenttool.BackgroundStarted {
+			ends = append(ends, b.Reason)
+		}
+	}
+	if len(ends) != 1 || !strings.HasPrefix(ends[0], "cancelled") {
+		t.Errorf("the ends on the caller's record are %q, want one, cancelled", ends)
 	}
 }

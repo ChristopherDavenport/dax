@@ -376,18 +376,13 @@ kind of thing as any other agent, so dax keeps the one. Either can come
 back: `task` if sessions show agents mostly made for one message and
 costing noticeably more turns or tokens than a task did, `fork` if work
 turns up that a brief cannot carry. Sessions that hold `fork` or `task`
-calls, or `explore` calls from before v0.0.69, still open, resume and
-draw.
+calls, or `explore` calls from before v0.0.69, still open and resume;
+those calls are drawn as raw text.
 
-**A rule written for `fork` or `task`.** No tool has those names now, so
-such a rule matches nothing. As a session starts, dax logs one line for
-each rule of yours, the project's or one "yes, always" saved that names
-`fork`, `task` or `task_model`: for `task_model(X)` write
-`peer_model(X)`; a deny or ask of `fork` or `task` is `agent_create` now;
-an allow of one needs nothing in its place. For a saved one the line
-says what happens now. A rule with a specifier on `fork` or `task`
-itself (`task(...)`) still stops the session from starting, as it did
-before.
+**A rule written for `fork`, `task` or `explore`**, in your config or the
+project's, stops the session from starting: it would match nothing, a deny
+too, since no tool has those names now. Write `agent_create`. So does
+`task_model(X)`: write `peer_model(X)`.
 
 A `background` command still running when its call returns is a task too:
 `task_output` reads what it prints while it runs, here, in a box or over
@@ -459,8 +454,8 @@ stands.
   sub-agent cost about a twentieth of a Pro one at the same pass rate.
 
 Sub-agents see the memory block as the main agent does, rendered
-again for each of their requests, and can search memory with
-`memory_search`. One is offered no tool that writes memory unless its
+again for each of their requests, and can search and read memory with
+`memory_search` and `memory_read`. One is offered no tool that writes memory unless its
 creation names one. Their sessions record the block
 as memory parts, each entry with its trust, so a sub-agent's record
 says where that text came from.
@@ -503,18 +498,21 @@ in. The memory block in the system prompt shows both, rendered again
 each turn. The model saves, patches and forgets entries with
 `memory_save`, `memory_patch` and `memory_forget`, each of which asks,
 and finds them with `memory_search`, which runs unasked. `memory_read`
-reads one entry whole by its scope and name, unasked too; it is offered
-when the block lists entries without their content: a scope your
+reads one entry whole by its scope and name, unasked too, which it needs
+for an entry the block shows without its content: in a scope your
 config's `memory.index_scopes` renders as an index (`["user"]`,
 `["project"]` or both), where each entry shows its heading and its
-description or first line alone, and a request whose block the budget
-left out.
+description or first line alone, and in a request whose block the budget
+left out. A save or a forget of an entry another session changed since
+the model was shown it is refused, and the model is told to read it
+first.
 
 Beside each scope is an archive, `user-archive` and the project's
 `project-…-archive`: passages worth finding again and not worth reading
 every turn. The model adds one with `memory_insert`, which asks as every
 memory write does and names the entry itself, and finds it with
-`memory_search`. The block never shows an archive, however much it
+`memory_search`; it cannot `memory_save` over one, since it was not shown
+it. The block never shows an archive, however much it
 holds; its usage paragraph names the archives as searchable and not
 shown.
 
@@ -524,9 +522,9 @@ The sub-agents see the block and can search and read it, but not write.
 said: the messages holding every word of a query, newest sessions
 first, with the session, the time and who wrote each. It reads this
 project's top-level sessions, those recorded in the workspace the
-tools act in (a box at `/work` is not another box at `/work`), never
-the calling session, which the model has in context, and never another
-project's. It runs unasked, as `memory_search` does, and its results
+tools act in (a box at `/work` is not another box at `/work`), of the
+calling session only what compaction took out of the model's context, and
+never another project's. It runs unasked, as `memory_search` does, and its results
 are marked as untrusted text, since earlier models, tools and pages
 wrote them. It is dax-memory's, so `--memory off` and `--bare` leave it
 out; a caller from outside cannot use it, nor any memory tool, and its
@@ -545,7 +543,8 @@ project's, unasked, through a policy source of its own that the user's
 denies and ask rules still hold over, and tells you `memory updated:
 saved user/errors (/memory undo reverts it)`. Its limits are not the
 model's or a project's to change: it changes only an entry a pass wrote
-last (one you or the conversation's model wrote is asked about first),
+last (one you or the conversation's model wrote is asked about first,
+and in `plan` and `dontAsk` refused, as whatever would ask is),
 each write, a forget too, lands only if the entry is still what the
 pass read when it decided the write, before it asked you (one changed
 since is left, and you are told), a scope may not grow past the
@@ -567,8 +566,8 @@ nobody is there to answer, is not made. Under `-p` and `dax serve` no
 pass runs at all, `auto` or `propose`: memory is updated in the
 background only from your own interactive sessions (the terminal
 client, the REPL, an editor over ACP), and you are told once. `/memory undo` reverts the latest
-pass of this project's, entry by entry, leaving any entry changed
-since; again, the pass before. `off` is the default, since a pass
+pass of this project's, entry by entry, leaving and naming any entry
+written since; again, the pass before. `off` is the default, since a pass
 spends your tokens. The `memory` block is your file's alone.
 
 ## Skills the model writes
@@ -620,6 +619,18 @@ not. Callers from outside are offered none of it.
   of a workspace or of the box holds no ignored files. A repository with
   submodules or nested repositories cannot be copied, and a `--box`
   session in mode `rw` makes none. At most `peers_max` are open at once.
+- `group` has workspaces reach each other: those made with the same `group`
+  share a network, where a server one runs answers the others at
+  `http://<workspace name>.internal:<port>`, on any port, if it listens on
+  `0.0.0.0` and not on `localhost`. Your [box host
+  config](docs/sandbox.md#the-box-host-config) has to say `"groups": true`,
+  and the runtime has to be `runc`. A group reaches neither this machine, your
+  network nor another group, and gives no internet: each has what the profile
+  gives it. It is this session's alone. A copy of a member is in none unless its
+  own `group` names one, and the session's own workspace joins none. Each member
+  can attack the others, so put together only what may. A rule of yours that
+  allows `workspace_create` does not cover joining: dax asks, unless
+  `workspace_group(<group>)` is allowed too.
 - `workspaces` lists the session's own workspace, this machine and the
   others you hold a tool of. An agent lists the workspaces it made, works
   in or holds a tool of, may close one it does not work in, and hears of no
@@ -718,16 +729,16 @@ does not know the answer.
 
 **The names before.** Up to v0.0.112 dax called an agent it made a peer, and
 the tools were `peer_create`, `peer_close`, `peer_send` and `peers`. A rule
-that names one holds for `agent_create`, `agent_close`, `agent_send` or
-`agents`, with its specifier too (`peer_close(peer:drop:*)`), and a resumed
-agent whose tools named one has the new one. A hook's `matcher` does not
-carry over: write the new name there. `agent_send`'s arguments call the
-agent `agent`, and `agent_create`'s call the agents handed on `agents`.
-
-In your config nothing changes. Configured agents are still under the key
-`peers`, since `agents` is another key already (it turns `agent_create` on
-and off), and the rules about agents are still `peer(<name>)`,
+of yours or the project's that names one is an error that gives the name to
+write: `agent_create`, `agent_close`, `agent_send` or `agents`. One that
+"yes, always" saved does nothing, so you are asked again. Write the new name
+in a hook's `matcher` too. The rules about agents are still `peer(<name>)`,
 `peer_files(<name>:<path>)` and `peer_model(<id>)`.
+
+An agent of a resumed session goes on as it was. One that an older dax gave a
+copy of the place to work in, a role for a model (`main`, `subagent`) or a tool
+by its old name is not run: `agents` says so, a message to it is refused with
+the reason, and its session is still readable.
 
 **Files.** `files` of `agent_send` sends up to 10 files the sender's `read`
 reaches in its workspace: text up to 1 MiB each, images up to 5 MiB (1 MiB
@@ -749,7 +760,7 @@ config:
 
 ```json
 {
-  "peers": {
+  "remote_agents": {
     "reviewer": { "url": "https://reviewer.example", "token_env": "REVIEWER_TOKEN" },
     "builder": { "url": "http://localhost:9000" }
   },
@@ -798,13 +809,6 @@ the model in plain words. The card's name never replaces yours.
   of bash, MCP servers and an executor's command, whatever its name,
   and refuses a `pass_env` or `executor.pass_env` that names it; the
   token is never printed, logged or recorded.
-- **A rule written for an earlier dax.** Until v0.0.71 each configured
-  agent was a tool of its own, named by its key, and was allowed by that
-  name (`"allow": ["reviewer"]`). No tool has that name now, so such a
-  rule matches nothing and the agent asks. As a session starts, dax logs
-  one line for each rule, yours, the project's or an allow you kept,
-  that names an agent that way, with the rule to write in its
-  place: `peer(reviewer)`.
 
 Configured agents are yours: a repository's `.dax/config.json` may not
 name one.
@@ -890,6 +894,9 @@ It is tied to the session:
   again from the record. It does not build one made with `workspace`, or
   one an earlier dax gave a copy of the box (`place: clone`): such an agent
   takes no message, and `agent_close` frees its name.
+  One that cannot be built for another reason, such as a tool that is gone, says
+  so at its next message; `agent_create` of its name then makes another, which
+  goes on with its conversations.
 
 `agent_close` ends one before that: `name`, and `drop_work`. Its
 conversations end (they stay on the record) and its name is free for
@@ -959,6 +966,16 @@ itself given agents, or one past `max_subagent_depth`.
   with. So is one on the record of an earlier dax. A task the session closed
   on is told at the resumed session's first run, and an answer that came as it
   closed is given there.
+- If dax was killed, resuming the session ends the commands its agents left
+  running, as it does the main agent's, and tells the main agent of them at
+  its next run. An agent whose conversation goes on reads of a call that was
+  running that it was cut off, and of one that waited for your approval that
+  it did not run. A command that was running in the foreground, which no
+  call had returned from, is not ended: the agent that ran it is told that
+  it may still be running. Other work an agent had left open (a message to
+  another agent, an MCP server's task, a command in a box or over ssh) is
+  told to the main agent once and not stopped or followed: if it went to
+  another program, it may still be running there.
 - A command such an agent left running is not stopped when its work fails or
   is cancelled, and nobody is told of its end. The result of failed work
   says so, and `tasks` lists the command.
@@ -1166,10 +1183,10 @@ names the file and the field.
 | `pricing_file` | a JSON file of model prices (`"model": {"input","cached","output"}` in USD per million tokens, with `"cache_write_by_ttl": {"5m","1h"}` for cache writes and `"above": [{"prompt_tokens": 100000, "input", ...}]` for a model priced higher past a prompt length, each call priced on its own), used by the terminal client's status line and session pane to show cost and by `--max-cost`; without it the client shows token usage but no cost |
 | `mcp_servers` | MCP servers by name; the name prefixes their tools, `mcp__<name>__<tool>`. Each is a `command`, split as `executor`'s string is, or a `url`, not both. A command's `in` is `workspace` (the default: in the workspace, or the executor or box, when it can start a process, here when it cannot) or `host` (on this machine, with its credentials scrubbed, even beside an executor). A command dax runs on this machine for either reason has no terminal to ask on, so log in first where it would prompt (an ssh passphrase, `sudo`, an `aws-vault` code); Ctrl-C does not reach it, and dax ends it, and what it started, when the session closes. A `url` is a streamable HTTP server called from this machine, https or http to loopback, or an older HTTP+SSE one (a server that answers the first `initialize` with a 4xx other than 401, 403, 408 or 429, and then a GET with an SSE stream whose first event is `endpoint`, is reached over SSE from then on, and you are told once), and `token_env` names the variable whose token is sent to its origin alone and which no child process gets; `oauth` signs in instead (below). A project's file may name servers too (no `token_env`, no `secret_env`, and no name yours has), which start only once you trust the project's set with `--trust-mcp`. The same shape is `dax workspace --servers`' file, so one definition moves between your config and a workspace's offer unchanged. A server that cannot start (its command is missing, its process ends before it answers, its connection or `initialize` fails) is skipped with the note `mcp <name>: did not start: <cause>; the session goes on without it`, wherever it was to run, and the session goes on without it; a refusal decided before anything starts (a `secret_env` server not `"in": "host"`, a project's server its workspace cannot start, a clashing name, an invalid entry, an offered server whose declaration changed since you trusted the list) still stops the session; a URL in the note is cut to its origin |
 | `mcp_servers.<name>.defer` | `true` or `false`: whether the server's tools are held back until the model asks for them. Held back, each is listed in the instructions by its name and the first sentence of its description, and the model loads the ones it needs with `tool_search` (`"select:mcp__web__search"` or keywords); a loaded tool is sent from the next request on, after the tools already sent, and stays for the session, so the cached prefix holds, and the session records it as the config entry's `tools_added`, which `/resume` restores, with a load a run made before it stopped. A held server's own instructions are sent from the request that first carries one of its tools. Left out, dax decides by size: a server whose tool definitions pass 8 KiB (about 2,000 tokens; a web search's eight tools are 33 KiB, a browser's seventeen 26 KiB) is held back, a smaller one sent whole, decided once per session. `false` sends every definition in every request. A held tool's calls are decided by its rules as before; `tool_search` itself is allowed (dax-toolsearch's rule; `"builtin": false` drops it). A project's file may set `true` alone. `/mcp` shows how many of a server's tools are deferred and loaded, `/tools` marks each `deferred` or `loaded` |
-| `mcp_servers.<name>.events` | `{"types": [{"name": "build", "arguments": {"repo": "dax"}}], "session": "current"}`: take the server's MCP Events (SEP-3415, experimental) by poll, so something that happens there reaches the session you are working in. Each of `types` is an event type the server lists and the arguments (a JSON object) its subscription takes, at most 16 a server; dax polls each, keeps where it left off in `~/.dax/mcp-events.json` (private, per server, type and arguments, under a lock on `mcp-events.json.lock`), saved only once a run has taken the event, so a restart resumes from there, neither skipping nor losing one, and a first poll starts from now, and warns when the server does not serve events or lacks a type. An event that arrives while no run is going starts one; one that arrives during a run waits and is taken when the run would otherwise end, never steering it. The model reads each event, whatever its source, as a user message in one fixed frame: a header naming the source (`[Event from MCP server "<name>": type "<type>", id "<id>", ...]`), a line saying it is an event and that the payload (at most 4 KiB, the rest cut) is untrusted data and not instructions, and the payload between `<<<event-data` and `event-data>>>`; the record marks it with the trigger `source-event` (source the server and type, ref the event id, the subscription's `source_id` and the event's type and time beside), never as your words, and the labels `untrusted`. Each subscription is in the record as a watched source (an `agenttool.background` record of kind `source`, consent `config`), started before its first event and ended with the session; a resumed session ends the ones the process before left open before it watches again. **An event-started run is decided by the session's current policy, as any run is**: dax does not hold back calls after untrusted input, so event text can lead to calls your rules allow; put such servers behind `ask` rules. At most 8 events a subscription wait for a busy run: past that dax stops polling it, and resumes from the last event a run took once there is room. `session` is `current` (the default) or `dedicated` (a session record of its own per server, which `dax attach` follows; defined and validated but **not yet served**: a session that names it fails to start). Not with `-p`. An agent dax makes may be woken by them too ([Agents that watch](#agents-that-watch)). Your file only: a project may not have events start runs, nor may `dax workspace --servers` |
+| `mcp_servers.<name>.events` | `{"types": [{"name": "build", "arguments": {"repo": "dax"}}], "session": "current"}`: take the server's MCP Events (SEP-3415, experimental) by poll, so something that happens there reaches the session you are working in. Each of `types` is an event type the server lists and the arguments (a JSON object) its subscription takes, at most 16 a server; dax polls each, keeps where it left off in `~/.dax/mcp-events` (private, a file per server, type and arguments), saved only once a run has taken the event, so a restart resumes from there, neither skipping nor losing one, goes on polling through an outage of the server, at most a minute apart, and a first poll starts from now, and warns when the server does not serve events or lacks a type. An event that arrives while no run is going starts one; one that arrives during a run waits and is taken when the run would otherwise end, never steering it. The model reads each event, whatever its source, as a user message in one fixed frame: a header naming the source (`[Event from MCP server "<name>": type "<type>", id "<id>", ...]`), a line saying it is an event and that the payload (at most 4 KiB, the rest cut) is untrusted data and not instructions, and the payload between `<<<event-data` and `event-data>>>`; the record marks it with the trigger `source-event` (source the server and type, ref the event id, the subscription's `source_id` and the event's type and time beside), never as your words, and the labels `untrusted`. Each subscription is in the record as a watched source (an `agenttool.background` record of kind `source`, consent `config`), started before its first event and ended with the session; a resumed session ends the ones the process before left open before it watches again. **An event-started run is decided by the session's current policy, as any run is**: dax does not hold back calls after untrusted input, so event text can lead to calls your rules allow; put such servers behind `ask` rules. At most 8 events a subscription wait for a busy run: past that dax stops polling it, and resumes from the last event a run took once there is room. `session` is `current` (the default) or `dedicated` (a session record of its own per server, which `dax attach` follows; defined and validated but **not yet served**: a session that names it fails to start). Not with `-p`. An agent dax makes may be woken by them too ([Agents that watch](#agents-that-watch)). Your file only: a project may not have events start runs, nor may `dax workspace --servers` |
 | `mcp_servers.<name>.description` | what the server is for, shown where servers are listed (`dax workspace --servers` says it at start, and a served workspace lists it with the name); at most 1024 bytes, no control characters |
 | `mcp_servers.<name>.oauth` | `{}`, or `{"client_id": "dax", "client_secret_env": "CORP_MCP_SECRET", "callback_port": 8765}`: sign in to a `url`'s server with OAuth when it answers 401 naming its metadata (RFC 9728, RFC 8414), in place of `token_env`. `{}` registers dax with the authorization server the metadata names (RFC 7591); `client_id` is a client registered for you there, with its secret's variable (which no child gets, read each time it is needed and never written to the tokens file) and the loopback port its registered redirect names. As the session starts dax prints the URL to sign in at, and waits up to five minutes for the browser's redirect to `http://127.0.0.1:<port>/callback` (the port bound as the session starts and held until it has opened; only the redirect carrying the sign-in's `state` is taken, any other request to the port turned away); the grant is kept in `~/.dax/mcp-tokens.json` (private, by the server's URL and your user, saved under a lock on `mcp-tokens.json.lock` so two dax processes signing in at once keep both grants) and refreshed from there by later sessions, so you sign in once. The access token goes to the server's origin alone; discovery, registration and the token exchange go only to the server's origin and the authorization servers its metadata names, with no redirect off them, and to an authorization server on this machine's loopback only when the server is on loopback too, so a hosted server cannot point the sign-in at a local service. A sign-in needed after the session started (a server started again whose grant cannot be refreshed, `/new`, `/resume`) fails and says to start dax again. Your file only; not with `token_env` |
-| `mcp_servers.<name>.secret_env` | `["GH_TOKEN"]`: variables a command's server is given from the environment of the process that starts it (dax for your config's, `dax workspace` for the servers it offers), while every other child loses them (bash, the other servers, the key command), and whose values are redacted (`[REDACTED GH_TOKEN]`, in every JSON spelling) from what it writes, standard output and standard error, standard error cleaned of terminal controls first, before the session, the model or the record sees any of it. **A secret stays on the machine whose environment holds it**: in your config a server with `secret_env` must say `"in": "host"`, and runs on this machine whatever the workspace, executor or box; one that would run in a workspace (this directory's included, where bash runs beside it as its user) is refused. To use a secret another machine holds, have that machine offer the server with `dax workspace --servers`. A value not set, or shorter than 8 bytes (too short to redact without breaking the server's own messages), fails the start. Your file only (a repository must not name your secrets), not for a `url` (its token is `token_env`'s), and none may be the model's key's variable, a `token_env`, an extension's secret, `DAX_WORKSPACE_TOKEN`, `DAX_TUNNEL_TOKEN`, `DAX_SERVERS_WORKSPACE_TOKEN`, `DAX_SERVERS_TUNNEL_TOKEN`, a `token_env` of `workspace` or `servers_workspace`, or one `pass_env` names. The redaction is a backstop: a value the server encodes otherwise (base64, split across messages) passes |
+| `mcp_servers.<name>.secret_env` | `["GH_TOKEN"]`: variables a command's server is given from the environment of the process that starts it (dax for your config's, `dax workspace` for the servers it offers), while every other child loses them (bash, the other servers, the key command), and whose values, each line of 8 bytes or more of one that has several, are redacted (`[REDACTED GH_TOKEN]`, in every JSON spelling) from what it writes, standard output and standard error, standard error cleaned of terminal controls first, before the session, the model or the record sees any of it. **A secret stays on the machine whose environment holds it**: in your config a server with `secret_env` must say `"in": "host"`, and runs on this machine whatever the workspace, executor or box; one that would run in a workspace (this directory's included, where bash runs beside it as its user) is refused. To use a secret another machine holds, have that machine offer the server with `dax workspace --servers`. A value not set, or with no line of 8 bytes (too short to redact without breaking the server's own messages), fails the start. Going line by line has a cost: a line of a value that the server also writes for its own reasons, such as `"type": "service_account",` of a JSON key, is replaced there too. And a line is matched as the value has it, so what a server decodes out of one, such as the key inside that JSON, is not found. Your file only (a repository must not name your secrets), not for a `url` (its token is `token_env`'s), and none may be the model's key's variable, a `token_env`, an extension's secret, `DAX_WORKSPACE_TOKEN`, `DAX_TUNNEL_TOKEN`, `DAX_SERVERS_WORKSPACE_TOKEN`, `DAX_SERVERS_TUNNEL_TOKEN`, a `token_env` of `workspace` or `servers_workspace`, or one `pass_env` names. The redaction is a backstop: a value the server encodes otherwise (base64, split across messages) passes |
 | `context_window` | the window, in tokens, a model is served at, by model: `{"qwen3.5:9b": 65536}`, for a server that cannot say or says the wrong one; it sizes the default `--compact` budget (three quarters of it, at most 250000 tokens). A project's file may only lower one, and to no less than 4096 |
 | `bash_max_output`, `mcp_max_output` | the most bytes of a `bash` call's result (default 30000), and of a result of a tool that is not dax's own (an MCP server's, another agent's; default 100000), the model is sent: a longer one is sent as its first and last halves, with how much was left out between them, so the end of a log, where the error is, arrives. The whole is kept with the session, never in the workspace, named in the result by an output id (`out_…`; the session's record maps it to the blob in a `agentkit.output_kept` entry; a session recorded before v0.0.56 keeps reading its `dax.output_kept` entries), and the model reads it with `read_output`. 2048 to 1048576; a project's file may only lower them |
 | `compact` | the size, in estimated tokens, above which a conversation is folded, as `--compact` gives it for one start: kept through a switch of model, 16384 or more, as the instructions and the tools count too, or `0` to turn compaction off; without it the budget is the model's window's (see `--compact` below). Your file only |
@@ -1183,7 +1200,7 @@ names the file and the field.
 | `project_file` | `"on"` or `"off"` (default): whether a session in a local directory reads the project's `workspace.md` files: their checks, run in place and asked about before the first run of each file's content, and their text in the place statement (see [workspace.md](#workspacemd)). Yours only: a project's file may not set it. A box's switch is `project_file` in the box host config, on by default |
 | `ecosystem_checks` | `"all"` (default), `"off"` or a list (`go`, `rust`, `typescript`, `python`): the ecosystems whose checks a session in a local directory derives from its project, in place, never definitive, and asked about before each run (see [Checks](#checks)). A project's file may only turn it off or narrow it |
 | `checks_file` | a JSON file of [checks](#checks) (`checks`, `check_kept_runs`, `check_clip_bytes`) a session whose tools run on this machine offers the model, run in place as you; it must lie outside the project. See [Checks](#checks) |
-| `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, so a start asks you unless a rule allows it. The last of your files that names it replaces the list, and `[]` turns it off |
+| `language_servers` | the ecosystems whose language servers the model's [language tools](#language-servers) may start (`go`, `rust`, ...), or `["all"]`; default none, which offers no language tool. A language server runs the project's code to analyse it, and naming one here is your consent to start it. The last of your files that names it replaces the list, and `[]` turns it off |
 | `executor` | `{"command": "docker exec -i box dax execute --root /work"}`: run the tools, and the MCP servers, in `dax execute` started by that command (see below), or `{"url": "http://127.0.0.1:7777"}` in `dax execute --listen` already serving there; one or the other. `command` is a command line, split as a shell splits words (`'…'`, `"…"`, `\`) with nothing expanded (no `$VAR`, `~` or globs), or an array, `["docker", "exec", "-i", "box", "dax", "execute", "--root", "/my work"]`, used exactly; no shell runs either |
 | `box` | `{"host": "local", "profile": "go", "tighten": {"memory": "2g", "internet": "off"}}`, each optional: run the tools in this project's box, a place on this machine's docker made from the box host config, `~/.config/dax/box-host.json` (see below); `{}` is its default profile. `host` is `local`, the one value (an `ssh://` host is refused: see [A directory over ssh](#a-directory-over-ssh---workspace-ssh)); `profile` names one of the config's; `mcp` which of the profile's MCP units (each an MCP server in a container of its own, with its own internet and secrets, its output redacted of those secrets' values; empty is all); `tighten` (`memory`, `cpus`, `pids`, `internet`, `allow`) only narrows its workspace unit. `host_config` names another box host config. `project`, `remote_dax`, `ssh` and `checkout` are refused. The image, runtime and internet's ceiling are the box host config's. `mode` (`clone`, the default, or `rw`) is how the project is given to the box: `clone` has it work on clones, its work coming back as branches, and [its tools run without asking](docs/sandbox.md#fewer-questions-in-a-box); `rw` has it work on the project's own files. `confine` is gone and refused. `lifetime` (`session`, the default, or `persistent`) is how long the box's place lasts: `session` makes it at the session's start and returns it at its end; `persistent` keeps one place per project running across sessions, until it is returned or abandoned. A project's file may not set a `box` at all. Not with `executor` (its `pass_env` alone may stay) |
 | `box.guard` | gone: `false` is refused and `true` is ignored with one line, so remove the setting. `box.mode` `clone` works on clones. `rw` keeps the hooks and config under `.git` and the hook files in `.husky` out of the box's reach, but a program in the box can change what a hook runs, such as `node_modules/.bin`, and your next git command may run it; `clone` does not have this |
@@ -1192,7 +1209,7 @@ names the file and the field.
 | `workspace.ssh_env` | with an `ssh://` `workspace.url` (or `--workspace ssh://`), names of variables of this machine that the local `ssh` is given, credentials included (a `ProxyCommand`'s, a cloud profile), besides `HOME`, `PATH`, `SSH_AUTH_SOCK`, `USER` and the locale. The model's key and an extension's credential may not be one. Refused without an ssh URL; your config only |
 | `servers_workspaces` | `{"github": {"url": "https://gh.example:7781", "token_env": "GH_WS_TOKEN"}}`: more servers workspaces, by name (a DNS label, not `servers`), each as `servers_workspace` with a `token_env` of its own required (a hub's `hub.token_env`); no token, variable, server name, workspace or hub port shared between any two (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). Your file only |
 | `servers_workspace` | `{"url": "http://127.0.0.1:7781", "token_env": "DAX_SERVERS_WORKSPACE_TOKEN"}`, or `{"hub": {...}}` as `workspace.hub`: a second served workspace, beside wherever the tools act (this directory, `workspace`, an executor or a box), whose offered MCP servers the session connects and nothing else (see [A secret another machine holds](#a-secret-another-machine-holds-servers_workspace)). The same fields as `workspace`, checked the same way, with their own default variables, `DAX_SERVERS_WORKSPACE_TOKEN` and, for a hub, `DAX_SERVERS_TUNNEL_TOKEN` (no other connection's, nor any other credential's). The session refuses one whose grant is more than `servers`: with `read`, `write` or `exec` its servers' secrets are not safe there. Not the session's own workspace, and two hubs need two ports. Your file only |
-| `peers` | remote A2A agents, by the name the model sends to them with `agent_send`: `{"reviewer": {"url": "https://…", "token_env": "REVIEWER_TOKEN"}}`; a message to one asks unless a rule allows `peer(reviewer)`; see [Configured agents](#configured-agents). Your file only; a token's variable may not be in `pass_env` |
+| `remote_agents` | remote A2A agents, by the name the model sends to them with `agent_send`: `{"reviewer": {"url": "https://…", "token_env": "REVIEWER_TOKEN"}}`; a message to one asks unless a rule allows `peer(reviewer)`; see [Configured agents](#configured-agents). Your file only; a token's variable may not be in `pass_env` |
 | `executor.url` | the `http://` or `https://` URL where `dax execute --listen` serves, in place of `command`; no user, password, query or fragment. Nothing authenticates the session to it yet, so keep it on loopback and tunnel to it. It takes no `pass_env` |
 | `executor.pass_env` | variables, credentials included, that only the command starting the executor is given, by name: `SSH_AUTH_SOCK` for ssh's agent, the token a kubectl credential plugin reads. bash and MCP servers never get them, here or in the sandbox; the model's key may not be one. It may be set without `command`, for a `--executor` given each time |
 | `status` | the terminal client's status line: `{"position": "bottom", "style": "powerline", "segments": ["user", "dir", "git", "model", "context", "cost"], "colors": {"git": "cyan", "context": {"50": "yellow", "80": "red"}}}`; see [The status line](#the-status-line). Your file only |
@@ -1208,7 +1225,7 @@ drop the shipped allow rules (their asks and denies stay), and set
 that is stricter than yours. It cannot bring back what you dropped or
 loosen what you set, and its rules rank below yours so they cannot cancel
 one of yours. It may **not** set `provider`, `model`, `subagent_model`, `models`, `subagent_default`, `base_url`, `api_key_env`, `api_key_command`, `api_key_login`, `session_header`, `client_header`, `cache_ttl`, `subagent_cache_ttl`, `instruction_refresh`, `plan_model`, `act_model`, `think`, `show_reasoning`, `co_author`, `effort`, `agents`,
-`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `shadow`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `peers`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
+`instructions_file`, `workspace_name`, `skills_dirs`, `agents_md_global`, `follow_links`, `allowed`, `memory_dir`, `memory`, `shadow`, `pricing_file`, `executor`, `box`, `workspace`, `servers_workspace`, `servers_workspaces`, `remote_agents`, `status`, `colors`, `hooks`, `language_servers`, `language_servers_max` or `checks_file`: dax
 refuses the file with an error naming the field and saying to put it in
 your own config. (Where the model runs, what it is told and remembers, and
 what programs start are decisions that send your code, your files and your
@@ -1309,20 +1326,25 @@ the model gets `definition`, `references`, `hover`, `symbols`, `rename` and
 `diagnostics` over a language server of the project (gopls for Go,
 rust-analyzer for Rust, `typescript-language-server` for TypeScript and
 JavaScript, and pyright for Python, which reads the packages of the project's `.venv`), and `language_server`, which lists, starts, stops
-and rescans the servers. They are tools and nothing more: no diagnostics are
-pushed to the model and nothing is attached to a write's result. `rename`
-returns the edits and applies none; the model applies them with `edit`.
+and rescans the servers. The model gives a symbol's name alone (`Type.Method`),
+and its prompt tells it to ask here before it greps for one. `rename`
+returns the edits and applies none; the model applies them with `edit`. While a
+server runs, the result of an `edit` or a `write` of a file it covers ends with
+the errors that were not there when the server was last looked at, a few lines at most.
 
-A language server runs the project's code to analyse it, so a server that is
-not running is started only after you say so (in a `--box` session in mode
-`clone` it runs in the box and [starts
-unasked](docs/sandbox.md#fewer-questions-in-a-box)): a query on one asks (the
-question names `language_server:start:<ecosystem>:<dir>`), as does
-`language_server` with action `start`, and once it runs every query is allowed.
-`language_server` status, stop and rescan run unasked. To say yes beforehand,
-allow the start in your config: `definition(language_server:start:go:*)`, one
-rule for each tool, or `language_server(language_server:start:*)` for the
-explicit start. A deny rule refuses it. The servers end with the session.
+A language server runs the project's code to analyse it. The first query of a
+project starts its server, and naming the ecosystem in `language_servers` or
+`--language-servers` is your consent to that: a project's own config may not name
+one. To be asked at each start all the same, or to refuse it in some project,
+write a rule for each tool: an `ask` or a `deny` of
+`definition(language_server:start:go:*)`, and of `language_server(...)` for the
+explicit start. The start of a server you did not name, which a workspace
+elsewhere may offer, asks (the question names
+`language_server:start:<ecosystem>:<dir>`), but for a `--box` session in mode
+[`clone`](docs/sandbox.md#fewer-questions-in-a-box). An A2A caller's query starts a
+server you named too, but a caller ends none: its `language_server` stop or rescan
+asks, and its start is refused when as many run as may. The servers end with the
+session.
 
 Where the tools run decides who starts the servers and what turns them on:
 
@@ -1343,11 +1365,7 @@ Where the tools run decides who starts the servers and what turns them on:
   off), and the place's own program runs the servers inside the container, so
   the image needs the server (gopls for Go). That config is the consent for what
   runs there. When both your config and the box's say something, one line at the
-  start says which applies. In a `clone` box a start runs unasked
-  ([Fewer questions in a box](docs/sandbox.md#fewer-questions-in-a-box)). In
-  an `rw` one it still asks you, so you know; to have none asked there,
-  allow it with a rule of yours: `definition(language_server:start:go:*)` and
-  its siblings, or `language_server(language_server:start:*)`.
+  start says which applies.
 
 The extension is named dax-language, and its calls are drawn in the terminal
 client as what they ask (`definition a.go:12:5`) with the first line of the
@@ -1591,9 +1609,9 @@ with dax in it, each launcher, the config, what to
 check and what does not work yet.
 
 Up to v0.0.81, `--box` also ran a box through a "box host". That is
-gone. At the start of a box session dax names any containers it left,
-with the `docker rm` command that removes them, and removes none; see
-[docs/sandbox.md](docs/sandbox.md#what-an-older-daxs-box-host-left).
+gone. dax does not remove what it left;
+[docs/sandbox.md](docs/sandbox.md#what-an-older-daxs-box-host-left) says
+how to find and remove it.
 
 A box over ssh (`box.host: ssh://…`) is gone too. Use `--workspace
 ssh://user@host/path`, which runs the tools on that machine, without a
@@ -1773,14 +1791,16 @@ the project's ecosystem from its marker files (a `go.mod`, a `Cargo.toml`, a
 `package.json`, a `pyproject.toml`), at its root or in a directory below, and offers `go-test` and `go-vet` for a Go
 module (`go-test-<dir>` for a module in a directory, one pair for each module),
 `rust-test` for a Rust project, and `typescript-test` for a Node one with a
-lockfile of npm's or pnpm's (vitest, jest or `node --test`, or its `test` script
-as it is, whose pass is then not definitive). A uv project with pytest in its
-`uv.lock` gets `python-test`: in a box its packages are installed first, offline,
-from this machine's uv cache or a `fetch`; in a session on this machine nothing
-is, so run `uv sync` yourself. No pass of it is definitive yet, since no list of
-the tests that must run is made. A project that is found and gets no check, such as
-a Node one with no lockfile or no test script, or a pip or poetry one, is named in the place statement
-with the reason. The model runs one by name with `check`, `check_status` lists
+lockfile of npm's or pnpm's, or with none (vitest, jest or `node --test`, or its
+`test` script as it is, whose pass is then not definitive; with no lockfile the
+versions are whichever npm's cache holds, so no pass is). A uv project with pytest
+in its `uv.lock` gets `python-test`: in a box its packages are installed first,
+offline, from this machine's uv cache or a `fetch`; in a session on this machine
+nothing is, so run `uv sync` yourself. Each of its test files has to report a
+test, so a pass can be definitive; it is not where pytest's settings choose among
+the tests. A project that is found and gets no check, such as a Node one with a
+lockfile of yarn's or bun's or with no test script, or a pip or poetry one, is
+named in the place statement with the reason. The model runs one by name with `check`, `check_status` lists
 them, and a failed one names the failing tests (`tests` in the result: counts, and
 each failure's package, test and the end of its output). The model names a check
 and never gives a plan; what runs is fixed by the ecosystem or by your config.
@@ -2650,9 +2670,10 @@ decided under its target as well): reading `.env*`, `*.pem`, `*.key`, `id_*`,
 `*.p12`, `*.pfx`, `.npmrc`, `.netrc`, `.pgpass`, `.git-credentials`,
 `credentials*`, `*secret*`, `.aws/**`, `.ssh/**`, `.kube/config` or
 `.docker/config.json` (at the root or in any directory) asks, whether by
-`read`, `grep`, `glob` or `ls` or by `cat`, `head`, `tail`, `wc`, `grep`
-and `git show`, `log`, `diff` or `blame` of the path: the stage is decided
-as a read of it. Name the path to open one, in your own config:
+`read`, `grep`, `glob` or `ls`, by `cat`, `head`, `tail`, `wc`, `grep` and
+`git show`, `log`, `diff` or `blame` of the path, or by `< .env` or
+`source .env`: the line is decided as a read of it. Name the path to open
+one, in your own config:
 `"allow": ["read(.env)"]` (or `Read(config/*.pem)`) allows it for every
 tool, `cat .env` included, and only that. A bare `"allow": ["read"]` does
 not open them: an ask beats an allow. This is a guard on naming a file, not
@@ -2669,13 +2690,26 @@ the key.
 A command outside the subset is still read, with a parser of bash's
 grammar, so a deny or ask rule for `rm` reaches it wherever it stands in the
 line: `git status; rm x`, `echo $(rm x)`, a loop's or a function's body,
-`X=1 rm x`, `$SUDO rm x`, `"rm" x`. It does not reach what another command
-starts (`env rm x`, `command rm x`, `xargs rm`, `bash -c 'rm x'`),
-`/bin/rm x`, `$X x`, a script, or `time rm x` in a line of the subset; a
-deny rule is no wall, so use a box where it must hold. A line of a
-here-document that begins with `rm` is met too, whatever reads it, but not
+`X=1 rm x`, `$SUDO rm x`, `"rm" x`, `/bin/rm x`. It reaches it behind a
+command that starts another, too, when it stands in the line: `env rm x`,
+`sudo rm x`, `timeout 5 rm x`, `xargs rm`, `find . -exec rm {} +`,
+`bash -c 'rm x'`. Such a command needs no allow of its own, so an allow of
+the line as it stands still runs it. The rule does not reach `$X x`, a
+script, a `trap`, or what any other program starts (`parallel`, `ssh h rm x`,
+`python3 -c`); a deny rule is no wall, so use a box where it must hold. A
+line of a here-document that begins with `rm` is met too, whatever reads it, but not
 in `$(cat <<EOF)`, the usual commit message; the rest of what a shell reads
 on its input is not.
+
+A deny or ask rule for `read` reaches a file that a bash line reads in the
+plain ways, wherever they stand: `< file` and `$(< file)`, `source file`,
+the files given to `cat`, `head`, `tail`, `wc` or `grep`, and those git
+names to `diff`, `log`, `show`, `blame` or `grep`, behind `bash -c` or
+`env` and in what `background` starts too. It does not reach a file that a
+variable, a glob or braces (`.{env,x}`) name, what `grep -r`, `find` or
+`xargs` come to, what a script (`bash .env` is one) or any other program
+opens, such as `sed`, `sort` or `cp`, or git output that names no file
+(`git log -p`).
 
 A redirect to a file is decided as a write of the file it opens, and the
 question names the part it is asking about. The target is read as a file tool's path is: normalised from
@@ -2722,7 +2756,7 @@ tools, an allow that names the path (`"allow": ["read(.env)"]`).
 allow anything; the shipped asks and denies stay. `"fallback": "allow"`
 or `"deny"` changes what a call no rule names does.
 
-Path rules (`read(.env)`, `write(docs/**)`, `Read(secrets/**)`) are written relative to the working directory and match the path after cleaning, so `./.env`, `a/../.env` and the absolute path all meet the rule for `.env`, and `docs/../.git/x` is `.git/x`. Links are not followed for matching; the tools' own confinement still refuses one that leaves. `glob`, `grep` and `ls` are matched on the directory they search (default `.`), not on their pattern, and a rule for a directory should name `dir` and `dir/**`. A path rule is not a read ACL for a search that includes the directory from above.
+Path rules (`read(.env)`, `write(docs/**)`, `Read(secrets/**)`) are written relative to the working directory and match the path after cleaning, so `./.env`, `a/../.env` and the absolute path all meet the rule for `.env`, and `docs/../.git/x` is `.git/x`. Links are not followed for matching; the tools' own confinement still refuses one that leaves. `glob`, `grep` and `ls` are matched on the directory they search (default `.`), not on their pattern, and a `grep` pointed at a file, by its path or by an `include` that is one name, meets the rules for `read` as well, and a rule for a directory should name `dir` and `dir/**`. A path rule is not a read ACL for a search that includes the directory from above.
 
 An asked call prints `? allow bash {"command":"..."} (reason) [y/N]`.
 Your answer is recorded in the session as a person's.
@@ -3675,7 +3709,7 @@ dax attach --token-file ~/.dax/serve/01a112e5-....token http://127.0.0.1:41753
 ### Serving other agents: `dax serve --a2a`
 
 `--a2a` serves the session's agent over [A2A](https://a2a-protocol.org)
-as well, so another agent (a dax with this one in its `peers`, or any
+as well, so another agent (a dax with this one in its `remote_agents`, or any
 A2A client) can call it. It is off by default: it lends the agent's
 tools, in this workspace, to whoever holds the A2A token. In this file,
 and in what dax says, a caller from outside is whoever reaches the agent
@@ -3723,9 +3757,11 @@ dax serve --a2a --listen 127.0.0.1:7878
   serve stops it refuses new A2A requests (503) before it ends the
   conversations' runs. A conversation whose run was cut by a kill or a
   crash goes on from what its session recorded, with a call that was
-  running then marked as cut off. The tasks themselves are not kept:
-  after a restart a task's ID is unknown, and the caller goes on with a
-  new message in the same context.
+  running then marked as cut off. The tasks are kept there too: after a
+  restart the caller can read a task, answer one that waits on it, under
+  the rules of that moment, and cancel it. One that was under way when
+  dax stopped is failed, and the caller goes on with a new message in the
+  same context.
 - **The same agent, the same workspace.** A conversation runs under the
   served session's extensions, rules and MCP servers as they are: an
   MCP server added or removed in an attached view is added or removed
@@ -3867,11 +3903,11 @@ dax serve --a2a --listen 127.0.0.1:7878
   the same task; with nobody there to answer it waits, or under `-p`,
   where nobody will come, the call is refused and the task goes on.
 
-To call it from another dax, name it in `peers` of that dax's config,
+To call it from another dax, name it in `remote_agents` of that dax's config,
 with the A2A token in a variable:
 
 ```json
-{ "peers": { "builder": { "url": "http://127.0.0.1:7878", "token_env": "BUILDER_TOKEN" } } }
+{ "remote_agents": { "builder": { "url": "http://127.0.0.1:7878", "token_env": "BUILDER_TOKEN" } } }
 ```
 
 ```sh
@@ -4240,7 +4276,7 @@ out), and `WithExtension` adds the program's after them.
 | `Owns` | names of tools it adds through `Kit` (`skill`, `memory_save`), so its rules may name them |
 | `Agent` | what it gives an agent the session makes, beside its `Tools`: options of that agent's kit, such as dax-memory's store, and which of them the agent has by default, its scopes to read and `memory_search`; a default tool it does not own is refused |
 | `Matchers` | how a rule's specifier reads a call of one of its tools: `deploy(staging)` above. Built over the session's `ToolEnv`, so one that looks at files looks at the session's workspace; `extension.FixedMatchers` wraps ones that read only the arguments |
-| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls, `peer_create` for the `agent_create` that took its place |
+| `Aliases` | names a rule may use for its tools: `Read` for read, grep, glob and ls |
 | `Policy` | the allow, ask and deny rules it ships for its tools |
 | `Lifts` | its tools whose asks a user's allow rule with a specifier lifts: `read(.env)` |
 | `HeldTo` | its tools whose calls are held to another extension's tools' ask and deny rules (never their allows), by what the tool's facts claim names: dax-skills holds `skill` to `read` |

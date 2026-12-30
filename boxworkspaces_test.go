@@ -24,6 +24,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	wscommand "github.com/ChristopherDavenport/workspace-mcp/command"
 	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -164,7 +165,7 @@ func newSpacesRig(t *testing.T, own bool, edit func(*agent.Options)) *spacesRig 
 		t.Fatal(err)
 	}
 	r.b = b
-	r.b.srv = &boxplace.Server{Server: boxOver(t, r.m)}
+	r.b.srv = &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, r.m)}}
 	if own {
 		link, err := r.b.Open(ctx)
 		if err != nil {
@@ -175,8 +176,8 @@ func newSpacesRig(t *testing.T, own bool, edit func(*agent.Options)) *spacesRig 
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close() })
-		lc := link.Bind(ctx, c).(boxPlace).Lifecycle
-		made, _, err := lc.Make(ctx, workspace.ModeClone, false)
+		lc := link.Bind(ctx, c).(*connect.Box)
+		made, err := lc.Make(ctx, connect.BoxMake{Mode: workspace.ModeClone})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,6 +404,44 @@ func TestWhatAsks(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a group", func(t *testing.T) {
+		t.Parallel()
+		r := newSpacesRig(t, false, nil)
+		grouped := [2]string{"workspace_create", `{"name":"w","group":"site"}`}
+		// The person's box host config allows none, so nobody is asked.
+		if out := strings.Join(r.run(t, grouped), "\n"); len(r.asked) != 0 || !strings.Contains(out, `"groups": true`) {
+			t.Fatalf("asked %v: %s", r.asked, out)
+		}
+		r.b.groups = true
+		r.create(t, grouped[1])
+		if len(r.asked) != 1 || !strings.Contains(r.why[0], covers) || !strings.Contains(r.why[0], `the other workspaces of the group "site" reach each other on every port`) {
+			t.Errorf("asked %v: %q", r.asked, r.why)
+		}
+	})
+	// A rule for the making, as one written before there were groups, is none for joining.
+	for name, c := range map[string]struct {
+		allow []string
+		asked int
+	}{
+		"the create allowed":           {[]string{"workspace_create"}, 1},
+		"the create and another group": {[]string{"workspace_create", "workspace_group(other)"}, 1},
+		"the create and the group":     {[]string{"workspace_create", "workspace_group(site)"}, 0},
+	} {
+		t.Run("a group, "+name, func(t *testing.T) {
+			t.Parallel()
+			r := newSpacesRig(t, false, func(o *agent.Options) { o.Policy.User.Allow = c.allow })
+			r.b.groups = true
+			r.create(t, `{"name":"w","group":"site"}`)
+			if len(r.asked) != c.asked || c.asked > 0 && !strings.Contains(r.why[0], `the group "site"`) {
+				t.Errorf("asked %v: %q, want %d", r.asked, r.why, c.asked)
+			}
+			n := len(r.asked)
+			r.create(t, `{"name":"x"}`)
+			if len(r.asked) != n {
+				t.Errorf("one in no group asked, though its making is allowed: %q", r.why)
+			}
+		})
+	}
 	t.Run("a drop", func(t *testing.T) {
 		t.Parallel()
 		// A copy, whose place the fake maker ends when it is abandoned.
@@ -553,7 +592,7 @@ func TestAPeerLosesAClosedWorkspacesTool(t *testing.T) {
 	}
 	r.model.child = [][2]string{bashCall("w", "touch peer-came-back && ls")}
 	r.run(t, send)
-	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "mcp__w__bash call could not be evaluated: no tool of that name is known") {
+	if saw := r.model.childSaw; strings.Contains(saw, "peer-came-back") || !strings.Contains(saw, "mcp__w__bash did not run: its workspace is closed") {
 		t.Errorf("after the close the peer's call answered %q", saw)
 	}
 }
@@ -621,11 +660,11 @@ func TestAPeerWorksInAWorkspace(t *testing.T) {
 		if got := strings.Join(r.run(t, again), "\n"); !strings.Contains(got, why) {
 			t.Errorf("a send %s: %q", when, got)
 		}
-		if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, why) || strings.Contains(got, "in the workspace w") {
+		if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, why) {
 			t.Errorf("peers %s: %q", when, got)
 		}
 	}
-	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, "in the workspace w") {
+	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(got, "; workspace w") {
 		t.Errorf("peers while it is open: %q", got)
 	}
 	r.run(t, [2]string{"workspace_close", `{"name":"w"}`})
@@ -675,7 +714,7 @@ func TestARecordedPeerDoesNotTakeALaterWorkspacesTool(t *testing.T) {
 		}
 	}
 	out := r.run(t, [2]string{"agent_close", `{"name":"q"}`}, create)
-	says(t, "its name", strings.Join(out, "\n"), "Closed the agent q.", "Created the agent q")
+	says(t, "its name", strings.Join(out, "\n"), "Closed the agent q.", "Made the agent q")
 }
 
 // A send that comes while a workspace is being closed, its return under way, is refused,
@@ -697,7 +736,7 @@ func TestASendDuringACloseIsRefused(t *testing.T) {
 	if !strings.Contains(during, "its workspace w has ended or is being closed") {
 		t.Errorf("a send during the return: %q", during)
 	}
-	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "in the workspace w") {
+	if got := strings.Join(r.run(t, [2]string{"agents", `{}`}), "\n"); !strings.Contains(closed, "w is not closed") || !strings.Contains(got, "; workspace w") || strings.Contains(got, "takes no message") {
 		t.Errorf("a close that failed answered %q, and peers then %q", closed, got)
 	}
 }
@@ -748,7 +787,7 @@ func TestOpeningAPlace(t *testing.T) {
 	}
 	// A link connects nothing until its client does, so a name refused first leaves no
 	// session: one opened on a server that then closes is refused only at the connect.
-	lazy := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
+	lazy := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, newPeerFakeMaker(t))}}}
 	link, err := lazy.Open(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -769,8 +808,11 @@ func TestOpeningAPlace(t *testing.T) {
 	if _, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{}, boxconfig.Request{Profile: "nothing"}, 0); err == nil {
 		t.Error("a config that does not resolve offers workspaces")
 	}
+	if b, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{Groups: true}, boxconfig.Request{}, 0); err != nil || !b.groups {
+		t.Errorf("a config that allows groups: %v", err)
+	}
 	got, err := newBoxWorkspaces(ctx, boxconfig.HostConfig{}, boxconfig.Request{}, 0)
-	if most, terms := got.Limits(); err != nil || most != boxconfig.DefaultPeersMax || !strings.HasPrefix(terms, "with no network, and fetch") || !strings.Contains(terms, "look like a secret") {
+	if most, terms, groups := got.Limits(); err != nil || groups || most != boxconfig.DefaultPeersMax || !strings.HasPrefix(terms, "with no network, and fetch") || !strings.Contains(terms, "look like a secret") {
 		t.Errorf("the defaults: %d, %q, %v", most, terms, err)
 	}
 	m := newPeerFakeMaker(t)
@@ -779,7 +821,7 @@ func TestOpeningAPlace(t *testing.T) {
 	opened := 0
 	b = &boxWorkspaces{ctx: ctx, open: func(context.Context) (*boxplace.Server, error) {
 		opened++
-		return &boxplace.Server{Server: boxOver(t, m)}, nil
+		return &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, m)}}, nil
 	}}
 	for range 2 {
 		link, err := b.Open(ctx)
@@ -790,7 +832,7 @@ func TestOpeningAPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := link.Bind(ctx, c).Make(ctx); err != nil {
+		if _, err := link.Bind(ctx, c).Make(ctx, connect.BoxMake{Mode: workspace.ModeClone}); err != nil {
 			t.Fatal(err)
 		}
 		c.Close()
@@ -805,8 +847,8 @@ func TestOpeningAPlace(t *testing.T) {
 func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{Server: boxOver(t, newPeerFakeMaker(t))}}
-	connected := func() *boxplace.Lifecycle {
+	b := &boxWorkspaces{ctx: ctx, srv: &boxplace.Server{BoxServer: &wscommand.BoxServer{Server: boxOver(t, newPeerFakeMaker(t))}}}
+	connected := func() *connect.Box {
 		link, err := b.Open(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -816,24 +858,24 @@ func TestTheBoxesReasonsReachTheCaller(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close() })
-		return link.Bind(ctx, c).(boxPlace).Lifecycle
+		return link.Bind(ctx, c).(*connect.Box)
 	}
 	own, copied := connected(), connected()
-	made, _, err := own.Make(ctx, workspace.ModeClone, false)
+	made, err := own.Make(ctx, connect.BoxMake{Mode: workspace.ModeClone})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := copied.Derive(ctx, made.ID)
+	child, err := copied.Derive(ctx, connect.BoxDerive{From: made.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := copied.Return(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := own.Drop(ctx, child.ID); err != nil {
+	if _, err := own.Drop(ctx, child.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := own.Drop(ctx, child.ID); connect.Reason(err) != wsbox.ReasonGone {
+	if _, err := own.Drop(ctx, child.ID); connect.Reason(err) != wsbox.ReasonGone {
 		t.Errorf("a place dropped twice: reason %q of %v, want %q", connect.Reason(err), err, wsbox.ReasonGone)
 	}
 }

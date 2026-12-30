@@ -3,24 +3,22 @@ package dax
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 	"testing"
 
-	"github.com/ChristopherDavenport/dax/internal/boxconfig"
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
 
 // A box's unit gets none of what the session holds for itself: not the
 // model's key, a catalogue entry's, an MCP server's token_env or
 // secret_env, nor a peer's token, whatever their names look like. This
-// runs the command line down to the box server and reads a unit's secrets
-// under the options it was given, so a variable the command line drops
-// from them fails here.
+// runs the command line down to the box server and looks at the options it
+// was given, so a variable the command line drops from them fails here.
 func TestABoxUnitGetsNoneOfDaxsOwnKeys(t *testing.T) {
 	const servers = `"mcp_servers":{
 			"lin":{"command":"lin-mcp","in":"host","secret_env":["SERVERVAR"]},
 			"u":{"url":"https://mcp.example/","token_env":"BEARERVAR"}},
-		"peers":{"reviewer":{"url":"https://reviewer.example","token_env":"PEERVAR"}}`
+		"remote_agents":{"reviewer":{"url":"https://reviewer.example","token_env":"PEERVAR"}}`
 	for _, tc := range []struct {
 		name  string
 		model string // the config's members that choose the model
@@ -60,29 +58,21 @@ func TestABoxUnitGetsNoneOfDaxsOwnKeys(t *testing.T) {
 			if err := run(context.Background(), sessionArgs([]string{"--config", cfg}), p); !errors.Is(err, stop) || got == nil {
 				t.Fatalf("run = %v, want it to reach the box server", err)
 			}
-			if opts, _, err := boxplace.Plan(t.Context(), *got); err != nil || opts.LooksSecret == nil || !opts.LooksSecret("a/.env") || opts.LooksSecret("a/main.go") {
-				t.Errorf("the place's maker is not told what looks like a secret (%v)", err)
+			if got.LooksSecret == nil || !got.LooksSecret("a/.env") || got.LooksSecret("a/main.go") {
+				t.Error("the place's maker is not told what looks like a secret")
 			}
 
-			read := func(ref string) (string, error) {
-				v, err := boxplace.UnitSecrets(context.Background(), *got, boxconfig.Settings{Unit: "u", Secrets: map[string]string{"T": ref}})
-				return v["T"], err
+			// What a unit reads of them is package boxplace's own tests.
+			if got.Environ != nil {
+				t.Errorf("a unit's secrets are resolved in %q, want this process's environment", got.Environ)
 			}
 			for _, name := range tc.own {
-				if v, err := read("env:" + name); err == nil || !strings.Contains(err.Error(), "which no unit is given") {
-					t.Errorf("a unit's env:%s = %q, %v, want it refused", name, v, err)
-				}
-				if v, err := read(`command:printf '[%s]' "$` + name + `"`); err != nil || v != "[]" {
-					t.Errorf("a unit's command: line reads %s as %q (%v), want nothing", name, v, err)
+				if !slices.Contains(got.Never, name) {
+					t.Errorf("%s is not kept from every unit: %q", name, got.Never)
 				}
 			}
-			for ref, want := range map[string]string{
-				"env:PLAINVAR":                    "value-of-PLAINVAR",
-				`command:printf '%s' "$PLAINVAR"`: "value-of-PLAINVAR",
-			} {
-				if v, err := read(ref); err != nil || v != want {
-					t.Errorf("a unit's %s = %q (%v), want %q", ref, v, err, want)
-				}
+			if slices.Contains(got.Never, "PLAINVAR") {
+				t.Errorf("a variable that is none of dax's is kept from every unit: %q", got.Never)
 			}
 		})
 	}

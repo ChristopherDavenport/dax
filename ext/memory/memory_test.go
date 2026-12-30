@@ -2,6 +2,7 @@ package memory_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -139,9 +140,7 @@ func TestASearchRunsUnaskedAndAChangeAsks(t *testing.T) {
 				names = append(names, tl.Name)
 			}
 			for _, n := range memory.New("").Owns {
-				// memory_read is offered under an index scope
-				// (TestAnIndexScopeOffersMemoryRead).
-				if n != "memory_read" && !slices.Contains(names, n) {
+				if !slices.Contains(names, n) {
 					t.Errorf("tools %v lack %s", names, n)
 				}
 			}
@@ -320,10 +319,10 @@ func TestTheProjectScopeIsTheSessionsWorkspace(t *testing.T) {
 }
 
 // memory.index_scopes renders a scope as an index (agentmemory#55):
-// the block shows the entry's heading and not its content, memory_read
-// is offered, to the main agent and to the sub-agents, and it runs
-// unasked as memory_search does, reading the entry whole.
-func TestAnIndexScopeOffersMemoryRead(t *testing.T) {
+// the block shows the entry's heading and not its content, and memory_read,
+// which the main agent and the sub-agents have, runs unasked as memory_search
+// does, reading the entry whole.
+func TestAnIndexScopeIsReadWithMemoryRead(t *testing.T) {
 	ctx := context.Background()
 	m := &kept{scripted: scripted{calls: [][2]string{{"memory_read", `{"scope":"user","name":"style"}`}}}}
 	o, dir := session(t, m)
@@ -345,13 +344,6 @@ func TestAnIndexScopeOffersMemoryRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	var names []string
-	for _, tl := range s.Tools() {
-		names = append(names, tl.Name)
-	}
-	if !slices.Contains(names, "memory_read") {
-		t.Errorf("tools %v lack memory_read", names)
-	}
 	_, own, err := memory.New(dir, memory.WithIndex("user")).Agent(env)
 	if err != nil {
 		t.Fatal(err)
@@ -386,4 +378,99 @@ func TestAnIndexScopeOffersMemoryRead(t *testing.T) {
 	if !strings.Contains(out, "Use tabs, never spaces") {
 		t.Errorf("memory_read's output %q lacks the entry", out)
 	}
+}
+
+// A save over an entry something else changed since the model was shown it is
+// refused, with words that say what to do; the change stands.
+func TestAStaleSaveIsRefused(t *testing.T) {
+	ctx := context.Background()
+	m := &kept{scripted: scripted{calls: [][2]string{{"memory_save", `{"scope":"user","name":"style","content":"tabs"}`}}}}
+	o, dir := session(t, m)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := filestore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(content string) {
+		if _, err := fs.Put(ctx, agentmemory.Entry{Scope: "user", Name: "style", Content: content}); err != nil {
+			t.Error(err)
+		}
+	}
+	put("spaces")
+	s, err := agent.New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := prompt(ctx, s, "I like tabs", func(*openresponses.FunctionCall, string) bool {
+		put("two spaces") // another session's, while the question waits
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := fs.Get(ctx, "user", "style"); err != nil || e.Content != "two spaces" {
+		t.Errorf("the entry is %+v, %v; want the change kept", e, err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out string
+	for _, it := range m.reqs[len(m.reqs)-1].Input {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			out = o.Output.Text
+		}
+	}
+	if !strings.Contains(out, "user/style is not what you were shown") || !strings.Contains(out, "memory_read") {
+		t.Errorf("the model is told %q", out)
+	}
+}
+
+// The passes an older dax listed in a file of its own are not undone, and the
+// person is told why; an undo names what its own pass left, each time, and what
+// every pass left when there is nothing to undo.
+func TestUndoSaysWhatItLeaves(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	fs, err := filestore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project = "project-x-00000000"
+	undo := func(want ...string) {
+		t.Helper()
+		out, err := memory.Undo(ctx, dir, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("undo says %q, want %q", out, w)
+			}
+		}
+		for _, not := range []string{"older dax", "not put back"} {
+			if strings.Contains(out, not) && !slices.Contains(want, not) {
+				t.Errorf("undo says %q, want no %q", out, not)
+			}
+		}
+	}
+	undo("no memory pass")
+	if err := os.WriteFile(filepath.Join(dir, ".dax-passes.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	undo("no memory pass", "older dax")
+	const pass = "pass/" + project
+	for i, w := range []struct{ batch, name string }{
+		{pass + "/0", "c"},
+		{pass + "/1", "a"}, {pass + "/1", "b"}, {"", "b"},
+		{pass + "/2", "d"}, {pass + "/2", "b"}, {"", "b"},
+		{pass + "/3", "b"}, {"", "b"},
+	} {
+		if _, err := fs.Put(agentmemory.WithBatch(ctx, w.batch), agentmemory.Entry{Scope: "user", Name: w.name, Content: fmt.Sprint("text ", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	undo("undid the latest memory pass: forgot user/d", "not put back", "user/b (written since")
+	undo("undid the latest memory pass: forgot user/a", "not put back", "user/b (written since")
+	undo("undid the latest memory pass: forgot user/c")
+	undo("no memory pass", "not put back", "user/b (written since", "older dax")
 }

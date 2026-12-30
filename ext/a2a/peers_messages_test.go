@@ -220,7 +220,7 @@ func TestACallWithNoTasksIsToldHowToReadTheAnswer(t *testing.T) {
 	sess, _, _ := rolesSession(t, model)
 	begun(t, sess)
 	out := toolOf(t, sess, daxa2a.AgentSendTool, sendAgent("builder", "go")[1])
-	if strings.Contains(out, handedBack) || !strings.Contains(out, "The task has not ended. Read it with agent_read.") {
+	if strings.Contains(out, handedBack) || !strings.Contains(out, "The task has not ended. Read it with agent_read; wait: true has it answer at the end.") {
 		t.Errorf("result = %q", out)
 	}
 	close(release)
@@ -258,7 +258,7 @@ func TestAnEarlierConfiguredPeersRecordOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { again.Close() })
-	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, "builder: created") || !strings.Contains(out, `agent "painter"`) {
+	if out := beginMain(t, again, daxa2a.AgentsTool, `{}`); !strings.Contains(out, `agent "builder"`) || !strings.Contains(out, `agent "painter"`) {
 		t.Errorf("agents = %q", out)
 	}
 	send, ok := again.Kit.LookupTool(daxa2a.AgentSendTool)

@@ -26,12 +26,13 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	wsremote "github.com/ChristopherDavenport/agentworkspace/remote"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	wslanguage "github.com/ChristopherDavenport/workspace-mcp/language"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
 	"github.com/ChristopherDavenport/dax/agent"
@@ -157,8 +158,8 @@ func newServeCmd(p program) *cobra.Command {
 				return err
 			}
 			if cmd.Flags().Changed("a2a-url") {
-				if _, err := checkA2AURL(sv.a2aURL); err != nil {
-					return err
+				if err := fronta2a.CheckURL(sv.a2aURL); err != nil {
+					return fmt.Errorf("--a2a-url: %w", err)
 				}
 			}
 			flags, err := landFlags(cmd.Flags(), shared)
@@ -539,7 +540,7 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		MemoryDir:          settings.MemoryDir,
 		MemoryBackground:   backgroundPass(settings.Memory, m.SubagentName, fr.prompt != "", serving),
 		MemoryIndex:        settings.Memory.IndexScopes,
-		Peers:              settings.Peers,
+		RemoteAgents:       settings.RemoteAgents,
 		Hooks:              hookOpts,
 		LanguageServers:    languageServers,
 		LanguageServersMax: languageMax,
@@ -581,9 +582,8 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 	)
 	var unavailable []agent.Unavailable
 	var (
-		// boxT is the client end of the box server the session's place is,
-		// served in process; nil unless the place runs in one.
-		boxT   mcp.Transport
+		// boxSrv is the box server the session's place is, served in process;
+		// nil unless the place runs in one.
 		boxSrv *boxplace.Server
 		wsLine string
 		// boxProject is the box's project name, the identity its place's
@@ -598,9 +598,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		// deadline.
 		dialed []abandoner
 	)
-	if names := settings.PeerRelations; len(names) > 0 {
-		fmt.Fprintf(os.Stderr, "peers: relation does nothing any more (%s): interrupting a run cancels what that run sent an agent, and closing the session cancels nothing. Remove it from your config\n", strings.Join(names, ", "))
-	}
 	if settings.Box != nil {
 		hc := boxHC
 		if settings.Box.GuardIgnored {
@@ -617,11 +614,6 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 		if err != nil {
 			return fmt.Errorf("--box: %w", err)
 		}
-		ct, st := mcp.NewInMemoryTransports()
-		if _, err := srv.Connect(ctx, st); err != nil {
-			_ = srv.Close()
-			return fmt.Errorf("--box: %w", err)
-		}
 		// Registered before the executor's Close below, so the server
 		// closes after the executor has closed. Its close errors say a
 		// place was left behind or not returned, so they are said.
@@ -630,14 +622,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				fmt.Fprintln(os.Stderr, view.Clean("box: "+err.Error()))
 			}
 		}()
-		boxSrv, boxT, from, boxProject = srv, ct, "--box", project
+		boxSrv, from, boxProject = srv, "--box", project
 	}
 	// A directory over ssh is an executor too: this program's binary there.
 	var overSSH *config.WorkspaceSettings
 	if w := settings.Workspace; w != nil && w.SSH != nil {
 		overSSH, from = w, "--workspace"
 	}
-	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxT != nil || overSSH != nil {
+	if len(settings.Executor) > 0 || settings.ExecutorURL != "" || boxSrv != nil || overSSH != nil {
 		// How the workspace is reached and what dax itself knows of it (entry),
 		// and what the session is to it (client).
 		client := agent.Client{Name: p.name, Version: p.version, MaxReadBytes: settings.MaxReadBytes}
@@ -657,14 +649,14 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				// here (the settings' ecosystem_checks: none when off).
 				EcosystemChecks: settings.EcosystemChecks,
 			})
-		} else if boxT != nil {
+		} else if boxSrv != nil {
 			// The box server is this program's own, so its place statement is
 			// the session's whole (Made). Its lifecycle tools are the harness's,
 			// not the model's: the places set, which a workspace derives from this
 			// place and brings into it with, is asked for here and, like the place
 			// set, hidden from every model. A unit that does not start says why.
 			entry = agent.Workspace{
-				Dial: func(context.Context) (mcp.Transport, error) { return boxT, nil }, Once: true,
+				Dial: boxSrv.Server.Dial, Once: true,
 				Made: true, Ask: boxAskedSets, Hide: boxHiddenSets,
 				ServerFailure: boxSrv.StartFailure,
 			}
@@ -695,11 +687,11 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 				}
 			}()
 		}
-		if boxT != nil {
+		if boxSrv != nil {
 			// The place is made before the session reads the executor's
 			// workspace. Its end is registered after the executor's Close,
 			// so it runs while the executor is still open.
-			lc := boxplace.NewLifecycle(ex)
+			lc := connect.NewBox(ex)
 			made, err := startPlace(ctx, lc, *settings.Box, os.Stderr)
 			if err != nil {
 				return fmt.Errorf("--box: %w", found.Explain(err))
@@ -726,13 +718,13 @@ func runSession(ctx context.Context, p program, s *sessionFlags, flags config.Fl
 			ctx = withPlaceEnd(ctx, pe)
 		}
 		// Read once the place is made: a box lists its sets then.
-		if note := languageNote(len(languageServers) > 0, ex.Serves(wslanguage.ID), boxT != nil); note != "" {
+		if note := languageNote(len(languageServers) > 0, ex.Serves(wslanguage.ID), boxSrv != nil); note != "" {
 			fmt.Fprintln(os.Stderr, note)
 		}
 		// What the session was set up to use and the server does not serve is told
 		// to the model too, in the statement.
 		var resolved *boxconfig.Resolved
-		if boxT != nil {
+		if boxSrv != nil {
 			if r, err := boxHC.Resolve(settings.Box.Request); err == nil {
 				resolved = &r
 			}
@@ -1330,7 +1322,7 @@ func loadUser(userPath string) (config.Layer, error) {
 }
 
 // bareLeftOut is what --bare leaves out of the user's own sources: the
-// config (and with it its MCP servers, peers and rules), ~/.dax/AGENTS.md,
+// config (and with it its MCP servers, remote agents and rules), ~/.dax/AGENTS.md,
 // agents_md_global, skills and memory, less those a flag given beside
 // it brings back, each its one source: --config, --agents-md,
 // --agents-md-global, --skills, --memory. The repository's own AGENTS.md

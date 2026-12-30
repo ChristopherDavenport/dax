@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses/echo"
 	wsbox "github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 	"github.com/ChristopherDavenport/workspace-mcp/offer"
 	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -72,7 +74,7 @@ func (f *fakePlaces) Abandon(context.Context, string) (workspace.Returned, error
 	return workspace.Returned{}, nil
 }
 
-// The command a box's place is run by, boxplace.OfferArgs, is one dax
+// The command a box's place is run by, workspace-mcp's box server's, is one dax
 // takes, and what it serves is what the box relays: a make checks every
 // tool's definition, the read tool's limit among them, so a session's
 // max_read_bytes over the default makes a place too.
@@ -108,7 +110,11 @@ func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
 				ExecArgv: func(_ context.Context, _ string, argv []string) ([]string, error) { return argv, nil },
 				Request:  workspace.MakeRequest{Location: dir},
 				Offer: func(made workspace.Made) []string {
-					return boxplace.OfferArgs(made, "app", maxRead)
+					argv := []string{boxplace.OfferPath, boxplace.Word, "serve", "--dir", made.Descriptor.Root, "--processes", "--observe"}
+					if maxRead > 0 {
+						argv = append(argv, "--max-read", strconv.FormatInt(maxRead, 10))
+					}
+					return argv
 				},
 				Sets:         sets,
 				MaxReadBytes: maxRead,
@@ -132,7 +138,7 @@ func TestThePlacesOfferingIsDaxWorkspaceMCPServe(t *testing.T) {
 			}
 			defer ex.Close()
 			var out strings.Builder
-			if _, err := startPlace(ctx, boxplace.NewLifecycle(ex), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out); err != nil {
+			if _, err := startPlace(ctx, connect.NewBox(ex), config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out); err != nil {
 				t.Fatalf("startPlace: %v\nthe offering said: %s", err, stderr.String())
 			}
 			if b, err := fs.ReadFile(ex.Workspace().FS(), "hello.txt"); err != nil || string(b) != "from the place" {
@@ -208,7 +214,7 @@ func TestTheSessionGoesByThePlacesIdentity(t *testing.T) {
 		t.Errorf("before the place is made the workspace is %+v, want the box's own", got)
 	}
 
-	lc := boxplace.NewLifecycle(ex)
+	lc := connect.NewBox(ex)
 	var out strings.Builder
 	placed, err := startPlace(ctx, lc, config.BoxSettings{Mode: config.BoxModeClone, Lifetime: config.BoxLifetimeSession}, &out)
 	if err != nil {

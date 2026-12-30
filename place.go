@@ -155,7 +155,7 @@ func boxPlaceRef(dir string) string {
 // says. Its offering is dax workspace-mcp serve in the place, serving the
 // sets execute serves at the read limit maxRead; its progress goes to w. The server is
 // connected by the caller, which makes and returns the place through
-// boxplace.Lifecycle. It returns the project's name beside the server, which
+// connect.Box. It returns the project's name beside the server, which
 // is the identity the session goes by once the place is made (Adopt). found
 // is told of a persistent place of another dax's that a make takes. A unit's
 // secrets are resolved without this machine's credentials but those passEnv
@@ -196,7 +196,6 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 		Location:    projectDir,
 		Workdir:     workdir,
 		Dax:         self,
-		Project:     name,
 		LooksSecret: coding.LooksSecret,
 		Say:         func(line string) { fmt.Fprintln(w, view.Clean(line)) },
 		Found:       found,
@@ -213,18 +212,15 @@ func (p program) openBox(ctx context.Context, s config.BoxSettings, dir string, 
 	return srv, name, nil
 }
 
-// placeDescriptor is the descriptor of the made place, the one
-// boxplace.OfferArgs passes the offering for it (its kind, ref, instance, root and host), so the
-// session's identity is the one the offering it replaces served. The project
-// beside it is the ref the session goes by (Executor.Adopt), as it was
-// with --project.
+// placeDescriptor is the descriptor of the made place: its kind, ref, instance, root
+// and host. The project beside it is the ref the session goes by (Executor.Adopt).
 func placeDescriptor(made workspace.Made) workspace.Descriptor {
 	return made.Descriptor
 }
 
 // sweepPlaces sweeps the places left behind through lc and says each step. A sweep
 // that fails is said.
-func sweepPlaces(ctx context.Context, lc *boxplace.Lifecycle, say func(string)) {
+func sweepPlaces(ctx context.Context, lc *connect.Box, say func(string)) {
 	swept, err := lc.Sweep(ctx)
 	for _, sw := range swept {
 		line := fmt.Sprintf("place %s: %s", sw.ID, sw.Action)
@@ -233,7 +229,7 @@ func sweepPlaces(ctx context.Context, lc *boxplace.Lifecycle, say func(string)) 
 		}
 		say(line)
 		if sw.Returned != nil {
-			say(placeIndent(boxplace.Summary(*sw.Returned)))
+			say(placeIndent((connect.BoxReturned{Returned: *sw.Returned}).Summary()))
 		}
 	}
 	if err != nil {
@@ -244,14 +240,15 @@ func sweepPlaces(ctx context.Context, lc *boxplace.Lifecycle, say func(string)) 
 // startPlace sweeps the places left behind through lc, then makes the
 // session's place as the box config s says, and says each step to w. A sweep
 // that fails is said and does not stop the make. It returns the made place.
-func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
+func startPlace(ctx context.Context, lc *connect.Box, s config.BoxSettings, w io.Writer) (workspace.Made, error) {
 	say := func(line string) { fmt.Fprintln(w, view.Clean(line)) }
 	sweepPlaces(ctx, lc, say)
-	made, found, err := lc.Make(ctx, workspace.MakeMode(s.Mode), s.Lifetime == config.BoxLifetimePersistent)
+	got, err := lc.Make(ctx, connect.BoxMake{Mode: workspace.MakeMode(s.Mode), Persistent: s.Lifetime == config.BoxLifetimePersistent})
 	if err != nil {
 		return workspace.Made{}, fmt.Errorf("make place: %w", err)
 	}
-	if found {
+	made := got.Made
+	if got.Found {
 		say(fmt.Sprintf("place %s found running (persistent); it keeps the image, mode, network and ecosystems it was made with; /return or /abandon it to take a changed config", made.ID))
 	} else {
 		network := ""
@@ -274,13 +271,13 @@ func startPlace(ctx context.Context, lc *boxplace.Lifecycle, s config.BoxSetting
 }
 
 // endPlace ends a box session's place once the session has ended, through
-// lc, the box's lifecycle client over the connected executor: returned, or
+// lc, the box's client over the connected executor: returned, or
 // abandoned when /abandon asked. Before the call, w is told that the place is
 // being returned or abandoned and how long it may take; afterwards, what the
 // end brought back is said to w.
 // A persistent place no command ended is left running, and said so. lc's
 // return and abandon are bounded and not cut by ctx's cancellation.
-func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEnd, persistent bool, w io.Writer) {
+func endPlace(ctx context.Context, lc *connect.Box, id string, e *placeEnd, persistent bool, w io.Writer) {
 	how := e.get()
 	if how == "" && persistent {
 		fmt.Fprintf(w, "place %s left running (persistent): /return or /abandon in a session over this project ends it\n", id)
@@ -290,16 +287,16 @@ func endPlace(ctx context.Context, lc *boxplace.Lifecycle, id string, e *placeEn
 	if how == "abandon" {
 		verb, doing, end = "abandoned", "abandoning", lc.Abandon
 	}
-	// The end waits on the box's maker, up to ReturnTimeout; say so before the
+	// The end waits on the box's maker, up to BoxEndTimeout; say so before the
 	// wait, so the person does not take the pause for a hang.
-	fmt.Fprintf(w, "%s place %s (gives up after %v; Ctrl-C leaves it for the next session's sweep)\n", doing, id, boxplace.ReturnTimeout)
+	fmt.Fprintf(w, "%s place %s (gives up after %v; Ctrl-C leaves it for the next session's sweep)\n", doing, id, connect.BoxEndTimeout)
 	r, err := end(ctx)
 	if err != nil {
 		fmt.Fprintf(w, "place %s: %s\n", id, view.Clean(err.Error()))
-		fmt.Fprintln(w, placeIndent(view.Clean(boxplace.Summary(r))))
+		fmt.Fprintln(w, placeIndent(view.Clean(r.Summary())))
 		return
 	}
-	fmt.Fprintf(w, "place %s %s:\n%s\n", id, verb, placeIndent(view.Clean(boxplace.Summary(r))))
+	fmt.Fprintf(w, "place %s %s:\n%s\n", id, verb, placeIndent(view.Clean(r.Summary())))
 }
 
 // placeIndent puts two spaces before each line of s.

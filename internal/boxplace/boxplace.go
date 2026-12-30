@@ -1,32 +1,24 @@
 // Package boxplace is a box session's place through agentworkspace's checkout
-// maker, as workspace-mcp's box server (NewServer) makes it in process: Plan
-// turns the box host's config and a session's request into the maker's options
-// and the place's request, prepare checks the place can be made over the
-// project, NewServer runs the profile's MCP units beside the place, and
-// Lifecycle is the harness's client of the box's sweep, make, return and
-// abandon tools.
+// maker, as workspace-mcp's box server makes it in process: NewServer maps
+// the box host's config and a session's request to the box server's own config
+// (command.BoxServerOptions), with the profile's MCP units beside the place, and
+// checks the place can be made over the project. The harness's client of the box
+// is connect.Box.
 package boxplace
 
 import (
-	"context"
+	"cmp"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 
-	"github.com/ChristopherDavenport/agentecosystem"
 	agentworkspace "github.com/ChristopherDavenport/agentworkspace"
-	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/agentworkspace/container"
-	"github.com/ChristopherDavenport/agentworkspace/ecosystem"
 	"github.com/ChristopherDavenport/dax/internal/boxconfig"
-	"github.com/ChristopherDavenport/workspace-mcp/place"
+	"github.com/ChristopherDavenport/workspace-mcp/command"
 )
 
-// OfferPath is the offering binary's path in a place: the maker mounts
-// Options.Dax there (checkout's offeringPath, unexported).
+// OfferPath is the offering binary's path in a place, where the maker mounts
+// Options.Dax.
 const OfferPath = "/usr/local/bin/workspace-offer"
 
 // Word is the word of dax's command line that reaches workspace-mcp's
@@ -52,8 +44,9 @@ type Options struct {
 	// PassEnv names, and without Never's whatever names them (the model's key's
 	// variable among them), which no env: reference and no command: line reads.
 	Environ, PassEnv, Never []string
-	// LockDir holds the units' containers' locks; empty is
-	// container.DefaultLockDir.
+	// LockDir holds the locks of the units' containers and of the maker's
+	// places; empty is each one's default. dax's command line leaves it empty,
+	// as it must: a dax of before shares those locks with this one only there.
 	LockDir string
 	// StateDir is where the place maker keeps its places
 	// (checkout.DockerOptions.StateDir); empty is the maker's default.
@@ -61,78 +54,48 @@ type Options struct {
 	// LooksSecret says which ignored files a clone place leaves out
 	// (checkout.DockerOptions.LooksSecret); nil leaves out none.
 	LooksSecret func(path string) bool
-	// Project is the session's project name, passed to the offering's
-	// --project; "" omits it.
-	Project string
 	// Say is told each progress line: what the sweep did, the place made or
 	// found, and its notes. nil says nothing.
 	Say func(string)
-	// Run runs a command line on this machine and answers what it wrote,
-	// for asking a found persistent place's offering what it can run. nil
-	// runs it.
-	Run func(ctx context.Context, argv []string) ([]byte, error)
 	// Found, when set, is told of a found persistent place whose program is
 	// another version, for the error of a make that then fails.
 	Found *FoundPlace
 }
 
-// Plan resolves o into the maker's options and the place's request. It
-// refuses what a place cannot be: an MCP unit that mounts files, and a
-// workspace unit with secrets, a command or a state directory. The other MCP
-// units run beside the place (NewServer). The error names the unit, the
-// field and what to do instead.
-func Plan(ctx context.Context, o Options) (checkout.DockerOptions, agentworkspace.MakeRequest, error) {
-	if !filepath.IsAbs(o.Location) || filepath.Clean(o.Location) != o.Location {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: location %q is not an absolute, clean path", o.Location)
-	}
-	if !filepath.IsAbs(o.Dax) {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: dax binary %q is not an absolute path", o.Dax)
+// serverOptions are what the box server of o and s is made from, but for the units,
+// with the profile resolved. It refuses what a place cannot be: an MCP unit that mounts
+// files, and a workspace unit with secrets, a command or a state directory. The error
+// names the unit, the field and what to do instead.
+func serverOptions(o Options, s ServerSettings) (command.BoxServerOptions, boxconfig.Resolved, error) {
+	fail := func(err error) (command.BoxServerOptions, boxconfig.Resolved, error) {
+		return command.BoxServerOptions{}, boxconfig.Resolved{}, err
 	}
 	r, err := o.Host.Resolve(o.Request)
 	if err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
+		return fail(fmt.Errorf("box: %w", err))
 	}
-	if _, err := EcosystemChecks(r); err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	derived, err := EcosystemChecks(r)
+	if err != nil {
+		return fail(err)
 	}
-	if _, err := LanguageServers(r); err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+	languages, err := LanguageServers(r)
+	if err != nil {
+		return fail(err)
 	}
 	if err := refuseMounts(r.Profile, r.Units); err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+		return fail(err)
 	}
 	w := r.Workspace
 	if err := checkWorkspace(r.Profile, w); err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+		return fail(err)
 	}
-	sidecar := &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}}
-	nw, networks, placeProxy, err := egressNetwork(w, sidecar)
+	limits, err := makeLimits(w.CPUs, w.Memory, w.Pids)
 	if err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
+		return fail(fmt.Errorf("box: the workspace unit's limits: %w", err))
 	}
-	reqLimits, err := makeLimits(w.CPUs, w.Memory, w.Pids)
+	ceilings, err := makeLimits(o.Host.Limits.CPUs, o.Host.Limits.Memory, o.Host.Limits.Pids)
 	if err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: the workspace unit's limits: %w", err)
-	}
-	maxLimits, err := makeLimits(o.Host.Limits.CPUs, o.Host.Limits.Memory, o.Host.Limits.Pids)
-	if err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: the host's limits: %w", err)
-	}
-	rt := agentworkspace.Runtime(w.Runtime)
-	if rt == "" {
-		rt = agentworkspace.Runtime(o.Host.Runtime)
-	}
-	all, found, err := ecosystems(ctx, o.Location)
-	if err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, err
-	}
-	var names, by []string
-	for _, e := range found {
-		names = append(names, e.Name)
-		by = append(by, e.Name+" ("+e.Detected+")")
-	}
-	if len(by) > 0 {
-		sayOf(o)("box: ecosystems: " + strings.Join(by, ", "))
+		return fail(fmt.Errorf("box: the host's limits: %w", err))
 	}
 	// The session's directory is the project's own: "." is no directory below the
 	// location, and the box derives checks only for a place that starts at it.
@@ -140,41 +103,46 @@ func Plan(ctx context.Context, o Options) (checkout.DockerOptions, agentworkspac
 	if workdir == "." {
 		workdir = ""
 	}
-	req := agentworkspace.MakeRequest{
-		Location:   o.Location,
-		Workdir:    workdir,
-		Mode:       o.Mode,
-		Image:      w.Image,
-		Runtime:    rt,
-		Limits:     reqLimits,
-		Ecosystems: names,
-		Network:    nw,
-		Persistent: o.Persistent,
+	c := command.BoxConfig{
+		Image:    w.Image,
+		Runtime:  cmp.Or(w.Runtime, o.Host.Runtime),
+		StateDir: placeStateDir(o),
+		LockDir:  o.LockDir,
+		Checks:   boxChecks(r.Checks),
+		// One list for the machine, which no profile and no session's request has.
+		FetchAllow: o.Host.FetchAllow,
+		// None is off here, and nil is every ecosystem there.
+		EcosystemChecks:    append(command.EcosystemChecks{}, derived...),
+		ProjectFile:        r.ProjectFile,
+		PeersMax:           r.PeersMax,
+		LanguageServers:    languages,
+		LanguageServersMax: r.LanguageServersMax,
+		CheckKeptRuns:      o.Host.CheckKeptRuns,
+		CheckClipBytes:     o.Host.CheckClipBytes,
+		Services:           serviceConfig(r.Services),
 	}
-	if err := req.Check(); err != nil {
-		return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
-	}
-	opts := checkout.DockerOptions{
-		MaxPlaces:  maxPlaces,
-		Networks:   networks,
-		PlaceProxy: placeProxy,
-		FetchProxy: sidecar,
-		Ecosystems: all,
-		MaxLimits:  maxLimits,
-		Offering:   o.Dax,
-		Docker:     o.Docker,
-		StateDir:   o.StateDir,
-		// How many runs' output a place keeps, which check_output reads.
-		MaxKeptRuns: o.Host.CheckKeptRuns,
+	c.Limits.CPUs, c.Limits.MemoryBytes, c.Limits.PIDs = limits.CPUs, limits.MemoryBytes, limits.PIDs
+	c.Allow.RW, c.Allow.Persistent, c.Allow.Groups = o.Mode == agentworkspace.ModeRW, o.Persistent, o.Host.Groups
+	c.Network.Internet, c.Network.Allow = w.Rules.Internet, w.Rules.Allow
+	return command.BoxServerOptions{
+		Config:      c,
+		Dir:         o.Location,
+		Workdir:     workdir,
+		MaxRead:     s.MaxReadBytes,
+		MaxLimits:   ceilings,
+		MaxPlaces:   maxPlaces,
 		LooksSecret: o.LooksSecret,
-	}
-	if sc := serviceConfig(r.Services); sc != nil {
-		if err := sc.Check(); err != nil {
-			return checkout.DockerOptions{}, agentworkspace.MakeRequest{}, fmt.Errorf("box: profile %q: %w", r.Profile, err)
-		}
-		opts.Services = sc.Options()
-	}
-	return opts, req, nil
+		Self:        o.Dax,
+		Found: func(made agentworkspace.Made, out string, err error) error {
+			return checkOffering(o, s, made, out, err)
+		},
+		Say: func(line string) { sayOf(o)("box: " + line) },
+		Warn: func(line string) {
+			if s.Warn != nil {
+				s.Warn("box: " + line)
+			}
+		},
+	}, r, nil
 }
 
 // maxPlaces is the most places the maker's state directory holds at once: every
@@ -221,43 +189,6 @@ func checkWorkspace(profile string, w boxconfig.Settings) error {
 	return nil
 }
 
-// egressNetwork is the place's network for w's internet, the networks the
-// maker lists for it, and the egress sidecar an allow network goes through.
-// Off, and no internet named, is a network with no route out and no sidecar.
-func egressNetwork(w boxconfig.Settings, sidecar *container.ProxySidecar) (*agentworkspace.PlaceNetwork, []string, *container.ProxySidecar, error) {
-	none := string(container.NetworkNone)
-	allow := string(container.NetworkAllow)
-	switch w.Rules.Internet {
-	case "", boxconfig.InternetOff:
-		return &agentworkspace.PlaceNetwork{Mode: none}, []string{none}, nil, nil
-	case boxconfig.InternetAllow:
-		return &agentworkspace.PlaceNetwork{Mode: allow, Hosts: slices.Clone(w.Rules.Allow)}, []string{none, allow}, sidecar, nil
-	case boxconfig.InternetOn:
-		return &agentworkspace.PlaceNetwork{Mode: allow, Hosts: []string{"*"}}, []string{none, allow}, sidecar, nil
-	}
-	return nil, nil, nil, fmt.Errorf("box: the workspace unit's internet %q: want off, on or allow", w.Rules.Internet)
-}
-
-// ecosystems are the maker's ecosystems, the shipped ones, and those of the
-// project under location, at its root or below it, each with its marker files.
-func ecosystems(ctx context.Context, location string) ([]ecosystem.Ecosystem, []agentworkspace.Ecosystem, error) {
-	all, err := agentecosystem.Defaults()
-	if err != nil {
-		return nil, nil, fmt.Errorf("box: ecosystems: %w", err)
-	}
-	root, err := os.OpenRoot(location)
-	if err != nil {
-		return nil, nil, fmt.Errorf("box: location %q: %w", location, err)
-	}
-	defer root.Close()
-	// An ended ctx finds none, which must not pass for a location with none.
-	found := place.Declared(ctx, root, all)
-	if err := ctx.Err(); err != nil {
-		return nil, nil, fmt.Errorf("box: ecosystems: %w", err)
-	}
-	return all, found, nil
-}
-
 // makeLimits is the maker's limits for a CPU count, a docker memory size and a
 // process count. A zero or empty field is not set.
 func makeLimits(cpus float64, memory string, pids int64) (agentworkspace.MakeLimits, error) {
@@ -281,40 +212,6 @@ func parseMemory(s string) (int64, error) {
 	return n, nil
 }
 
-// prepare is what a session's place is made or found over, before any place is
-// swept, found or made: o planned, the workspace unit's image made ready (its
-// progress said through say), the location checked against the home directory
-// and the mounts, and the place maker over it. NewServer runs it.
-func prepare(ctx context.Context, o Options, say func(string)) (*checkout.DockerMaker, agentworkspace.MakeRequest, error) {
-	opts, req, err := Plan(ctx, o)
-	if err != nil {
-		return nil, agentworkspace.MakeRequest{}, err
-	}
-	images := imagesOf(o, say)
-	r, err := o.Host.Resolve(o.Request)
-	if err != nil {
-		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
-	}
-	if err := images.PrepareImage(ctx, r.Workspace.Image, r.Workspace.Build); err != nil {
-		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: %w", err)
-	}
-	if h, err := filepath.EvalSymlinks(home); err == nil {
-		home = h
-	}
-	if err := CheckMounts(o.Location, o.Dax, home); err != nil {
-		return nil, agentworkspace.MakeRequest{}, err
-	}
-	m, err := checkout.NewDocker(opts)
-	if err != nil {
-		return nil, agentworkspace.MakeRequest{}, fmt.Errorf("box: place maker: %w", err)
-	}
-	return m, req, nil
-}
-
 // imagesOf is what makes o's images ready, with say told of a
 // pull or a build when it names no other.
 func imagesOf(o Options, say func(string)) *Images {
@@ -334,80 +231,4 @@ func sayOf(o Options) func(string) {
 		return func(string) {}
 	}
 	return o.Say
-}
-
-// OfferArgs is the command the box server runs the place's offering by:
-// dax's workspace-mcp serve over the made place's directory, with its
-// descriptor, --host only for a descriptor with a host, --project only for
-// a project name, and --observe. There is no --place-json: the box serves
-// the made part of the statement itself. maxRead is the session's read
-// limit, which is the offering's ceiling (--max-read) so that a session
-// that asks for more than the default gets it; zero omits it.
-func OfferArgs(made agentworkspace.Made, project string, maxRead int64) []string {
-	d := made.Descriptor
-	args := []string{OfferPath, Word, "serve", "--dir=" + d.Root, "--processes", "--kind=" + d.Kind, "--ref=" + d.Ref, "--instance=" + d.Instance}
-	if d.Host != "" {
-		args = append(args, "--host="+d.Host)
-	}
-	if project != "" {
-		args = append(args, "--project="+project)
-	}
-	args = append(args, "--observe")
-	if maxRead > 0 {
-		args = append(args, "--max-read="+strconv.FormatInt(maxRead, 10))
-	}
-	return args
-}
-
-// Summary is what a return or abandon carried back, a few plain lines: each
-// repository's landing or failure, the discards, the lost worktrees, the
-// review items and the notes. "nothing to return" when there is none.
-func Summary(r agentworkspace.Returned) string {
-	var lines []string
-	for _, rp := range r.Repos {
-		var line string
-		if rp.Err == "" {
-			head := rp.Head
-			if len(head) > 12 {
-				head = head[:12]
-			}
-			switch {
-			case rp.Held:
-				line = fmt.Sprintf("%s: held at %s", rp.Path, head)
-			case rp.Branch == "":
-				// Nothing landed: the repository's work is where it began.
-				line = fmt.Sprintf("%s: no new work (at %s)", rp.Path, head)
-			case rp.Commits == 1:
-				line = fmt.Sprintf("%s: landed on %s at %s (1 commit)", rp.Path, rp.Branch, head)
-			default:
-				line = fmt.Sprintf("%s: landed on %s at %s (%d commits)", rp.Path, rp.Branch, head, rp.Commits)
-			}
-		} else {
-			line = fmt.Sprintf("%s: not landed: %s", rp.Path, rp.Err)
-			if rp.Retryable {
-				line += " (retryable)"
-			}
-		}
-		if rp.Bundle != "" {
-			line += " bundle kept at " + rp.Bundle
-		}
-		if rp.Clone != "" {
-			line += " clone kept at " + rp.Clone
-		}
-		lines = append(lines, line)
-	}
-	if r.Discards.Total > 0 {
-		lines = append(lines, fmt.Sprintf("discarded %d files outside the repositories (%d bytes)", r.Discards.Total, r.Discards.Bytes))
-	}
-	if len(r.LostWorktrees) > 0 {
-		lines = append(lines, "lost worktrees: "+strings.Join(r.LostWorktrees, ", "))
-	}
-	for _, item := range r.Review {
-		lines = append(lines, fmt.Sprintf("review: %s: %s", item.Path, item.Reason))
-	}
-	lines = append(lines, r.Notes...)
-	if len(lines) == 0 {
-		return "nothing to return"
-	}
-	return strings.Join(lines, "\n")
 }

@@ -303,6 +303,9 @@ func reopened(t *testing.T, s *agent.Session, o agent.Options, model openrespons
 	}
 	next, _ := rolesOptions(model, o.Store, o.Dir, o.UserDir)
 	next.MaxSubagentDepth, next.Policy = o.MaxSubagentDepth, o.Policy
+	if o.Log != nil {
+		next.Log = o.Log
+	}
 	again, err := agent.Resume(t.Context(), next, id)
 	if err != nil {
 		t.Fatal(err)

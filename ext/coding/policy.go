@@ -1,7 +1,8 @@
 package coding
 
-// This file is dax-coding's policy: the rules it ships, the matchers
-// that read its tools' calls, and the aliases rules may use for them.
+// This file is dax-coding's policy: the rules it ships and the aliases
+// rules may use for its tools. How a rule's specifier is matched against
+// a call is workspace-mcp's to say (its package rules).
 //
 // What it ships: the read-only tools run, and so do a few commands that
 // only look (git status, git log, cat, ...); every other call of its
@@ -221,30 +222,6 @@ func grantRule(env extension.ToolEnv) func(ctx context.Context, name string, arg
 // lifts: the ones that read.
 var lifts = []string{"read", "grep", "glob", "ls"}
 
-// matchers are how a rule's specifier matches the tools' calls: bash's
-// by its command, the file tools' by their path. They match only; what
-// a call is matched as, its subjects (bash's stages, a path normalised
-// against the workspace and what its links lead to), comes from the
-// tool's own facts claim (tool.BashSubjects, tool.PathSubjects), which
-// the session reads. Rules for a path are written relative to the
-// workspace: write(docs/**), read(.env).
-func matchers() map[string]agentpolicy.ToolMatcher {
-	path := agentpolicy.ToolMatcher{Match: pathMatcher}
-	return map[string]agentpolicy.ToolMatcher{
-		"bash": {Match: agentpolicy.GlobMatcher("command")},
-		// The background tool by its action; a start's claim is bash's.
-		"background": {Match: agentpolicy.GlobMatcher("action")},
-		"read":       path,
-		"write":      path,
-		"edit":       path,
-		// A search is matched on where it looks, not on its pattern: its
-		// facts name the directory, "." when it names none.
-		"glob": path,
-		"grep": path,
-		"ls":   path,
-	}
-}
-
 // aliases let rules, and a skill's allowed-tools, name the tools as the
 // reference does: Bash, Read, Edit.
 var aliases = map[string][]string{
@@ -252,27 +229,4 @@ var aliases = map[string][]string{
 	"Read":  {"read", "grep", "glob", "ls"},
 	"Write": {"write"},
 	"Edit":  {"edit", "write"},
-}
-
-var pathGlob = agentpolicy.GlobMatcher("path")
-
-// pathMatcher is the glob matcher over a call's path, with one
-// addition: a specifier that starts with ci: is matched without regard
-// to case, the way the built-in secret-path asks are.
-func pathMatcher(spec string, args json.RawMessage) bool {
-	rest, ci := strings.CutPrefix(spec, "ci:")
-	if !ci {
-		return pathGlob(spec, args)
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(args, &m); err != nil {
-		return false
-	}
-	var path string
-	if err := json.Unmarshal(m["path"], &path); err != nil {
-		return false
-	}
-	m["path"], _ = json.Marshal(strings.ToLower(path))
-	lower, _ := json.Marshal(m)
-	return pathGlob(strings.ToLower(rest), lower)
 }

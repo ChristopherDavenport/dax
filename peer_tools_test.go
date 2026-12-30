@@ -20,8 +20,6 @@ import (
 // What a created peer may be given of the names dax's extensions own: the
 // tools they add through the kit, and the names their rules use. A name
 // dax newly owns is refused to a peer until it is added here on purpose.
-// (task_model is no tool: it is listed so that naming it reads as naming
-// any other name that is not one.)
 func TestWhatACreatedPeerMayBeGiven(t *testing.T) {
 	t.Parallel()
 	var p program
@@ -57,7 +55,7 @@ func TestWhatACreatedPeerMayBeGiven(t *testing.T) {
 	slices.Sort(given)
 	want := []string{
 		"agent_cancel", "agent_close", "agent_create", "agent_read", "agent_send", "agents", "conversation_search", "memory_forget", "memory_insert", "memory_patch", "memory_read", "memory_save", "memory_search",
-		"read_output", "skill", "task_model",
+		"read_output", "skill",
 	}
 	if !slices.Equal(given, want) {
 		t.Errorf("a peer may be given %q, want %q", given, want)

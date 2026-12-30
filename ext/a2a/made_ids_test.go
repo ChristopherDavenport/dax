@@ -232,7 +232,7 @@ func TestAnIDThatIsNotTheLoopsIsRefused(t *testing.T) {
 	// Another loop with an agent of the same name.
 	beginMain(t, s, daxa2a.CreateTool, makes("ay", "A", `,"tools":["read","agent_create","agent_send"]`))
 	_, ay := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.CreateTool+" "+makes("scout", "S", `,"tools":["read"]`), ""))
-	if !strings.Contains(ay, "Created the agent scout") {
+	if !strings.Contains(ay, "Made the agent scout") {
 		t.Fatalf("the other loop made no scout: %q", ay)
 	}
 	_, nested := tellMain(t, s, daxa2a.AgentSendTool, agentCall("ay", daxa2a.AgentSendTool+" "+agentCall("scout", "the other loop's", ""), `,"context":"`+contextOf(t, ay)+`"`))

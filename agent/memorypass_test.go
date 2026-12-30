@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentmemory"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/ext/memory"
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/policy"
 )
 
 // logLines collects a session's notes.
@@ -247,6 +249,76 @@ func TestAProposingPassAsksAtTheNextPrompt(t *testing.T) {
 	settled(s)
 	if !slices.Contains(permitted, "memory_save") {
 		t.Errorf("the main agent's memory_save ran unasked after the pass's yes, always (asked about %q)", permitted)
+	}
+}
+
+// A yes to a pass's write is held to the mode the session is in when it comes: under
+// propose, where the policy asks, and under auto, where the pass asks about an
+// entry no pass wrote. A mode that asks nothing is not asked in.
+func TestAPassesApprovalIsHeldToTheModeOfNow(t *testing.T) {
+	t.Parallel()
+	for _, pass := range []string{memory.BackgroundPropose, memory.BackgroundAuto} {
+		for _, tc := range []struct {
+			first, then string // the mode as the pass runs, and as the yes comes
+			asked       int32
+			want        string
+		}{
+			{policy.ModeDefault, policy.ModeDefault, 1, "tabs"},
+			{policy.ModeDefault, policy.ModePlan, 1, "spaces"},
+			{policy.ModeDefault, policy.ModeDontAsk, 1, "spaces"},
+			{policy.ModePlan, policy.ModePlan, 0, "spaces"},
+			{policy.ModeDontAsk, policy.ModeDontAsk, 0, "spaces"},
+		} {
+			t.Run(pass+" "+tc.first+" "+tc.then, func(t *testing.T) {
+				t.Parallel()
+				ctx := context.Background()
+				o := options(t, &scripted{calls: [][2]string{{"ls", `{}`}}})
+				o.Policy = confirmPolicy(t)
+				var logs logLines
+				o.Log = logs.log
+				o, dir := withPass(t, o, memory.Background{Mode: pass},
+					&scripted{calls: [][2]string{{"memory_save", `{"scope":"user","name":"style","content":"tabs"}`}}})
+				mem, err := filestore.Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := mem.Put(ctx, agentmemory.Entry{Scope: "user", Name: "style", Content: "spaces"}); err != nil {
+					t.Fatal(err)
+				}
+				s, err := New(ctx, o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				if _, err := s.SetMode(ctx, tc.first); err != nil {
+					t.Fatal(err)
+				}
+				var asked atomic.Int32
+				defer s.Answering()()
+				defer s.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+					if q, ok := ev.(*agentturn.Question); ok {
+						go func() {
+							asked.Add(1)
+							if later, err := s.SetMode(ctx, tc.then); err != nil || later {
+								t.Errorf("later %v, %v", later, err)
+							}
+							_ = s.Reply(ctx, q.ID, agenttool.Answer{Action: agenttool.ActionAccept})
+						}()
+					}
+					return nil
+				})()
+				// A proposing pass runs at the second prompt.
+				for range map[string]int{memory.BackgroundPropose: 2, memory.BackgroundAuto: 1}[pass] {
+					if _, err := s.Prompt(ctx, openresponses.UserText("list the files")); err != nil {
+						t.Fatal(err)
+					}
+					settled(s)
+				}
+				if e, err := mem.Get(ctx, "user", "style"); err != nil || e.Content != tc.want || asked.Load() != tc.asked {
+					t.Errorf("asked %d times, and the entry is %+v, %v; want %d and %q\n%s", asked.Load(), e, err, tc.asked, tc.want, logs.all())
+				}
+			})
+		}
 	}
 }
 

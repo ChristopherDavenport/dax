@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -227,7 +228,7 @@ func endWatch(t *testing.T, sess *agent.Session, name string) {
 	}
 	beginMain(t, sess, "task_cancel", `{"id":"`+ids[0]+`"}`)
 	eventually(t, "the agent idle", func() bool {
-		return strings.Contains(beginMain(t, sess, daxa2a.AgentsTool, `{}`), name+": idle")
+		return strings.Contains(beginMain(t, sess, daxa2a.AgentsTool, `{}`), "you made it; idle")
 	})
 }
 
@@ -385,9 +386,14 @@ func TestTheLimitIsOverAllWatchersUntilThePersonWrites(t *testing.T) {
 	}
 	prompt := func(by agentturn.Trigger) {
 		t.Helper()
-		if _, err := agent.Drive(agentturn.ContextWithTrigger(t.Context(), by), sess, accepting(t), openresponses.UserText("hello")); err != nil {
-			t.Fatal(err)
-		}
+		// A late result may have the agent in a run of its own.
+		eventually(t, "the prompt's run", func() bool {
+			_, err := agent.Drive(agentturn.ContextWithTrigger(t.Context(), by), sess, accepting(t), openresponses.UserText("hello"))
+			if err != nil && !errors.Is(err, agentturn.ErrRunning) {
+				t.Fatal(err)
+			}
+			return err == nil
+		})
 	}
 	prompt(agentturn.Trigger{Kind: "control", Ref: "ci"})
 	if got := w.Runs(); got < daxa2a.MaxWatchRuns {
@@ -519,7 +525,7 @@ func TestEventsInTheSchema(t *testing.T) {
 			if strings.Contains(params, "ci/deploy") || events && !strings.Contains(params, "by name as the agents tool lists them") {
 				t.Errorf("the schema = %s", params)
 			}
-			want := map[bool]string{true: "It will watch ci/deploy", false: "you hold no event type"}[events]
+			want := map[bool]string{true: "It will watch ci/deploy", false: `there is no argument "events"`}[events]
 			if out := cameOf(sess); len(out) != 1 || !strings.Contains(out[0], want) {
 				t.Fatalf("the create answered %q, want %q", out, want)
 			}

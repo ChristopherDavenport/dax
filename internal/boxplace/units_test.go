@@ -41,8 +41,6 @@ type unitDocker struct {
 	hangList             bool
 	// listed is what every ps writes.
 	listed string
-	// onCreate, when set, runs as a create is asked for.
-	onCreate func()
 }
 
 type dockerCall struct{ args, env []string }
@@ -117,9 +115,6 @@ func (d *unitDocker) RunEnv(ctx context.Context, env, args []string, _ io.Reader
 		}
 		return say(`["PATH=/usr/local/bin:/usr/bin"]`)
 	case "create":
-		if d.onCreate != nil {
-			d.onCreate()
-		}
 		if d.failCreate != "" {
 			return fail(d.failCreate)
 		}
@@ -221,8 +216,8 @@ type hasImages struct{}
 
 func (hasImages) Docker(context.Context, ...string) ([]byte, error) { return []byte(testImage), nil }
 
-// unitOptions are a session's options over d, for a unit of the box host.
-func unitOptions(t *testing.T, d container.Docker) Options {
+// sessionOptions are a session's options over d, for a unit of the box host.
+func sessionOptions(t *testing.T, d container.Docker) Options {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -252,13 +247,20 @@ func resolvedUnit(t *testing.T, u boxconfig.Unit) []boxconfig.Settings {
 	return r.Units
 }
 
-func unitsOf(t *testing.T, o Options, u boxconfig.Unit) (*units, error) {
+// unitsOf is the set of the one unit u, as the box server makes it.
+func unitsOf(t *testing.T, o Options, u boxconfig.Unit) (*unit.Set, error) {
 	t.Helper()
-	got, err := newUnits(context.Background(), o, resolvedUnit(t, u), "golang:1.26", "dax", imagesOf(o, func(string) {}))
-	if got != nil {
-		t.Cleanup(func() { got.Close() })
+	declared, image, err := newUnits(context.Background(), o, resolvedUnit(t, u), "golang:1.26", imagesOf(o, func(string) {}))
+	if err != nil {
+		return nil, err
 	}
-	return got, err
+	set, err := unit.New(declared, unit.Options{LockDir: o.LockDir, Docker: o.Docker, Labels: map[string]string{"test": "dax"},
+		Proxy: &container.ProxySidecar{Binary: o.Dax, Args: []string{Word, "box", "egress"}, Image: image}})
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() { set.Close() })
+	return set, nil
 }
 
 func TestMapUnit(t *testing.T) {
@@ -344,7 +346,7 @@ func TestNewUnitsRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &unitDocker{}
-			_, err := unitsOf(t, unitOptions(t, d), tc.unit)
+			_, err := unitsOf(t, sessionOptions(t, d), tc.unit)
 			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "gh") {
 				t.Fatalf("newUnits = %v, want one naming %q and the unit", err, tc.err)
 			}
@@ -361,7 +363,7 @@ func TestNewUnitsRefusals(t *testing.T) {
 func TestAUnitsSecretsAreReadAtItsStart(t *testing.T) {
 	ctx := context.Background()
 	d := &unitDocker{}
-	o := unitOptions(t, d)
+	o := sessionOptions(t, d)
 	marker := filepath.Join(t.TempDir(), "ran")
 	token := filepath.Join(t.TempDir(), "value")
 	write := func(v string) {
@@ -477,7 +479,7 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &unitDocker{failCreate: tc.fail}
-			o := unitOptions(t, d)
+			o := sessionOptions(t, d)
 			o.Environ = append(o.Environ, tc.env...)
 			o.PassEnv, o.Never = tc.pass, []string{"ANTHROPIC_API_KEY"}
 			u, err := unitsOf(t, o, boxconfig.Unit{Allow: []string{"api.github.com"}, Secrets: map[string]string{"TOKEN": tc.ref}})
@@ -505,32 +507,6 @@ func TestAUnitThatCannotStartSaysWhy(t *testing.T) {
 				t.Errorf("a name the box has not: %v", err)
 			}
 		})
-	}
-}
-
-// An earlier start's cause, never taken, is not there once another begins.
-func TestAStartDropsTheCauseBeforeIt(t *testing.T) {
-	d := &unitDocker{failCreate: "the first cause"}
-	u, err := unitsOf(t, unitOptions(t, d), boxconfig.Unit{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := u.StartServer(ctx, "gh", io.Discard); err == nil {
-		t.Fatal("the unit started")
-	}
-	var during error
-	asked := false
-	d.onCreate = func() { asked, during = true, u.failure("gh") }
-	d.failCreate = "the second cause"
-	if _, err := u.StartServer(ctx, "gh", io.Discard); err == nil {
-		t.Fatal("the unit started")
-	}
-	if !asked || during != nil {
-		t.Errorf("asked %v: the earlier cause %v while a start runs, want none", asked, during)
-	}
-	if got := u.failure("gh"); got == nil || !strings.Contains(got.Error(), "the second cause") {
-		t.Errorf("failure = %v, want the second start's", got)
 	}
 }
 
@@ -594,7 +570,7 @@ func TestCommandEnviron(t *testing.T) {
 // directory, or in / when that is unknown: never in this process's directory.
 func TestACommandRunsAwayFromTheProject(t *testing.T) {
 	ctx := context.Background()
-	o := unitOptions(t, &unitDocker{})
+	o := sessionOptions(t, &unitDocker{})
 	tools, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -633,42 +609,13 @@ func TestACommandRunsAwayFromTheProject(t *testing.T) {
 	}
 }
 
-// The sweep says what failed, and is cut short without a word.
-func TestSweep(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		d    *unitDocker
-		cut  bool
-		want string
-	}{
-		{name: "nothing left", d: &unitDocker{}},
-		{name: "docker fails", d: &unitDocker{failList: "cannot connect\nto docker"}, want: "box: sweep: the units: "},
-		{name: "cut short", d: &unitDocker{hangList: true}, cut: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			o := unitOptions(t, tc.d)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if tc.cut {
-				time.AfterFunc(50*time.Millisecond, cancel)
-			}
-			var said []string
-			sweep(ctx, o, "dax", func(line string) { said = append(said, line) })
-			got := strings.Join(said, "|")
-			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) || strings.ContainsRune(got, '\n') {
-				t.Errorf("said %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 // The box server offers the units before a place is made: each listed with its
 // statement, read without a start. A start that fails reaches the client as a
 // refusal with no cause, which the server's StartFailure has, with no value.
 func TestTheServerOffersTheUnitsBesideThePlace(t *testing.T) {
 	ctx := context.Background()
 	d := &unitDocker{failCreate: "no such runtime for s3cr3t-value"}
-	o := unitOptions(t, d)
+	o := sessionOptions(t, d)
 	o.Environ = append(o.Environ, "UNIT_TOKEN=s3cr3t-value")
 	o.PassEnv = []string{"UNIT_TOKEN"}
 	o.Host = boxconfig.HostConfig{
@@ -682,7 +629,7 @@ func TestTheServerOffersTheUnitsBesideThePlace(t *testing.T) {
 	}
 	defer srv.Close()
 	ct, st := sdk.NewInMemoryTransports()
-	if _, err := srv.Connect(ctx, st); err != nil {
+	if _, err := srv.Server.Connect(ctx, st); err != nil {
 		t.Fatal(err)
 	}
 	r, err := connect.Dial(ctx, func(context.Context) (sdk.Transport, error) { return ct, nil }, connect.ConnectOptions{Name: "dax", Version: "test"})

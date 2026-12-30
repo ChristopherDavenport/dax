@@ -20,6 +20,7 @@ import (
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
 	"github.com/ChristopherDavenport/openresponses"
 )
@@ -61,10 +62,10 @@ func (s *Session) PeerConfig() agentturn.Config {
 	// Nor is the session's record where a conversation's late result is
 	// queued: PeerRecord.Attach names the conversation's own.
 	cfg.RedeliverLate = nil
-	// The person's memory is not a caller's: the store reads empty on
-	// a caller's context (extension.Env.Caller), so the kit renders
-	// each of its requests with no memory block, and the text a run
-	// starts with, which its record keeps, holds none either.
+	// The person's memory is not a caller's: dax-memory has the kit keep
+	// it from a caller's context (extension.Env.Caller), so each of its
+	// requests carries none, and the text a run starts with, which its
+	// record keeps and which the kit does not filter, holds none either.
 	cfg.Instructions = s.callerPrompt(agentsession.JoinInstructions(s.callerMD.parts(withoutMemory(s.Kit.Parts()))))
 	// Nor the tools the person keeps to themselves: a caller is not
 	// offered them, and the agent card does not name them.
@@ -150,7 +151,8 @@ func (p *PeerRecord) ID() string { return p.rec.SessionID() }
 // made, as the session's own end at its next message, so the kit keeps
 // nothing for a conversation between its tasks but its compaction. detach
 // is for when the host lets go of a and its tasks, which it closes first
-// (agentturn's CloseTasks), as front/a2a does: it cancels what a left
+// (agentturn's CloseTasksFunc, ending the work a gave agents dax made), as
+// dax serve has front/a2a do (WithEndedTasks): it cancels what a left
 // running in a workspace, and, when the caller's task is over and not
 // waiting on an answer (callerTaskOver), what the caller's other agents left
 // too (shared.go). It can hold the caller's final status up to
@@ -172,6 +174,10 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 	run, caller := ctx, who+" (session "+id+")"
 	ctx = agentkit.ContextWithRecorder(ctx, p.rec)
 	ctx = session.ContextWithSessionID(ctx, id)
+	// A message into a working task is written before a holds it, and one that
+	// no turn took when dax last stopped is handed back, for this run to take.
+	ctx = fronta2a.ContextWithRedeliverer(ctx, p.rec)
+	p.rec.Requeue(ctx, a)
 	ctx = agentmemory.WithSession(ctx, id)
 	ctx = context.WithValue(ctx, peerKey{}, caller)
 	p.s.pinCaller(ctx, cfg.ModelName)
@@ -197,6 +203,14 @@ func (p *PeerRecord) Attach(ctx context.Context, a *agentturn.Agent, who string)
 			p.s.opts.log("[A2A conversation in session %s: a revocation was not recorded: %v]", id, err)
 		}
 	}, nil
+}
+
+// Withdraw takes back what a, attached here, was sent and has not read, on the
+// record too, so that no later run is handed it: for a task that is over, and not
+// for one cut by the host's own end, whose message is still owed.
+func (p *PeerRecord) Withdraw(ctx context.Context, a *agentturn.Agent) error {
+	_, err := p.rec.Control(a).DropQueued(ctx)
+	return err
 }
 
 // callerModel is the model, and its reasoning, the next run of an A2A

@@ -120,7 +120,7 @@ func TestAnAgentNotGivenAgentSendReachesItsSenderAlone(t *testing.T) {
 		call [2]string
 		want string
 	}{
-		{made("kid", "K", ""), "Created the agent kid"},
+		{made("kid", "K", ""), "Made the agent kid"},
 		{makesWith("two", "K", daxa2a.AgentSendTool), "is not one of your tools"},
 		{made("six", "K", `,"tools":["read"],"agents":["kid"]`), "you cannot send to agents yourself"},
 		{sendAgent("painter", "go"), alone},

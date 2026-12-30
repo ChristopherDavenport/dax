@@ -419,7 +419,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 				return strings.Contains(l, "  cancelled")
 			})
 			settled(t, s)
-		}, "cancelled: aborted"},
+		}, `cancelled: aborted: agent "worker"`},
 		// The session's close cancels the task, waits for the peer's run,
 		// and the record says why.
 		{"session closed", false, func(t *testing.T, m *bgModels, s *agent.Session) {
@@ -431,7 +431,7 @@ func TestABackgroundChildWritesItsBackgroundRecords(t *testing.T) {
 				t.Fatal("close did not end the peer's run")
 			}
 			waitFor(t, "the peer's run to end", func() bool { live, ended := m.childrenLive(); return live == ended })
-		}, "cancelled: session closed"},
+		}, `cancelled: session closed: agent "worker"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &bgModels{
@@ -504,13 +504,13 @@ func TestAnAbortsCancelledChildReachesTheNextRun(t *testing.T) {
 		l, _ := callOf(t, s, "task_output", `{"id":"`+id+`"}`)
 		return strings.Contains(l, "  cancelled")
 	})
-	if m.parentSaw("cancelled (aborted)") {
+	if m.parentSaw(`cancelled (aborted: agent "worker"`) {
 		t.Fatal("the cancellation started a run of its own")
 	}
 	if _, err := run(context.Background(), s, "what happened?"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the next run to take the cancellation", func() bool { return m.parentSaw("cancelled (aborted)") })
+	waitFor(t, "the next run to take the cancellation", func() bool { return m.parentSaw(`cancelled (aborted: agent "worker"`) })
 }
 
 // A person may continue from an entry before a late result, or before its call.

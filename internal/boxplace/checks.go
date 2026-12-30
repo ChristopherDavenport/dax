@@ -78,14 +78,6 @@ func EcosystemChecks(r boxconfig.Resolved) ([]string, error) {
 	return r.EcosystemChecks, nil
 }
 
-// checkError tells the person the full text of a maker error that a check's
-// result gave the model as a reference alone.
-func checkError(say func(string)) func(ref string, err error) {
-	return func(ref string, err error) {
-		say(fmt.Sprintf("box check: %s: %q", ref, err.Error()))
-	}
-}
-
 // serviceConfig is the library's services config for a resolved box's, nil for none.
 func serviceConfig(s *boxconfig.Services) *command.ServicesConfig {
 	if s == nil {

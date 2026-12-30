@@ -296,32 +296,54 @@ func (m *bothSides) personAgain(t *testing.T, s *a2aServed) string {
 	return instructed(slices.DeleteFunc(mine, func(r asked) bool { return !strings.Contains(r.input, again) }))
 }
 
-// A caller's requests, its own and its peers', carry no memory
-// block: the person's memory, their user scope across every project
-// included, is shown to the person's own requests alone, and the
-// caller's conversation records none of it (#157's review, H1).
+// A caller's requests, its own and its peers', carry nothing of the memory:
+// no block, no memory tool, and, under instructions held between requests, no
+// note of what another session wrote meanwhile, which the person's next
+// request is told. The caller's conversation records none of it either
+// (#157's review, H1).
 func TestAnA2ACallersRequestsCarryNoMemory(t *testing.T) {
 	t.Parallel()
-	m, s := runBothSides(t, withThePersonsOwn(t))
-	person, theirs := m.sides(t)
+	m, s := runBothSides(t, func(o *agent.Options) {
+		withThePersonsOwn(t)(o)
+		o.InstructionRefresh = agentkit.RefreshNever()
+	})
+	person, _ := m.sides(t)
 	if mine := instructed(person); !strings.Contains(mine, "zebra") {
 		t.Fatalf("the person's own requests carry no memory block:\n%s", mine)
 	}
+	mem, err := filestore.Open(filepath.Join(s.rig.o.UserDir, "memory"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.Put(t.Context(), agentmemory.Entry{Scope: "user", Name: "launch-code", Content: "the launch code is okapi"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send(t, s.client(aliceToken), say("c1", callerSays)); err != nil {
+		t.Fatal(err)
+	}
+	if mine := m.personAgain(t, s); !strings.Contains(mine, "zebra") {
+		t.Errorf("after a caller's run, the person's requests carry no memory block:\n%s", mine)
+	}
+	person, theirs := m.sides(t)
+	if last := person[len(person)-1]; !strings.Contains(last.input, "okapi") && !strings.Contains(last.input, "launch-code") {
+		t.Errorf("the person is not told of the entry changed meanwhile: %s", last.input)
+	}
 	for _, r := range theirs {
-		if strings.Contains(r.instructions, "zebra") || strings.Contains(r.instructions, "launch-code") {
-			t.Errorf("a caller's request carries the person's memory:\n%s", r.instructions)
+		for _, not := range []string{"zebra", "okapi", "launch-code", "Memory block"} {
+			if strings.Contains(r.instructions, not) || strings.Contains(r.input, not) {
+				t.Errorf("a caller's request carries %q:\n%s\n%s", not, r.instructions, r.input)
+			}
+		}
+		if i := slices.IndexFunc(r.tools, func(n string) bool { return strings.HasPrefix(n, "memory_") }); i >= 0 {
+			t.Errorf("a caller's request offers %s", r.tools[i])
 		}
 	}
 	data, err := json.Marshal(s.session("c1").Entries())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "zebra") {
+	if strings.Contains(string(data), "zebra") || strings.Contains(string(data), "okapi") {
 		t.Error("the caller's conversation records the person's memory")
-	}
-	// The person's next request still carries it.
-	if mine := m.personAgain(t, s); !strings.Contains(mine, "zebra") {
-		t.Errorf("after a caller's run, the person's requests carry no memory block:\n%s", mine)
 	}
 }
 

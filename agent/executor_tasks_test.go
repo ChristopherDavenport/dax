@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -54,7 +55,7 @@ func (m *byOutputs) CreateStream(_ context.Context, req openresponses.Request, s
 }
 
 // servedTaskID is the task id a backgrounded call's output names (as
-// taskguide.Started gives it), or "" when it names none.
+// tasks.Started gives it), or "" when it names none.
 func servedTaskID(out string) string {
 	_, rest, ok := strings.Cut(out, " is running as task ")
 	id, _, ok2 := strings.Cut(rest, ". ")
@@ -104,7 +105,8 @@ func TestAServedBackgroundTaskIsListedAndCancelledThroughTheExecutor(t *testing.
 	if id == "" {
 		t.Fatalf("the start names no task: %q", outs[0])
 	}
-	if !strings.Contains(outs[1], id[len(id)-8:]+"    0s  \"") {
+	// How long it has run is the machine's: a second or more under load.
+	if listed := regexp.MustCompile(id[len(id)-8:] + ` +\d+s  "`); !listed.MatchString(outs[1]) {
 		t.Errorf("tasks lists %q, want task %s", outs[1], id)
 	}
 	if !strings.Contains(outs[2], "cancelled") {

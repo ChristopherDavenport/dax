@@ -41,7 +41,7 @@ func cutServe(t *testing.T) (project, sessions, session, dir string) {
 		_, _ = alice.SendMessage(context.WithoutCancel(t.Context()), &a2a.MessageSendParams{Message: say("c1", "start it")})
 	}()
 	waitUntil(t, "ran the command", func() bool { _, err := os.Stat(filepath.Join(rig.dir, "started")); return err == nil })
-	session, err := s.peers.store.sessionOf("c1")
+	session, err := s.peers.store.Session("c1")
 	must(t, err)
 	// A copy, as nothing ends in it and nothing is closed.
 	base := t.TempDir()
@@ -123,8 +123,8 @@ func TestASessionAPersonHoldsIsNotTakenAsCut(t *testing.T) {
 	marks := func() int { m, _ := os.ReadDir(filepath.Join(dir, "working")); return len(m) }
 
 	held, _ := serveAgain(t, project, sessions, dir)
-	if t2, err := held.peers.store.load("c1"); err != nil || len(t2.Transcript) != 0 || marks() != 1 {
-		t.Errorf("held by a person: transcript %v, %d marks, %v; want it left alone", t2.Transcript, marks(), err)
+	if kept, err := held.peers.store.Load(t.Context(), "c1"); err != nil || len(kept) != 0 || marks() != 1 {
+		t.Errorf("held by a person: transcript %v, %d marks, %v; want it left alone", kept, marks(), err)
 	}
 	held.close()
 	held.rig.sess.Close()
@@ -187,41 +187,13 @@ func TestASessionSomeoneElseRanInIsNoCallers(t *testing.T) {
 	}
 }
 
-// A conversation whose session was deleted has no turn to go on from: that is
-// said once, and not at every start.
-func TestADeletedSessionIsSaidOnce(t *testing.T) {
-	t.Parallel()
-	rig := startRig(t, &steps{}, policy.Rules{}, nil, nil, false)
-	s, err := openA2AStore(filepath.Join(t.TempDir(), "a2a"))
-	must(t, err)
-	defer s.close()
-	must(t, s.setSession("c1", agentsession.NewSessionID()))
-	must(t, s.mark("c1"))
-	// A serve told to stop as it starts reads no more, and leaves the mark.
-	stopped, stop := context.WithCancel(t.Context())
-	stop()
-	s.takeCuts(stopped, rig.sess.Recorder(), func(err error) { t.Errorf("stopped, and said %v", err) })
-	for _, want := range []int{1, 0} {
-		said := 0
-		s.takeCuts(t.Context(), rig.sess.Recorder(), func(err error) {
-			said++
-			if !errors.Is(err, agentsession.ErrNoSession) {
-				t.Errorf("said %v, want that there is no such session", err)
-			}
-		})
-		if said != want {
-			t.Errorf("said %d times, want %d", said, want)
-		}
-	}
-}
-
 // A conversation is marked only while a run of its own goes, one that a parked
 // agent's answer starts among them; a message that is refused, or asks for an
 // answer again, leaves no mark.
 func TestOnlyAConversationAtWorkIsMarked(t *testing.T) {
 	t.Parallel()
 	s := startA2A(t, &steps{parent: [][2]string{{"bash", `{"command":"touch started; while [ ! -e go ]; do sleep 0.01; done"}`}}}, policy.Rules{}, true)
-	marked := func() bool { _, err := os.Stat(s.peers.store.workingFile("c1")); return err == nil }
+	marked := func() bool { m, _ := os.ReadDir(filepath.Join(s.dir, "working")); return len(m) > 0 }
 	alice := s.client(aliceToken)
 	task, err := send(t, alice, say("c1", "make it"))
 	must(t, err)

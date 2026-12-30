@@ -26,7 +26,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/dax/internal/boxplace"
 	"github.com/ChristopherDavenport/dax/policy"
 )
 
@@ -37,6 +36,9 @@ const (
 	createTool = "workspace_create"
 	listTool   = "workspaces"
 	closeTool  = "workspace_close"
+	// groupCall is no tool: it is what joining a group is decided as, its group in groupField.
+	groupCall  = "workspace_group"
+	groupField = "group"
 )
 
 // work are a workspace's coding and check tools, which an agent made to work in it is
@@ -55,8 +57,9 @@ type Maker interface {
 	Open(ctx context.Context) (Link, error)
 	// Own is the place the session itself works in and its id, nil on this machine.
 	Own() (Place, string)
-	// Limits are the most workspaces open at once, and what else a yes covers, in words.
-	Limits() (most int, terms string)
+	// Limits are the most workspaces open at once, what else a yes covers, in words, and
+	// whether one may join a group.
+	Limits() (most int, terms string, groups bool)
 }
 
 // Link is a new connection for a workspace.
@@ -67,18 +70,18 @@ type Link struct {
 	Bind func(ctx context.Context, r *mcpclient.Remote) Place
 }
 
-// Place is what is called over a connection that holds a place (boxplace.Lifecycle).
+// Place is what is called over a connection that holds a place (connect.Box).
 type Place interface {
-	// Make makes the connection's place from the directory, as a clone.
-	Make(ctx context.Context) (workspace.Made, error)
-	Derive(ctx context.Context, from string) (workspace.Made, error)
-	Return(ctx context.Context) (workspace.Returned, error)
-	Abandon(ctx context.Context) (workspace.Returned, error)
+	// Make makes the connection's place from the directory.
+	Make(ctx context.Context, o connect.BoxMake) (connect.BoxPlace, error)
+	Derive(ctx context.Context, o connect.BoxDerive) (connect.BoxPlace, error)
+	Return(ctx context.Context) (connect.BoxReturned, error)
+	Abandon(ctx context.Context) (connect.BoxReturned, error)
 	// Bring writes the held work of the place from into this one.
 	Bring(ctx context.Context, from, as string) (workspace.Brought, error)
 	// Land and Drop act on a place nobody holds.
-	Land(ctx context.Context, id string) (workspace.Returned, error)
-	Drop(ctx context.Context, id string) error
+	Land(ctx context.Context, id string) (connect.BoxReturned, error)
+	Drop(ctx context.Context, id string) (workspace.Dropped, error)
 }
 
 // row is one workspace of the session's.
@@ -155,11 +158,17 @@ func ofSession(ctx context.Context) bool {
 	return h == nil || h.Session
 }
 
-// create makes the workspace name, from the workspace from, "" for the directory.
-func (t *table) create(ctx context.Context, name, from string) (agenttool.Result, error) {
+// create makes the workspace a asks for.
+func (t *table) create(ctx context.Context, a createArgs) (agenttool.Result, error) {
+	name, from := a.Name, a.From
+	// The group's name for the place is the workspace's.
+	member := ""
+	if a.Group != "" {
+		member = name
+	}
 	working, machine := t.env.WorkspaceNames()
 	own, ownID := t.maker.Own()
-	most, _ := t.maker.Limits()
+	most, _, _ := t.maker.Limits()
 	maker := extension.HolderFrom(ctx)
 	r := &row{name: name, from: "the directory dax was started in, on " + machine, maker: maker}
 	var sourceID string
@@ -200,7 +209,7 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 		t.remove(r)
 		return agenttool.Result{}, err
 	}
-	var made workspace.Made
+	var made connect.BoxPlace
 	var at Place
 	var tools []string
 	var statement string
@@ -210,12 +219,15 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 			at = link.Bind(ctx, c)
 			var err error
 			if r.into != nil {
-				made, err = at.Derive(ctx, sourceID)
+				made, err = at.Derive(ctx, connect.BoxDerive{From: sourceID, Group: a.Group, Member: member})
 			} else {
-				made, err = at.Make(ctx)
+				made, err = at.Make(ctx, connect.BoxMake{Mode: workspace.ModeClone, Group: a.Group, Member: member})
 			}
 			if err != nil {
-				return extension.Joined{}, plainly(err, r.into != nil)
+				// A place beside the error is one the box could not undo, as the error
+				// says. No connection holds it, so nothing here can end it: the box's
+				// next sweep does.
+				return extension.Joined{}, plainly(err, r.into != nil || a.Group != "")
 			}
 			// Its tools run unasked, which only a container's copy may.
 			if made.Descriptor.Kind != workspace.KindContainer {
@@ -248,6 +260,9 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	if n := made.Place.Network; n != nil {
 		r.network = strings.Replace("; network "+string(n.Mode), "network none", "no network", 1)
 	}
+	if a.Group != "" {
+		r.network += fmt.Sprintf("; %s.internal in the group %s", name, a.Group)
+	}
 	t.mu.Unlock()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Workspace %s is made, a copy of %s", name, r.from)
@@ -275,14 +290,15 @@ func (t *table) create(ctx context.Context, name, from string) (agenttool.Result
 	return agenttool.Text(b.String()), nil
 }
 
-func plainly(err error, derived bool) error {
+// plainly is err in the caller's words; asIs, for a copy or a group, whose refusals say why.
+func plainly(err error, asIs bool) error {
 	switch connect.Reason(err) {
 	case wsbox.ReasonCap:
 		return errors.New("as many places are in use as may be: close a workspace or an agent first")
 	case wsbox.ReasonNotDerivable:
 		return errors.New("this workspace cannot be copied: one with submodules or nested repositories, in mode rw, or not running cannot")
 	}
-	if derived {
+	if asIs {
 		return err
 	}
 	return fmt.Errorf("no workspace could be made of the directory (a repository with submodules or nested repositories cannot be copied): %w", err)
@@ -357,12 +373,12 @@ func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
 	if len(who) > 0 {
 		return "", fmt.Errorf("%s is not closed: working in it: %s; wait for that work, or cancel its task", name, strings.Join(who, ", "))
 	}
-	var back workspace.Returned
+	var back connect.BoxReturned
 	var err error
 	said := "its work is dropped"
 	switch {
 	case drop && returned:
-		err = r.at.Drop(ctx, r.id)
+		_, err = r.at.Drop(ctx, r.id)
 	case drop:
 		back, err = r.at.Abandon(ctx)
 	case !returned:
@@ -378,11 +394,11 @@ func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
 	case drop:
 		said += after(back)
 	case r.into == nil:
-		said = boxplace.Summary(back)
+		said = back.Summary()
 	default:
 		var brought string
 		if brought, err = t.bringBack(ctx, r); err == nil {
-			said = boxplace.Summary(back) + "\n" + brought
+			said = back.Summary() + "\n" + brought
 		}
 	}
 	// A held place that is gone was ended by a call whose answer was lost.
@@ -404,8 +420,8 @@ func (t *table) end(ctx context.Context, r *row, drop bool) (string, error) {
 }
 
 // after is what a return or an abandon answered, on lines of its own, "" for nothing.
-func after(r workspace.Returned) string {
-	if s := boxplace.Summary(r); s != "nothing to return" {
+func after(r connect.BoxReturned) string {
+	if s := r.Summary(); s != "nothing to return" {
 		return "\n" + s
 	}
 	return ""
@@ -449,13 +465,31 @@ func (t *table) bringBack(ctx context.Context, r *row) (string, error) {
 }
 
 type createArgs struct {
-	Name string `json:"name" desc:"The workspace's name, which its tools carry: lowercase letters, digits and hyphens, a letter first, at most 20; one used before in the session is refused"`
-	From string `json:"from,omitempty" desc:"A workspace that workspaces lists, to copy; left out, the directory dax was started in"`
+	Name  string `json:"name" desc:"The workspace's name, which its tools carry: lowercase letters, digits and hyphens, a letter first, at most 20; one used before in the session is refused"`
+	From  string `json:"from,omitempty" desc:"A workspace that workspaces lists, to copy; left out, the directory dax was started in"`
+	Group string `json:"group,omitempty" desc:"Join this group, where workspaces made with the same one reach each other's servers at http://<workspace name>.internal:<port>, whatever network each has besides: lowercase letters, digits and hyphens, a letter first, at most 20. Only where the person's config allows groups"`
 }
 
 type closeArgs struct {
 	Name     string `json:"name" desc:"The workspace to close"`
 	DropWork bool   `json:"drop_work,omitempty" desc:"Throw its work away instead of bringing it back"`
+}
+
+// createFacts is the claim of a workspace_create call: the call itself, and the joining of a
+// group as a call of its own name, so that a rule for the making alone does not cover it.
+func createFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
+	var a createArgs
+	if err := json.Unmarshal(args, &a); err != nil {
+		return agenttool.Facts{}, fmt.Errorf("arguments: %w", err)
+	}
+	if a.Group == "" {
+		return agenttool.Facts{}, nil
+	}
+	group, err := json.Marshal(map[string]string{groupField: a.Group})
+	if err != nil {
+		return agenttool.Facts{}, err
+	}
+	return agenttool.Facts{Calls: []agenttool.FactCall{{Args: args}, {Tool: groupCall, Args: group, Text: fmt.Sprintf("join the group %q", a.Group)}}}, nil
 }
 
 func (t *table) tools() []agenttool.Tool {
@@ -468,8 +502,8 @@ func (t *table) tools() []agenttool.Tool {
 	return []agenttool.Tool{
 		agenttool.New(createTool, "Make a workspace: an isolated copy in a container, with its own tools mcp__<name>__bash, read and the rest, which run unasked once the person allows this call. Without from it copies the directory dax was started in, even in a --box session, whose own tools act in the box: the working tree as it stands, ignored files included (each up to 1 MiB, 64 MiB in all), but for those whose names look like a secret's, such as .env. A copy of a workspace holds its commits, uncommitted edits and untracked files, not its ignored ones. "+closeTool+" brings the work back, uncommitted edits inside the returned commit; ignored files do not come back. An agent given this tool wants workspaces and workspace_close named too.",
 			func(ctx context.Context, a createArgs) (agenttool.Result, error) {
-				return run(ctx, "Making the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.create(ctx, a.Name, a.From) })
-			}),
+				return run(ctx, "Making the workspace "+a.Name, func(ctx context.Context) (agenttool.Result, error) { return t.create(ctx, a) })
+			}, agenttool.WithFacts(createFacts)),
 		agenttool.New(listTool, "List the workspaces you work in, made or hold a tool of, by name.",
 			func(ctx context.Context, _ agenttool.NoArgs) (agenttool.Result, error) {
 				return t.list(ctx)
@@ -488,14 +522,21 @@ type probe struct{}
 // covers where the engine asks: a rule or mode of the person's that allows it approves.
 func decide(ctx context.Context, env extension.Env, m Maker, info agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
 	var why string
+	_, terms, groups := m.Limits()
 	var a closeArgs
+	var c createArgs
 	switch kit := env.Kit(); {
 	case info.Call.Name == closeTool && json.Unmarshal(info.Args, &a) == nil && a.DropWork:
 		why = "this throws away the work of " + a.Name
+	case info.Call.Name == createTool && json.Unmarshal(info.Args, &c) == nil && c.Group != "" && !groups:
+		return &agentturn.ToolDecision{Action: agentturn.Block, Reason: `the person's box host config allows no groups: it takes "groups": true (box-host.json)`, By: agentpolicy.ByPolicy}, nil
 	case info.Call.Name == createTool && ctx.Value(probe{}) == nil && kit != nil && kit.Engine() != nil:
 		if v, err := kit.Engine().Would(context.WithValue(ctx, probe{}, true), info); err == nil && v.Action == agentturn.Defer {
-			_, terms := m.Limits()
 			why = "after a yes every tool in the workspace runs unasked, " + terms
+			if c.Group != "" {
+				// Quoted: the name is the model's, and is not checked yet.
+				why += fmt.Sprintf("; it and the other workspaces of the group %q reach each other on every port", c.Group)
+			}
 		}
 	}
 	if why == "" {
@@ -520,11 +561,12 @@ func (t *table) left() {
 func New(m Maker) extension.Extension {
 	return extension.Extension{
 		Name: Name,
-		Owns: []string{createTool, listTool, closeTool},
+		Owns: []string{createTool, listTool, closeTool, groupCall},
 		// An A2A caller is offered none of them.
 		PersonOnly: []string{createTool, listTool, closeTool},
 		PeerTools:  []string{createTool, listTool, closeTool},
 		Policy:     policy.Rules{Allow: []string{listTool, closeTool}},
+		Matchers:   extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{groupCall: {Match: agentpolicy.GlobMatcher(groupField)}}),
 		Origins:    extension.Harness(createTool, listTool, closeTool),
 		ModeRules:  map[string]policy.Rules{policy.ModePlan: {Deny: []string{createTool, closeTool}}},
 		// No "yes, always": each workspace asks.

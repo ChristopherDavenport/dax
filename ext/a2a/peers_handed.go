@@ -5,7 +5,7 @@ package a2a
 // the holder (setLocked), and a message to it asks as the creator's does. Of one
 // the creator made, what is handed on is the definition and not the
 // running peer: the holder's set builds a peer of its own from it on first use
-// (ensure), with the original's instructions, model, tools and workspace, and
+// (Make), with the original's instructions, model, tools and workspace, and
 // its conversations are the holder's. The definition is kept in the creator's
 // record, inside the holder's own (Definition.Handed), reaches the holder's
 // set by its conversations' note, and the holder never writes it.
@@ -23,10 +23,9 @@ import (
 const notConfigured = "the user's config names no such agent now"
 
 // originals are the agents named, as the loop hands them on
-// to the peer called holder: those the user configured by name, and peers it
-// created, each built if it is not, with
-// the tools it was resolved to as the ones named. The caller holds c.mu.
-func (c *peerSet) originals(ctx context.Context, holder string, names []string) ([]Definition, error) {
+// to a peer it makes: those the user configured by name, and peers it created, with
+// the tools each was resolved to as the ones named.
+func (c *peerSet) originals(ctx context.Context, names []string) ([]Definition, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -62,29 +61,31 @@ func (c *peerSet) originals(ctx context.Context, holder string, names []string) 
 		if err := deep(); err != nil {
 			return nil, err
 		}
-		_, given := c.handed[n]
+		c.mu.Lock()
+		h, ok := c.defs[n]
+		p := c.peers[n]
+		c.mu.Unlock()
 		switch {
-		case n == holder:
-			return nil, fmt.Errorf("agents: %s is the agent you are creating", n)
-		case given:
-			return nil, fmt.Errorf("agents: you were given %s, and hand on only an agent you made", n)
-		case c.closingNames[n]:
-			return nil, fmt.Errorf("agents: %s is being closed", n)
-		}
-		p, why := c.ensure(ctx, n)
-		switch {
-		case p == nil && why != "":
-			return nil, errors.New("agents: " + why)
-		case p == nil:
+		case !ok:
 			return nil, fmt.Errorf("agents: %q is not an agent you reach", n)
-		case len(p.def.Handed) > 0:
+		case h.given:
+			return nil, fmt.Errorf("agents: you were given %s, and hand on only an agent you made", n)
+		case len(h.Handed) > 0:
 			return nil, fmt.Errorf("agents: %s was itself given agents, and such an agent cannot be handed on", n)
-		case p.workspaceGone() != "":
+		case p == nil && c.unrun(h) != "":
+			return nil, fmt.Errorf("agents: %s is not run: %s", n, c.unrun(h))
+		case p != nil && p.workspaceGone() != "":
 			return nil, fmt.Errorf("agents: %s: %s", n, p.workspaceGone())
+		case p != nil:
+			h.Tools = p.has.Tools
+		default:
+			_, made, err := c.redefine(ctx, h)
+			if err != nil {
+				return nil, fmt.Errorf("agents: %s: %w", n, err)
+			}
+			h.Tools, h.ResolvedModel = made.Tools, made.Model
 		}
-		h := p.def
-		h.Tools, h.ResolvedModel = p.has.Tools, p.has.Model
-		h.Events, h.Generation, h.Made, h.order = nil, 0, nil, 0
+		h.Events, h.Generation, h.Made = nil, 0, nil
 		for _, t := range h.Tools {
 			if _, made := c.env.Workspaces().Tool(t); made {
 				h.Made = append(h.Made, t)

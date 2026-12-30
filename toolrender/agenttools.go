@@ -85,7 +85,7 @@ func readAgent(out string) (r agentResult, ok bool) {
 // agentCallRenderer draws a call about one agent: the agent, the first line of
 // the message or else the task named, and how many files go with it; below, what
 // became of a message, running as a task or delivered into one, or the agent's
-// answer or question, drawn as a peer's.
+// answer or question.
 type agentCallRenderer struct{}
 
 func (agentCallRenderer) Head(c view.Call) (toolview.Line, bool) {
@@ -112,13 +112,13 @@ func (agentCallRenderer) Answer(c view.Call) (string, bool) {
 		}
 		c.Output = r.said
 	}
-	return peerRenderer{}.Answer(c)
+	return lateAnswer(c)
 }
 
 func (agentCallRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool) {
 	r, ok := readAgent(c.Output)
 	if !ok || c.State != view.CallEnded {
-		return peerRenderer{}.Body(c, expanded)
+		return answerBody(c, expanded)
 	}
 	switch {
 	case c.Failed || r.failed():
@@ -140,5 +140,29 @@ func (agentCallRenderer) Body(c view.Call, expanded bool) ([]toolview.Line, bool
 			c.Late = nil
 		}
 	}
-	return peerRenderer{}.Body(c, expanded)
+	return answerBody(c, expanded)
+}
+
+// answerBody is an agent's answer as an ordinary call's body: its first lines, and
+// what a late end that is no answer says.
+func answerBody(c view.Call, expanded bool) ([]toolview.Line, bool) {
+	if c.Late != nil {
+		return lateBody(c, expanded)
+	}
+	if msg, failed := failure(c); failed {
+		return errorLines(msg, expanded), true
+	}
+	if c.State != view.CallEnded || expanded {
+		return nil, false
+	}
+	ls := slices.DeleteFunc(lines(c.Output), func(l string) bool { return strings.TrimSpace(l) == "" })
+	var out []toolview.Line
+	for i, l := range ls {
+		if i == reportLines {
+			out = append(out, more(len(ls)-i))
+			break
+		}
+		out = append(out, toolview.Line{toolview.S(toolview.Plain, clip(l))})
+	}
+	return out, true
 }

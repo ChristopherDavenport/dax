@@ -93,9 +93,9 @@ func TestACreatedPeerHasItsOwnTaskTools(t *testing.T) {
 	}
 }
 
-// Two conversations of one agent count each other's ended work as the agent's own
-// (madeTools), and the list says that a result may have gone to the other.
-func TestAnAgentsOtherConversationCountsItsEndedWork(t *testing.T) {
+// Two conversations of one agent see each other's ended work (madeTools), and the
+// list says whose it is and that no result of it is coming.
+func TestAnAgentsOtherConversationListsItsEndedWork(t *testing.T) {
 	t.Parallel()
 	model := script(map[string][][2]string{
 		"main": {makesWith("builder", "A", "background"), sendAgent("builder", "go")},
@@ -110,8 +110,8 @@ func TestAnAgentsOtherConversationCountsItsEndedWork(t *testing.T) {
 	begun(t, s)
 	rest(t, s)
 	got := model.of("A")
-	if want := "nothing is running\n1 of yours ended. The result of each is delivered once, by itself; one you lack may have gone to another branch or conversation of yours."; !strings.HasPrefix(got.read, want) {
-		t.Errorf("the other conversation's tasks = %q, want %q", got.read, want)
+	if want := "nothing is running\nended or out of reach, with no result coming to you, the latest first\n"; !strings.HasPrefix(got.read, want) || !strings.HasSuffix(got.read, "(started by your other conversation)") {
+		t.Errorf("the other conversation's tasks = %q, want the first one's listed as such", got.read)
 	}
 	if slices.ContainsFunc(got.users, func(u string) bool { return strings.Contains(u, "THE-RESULT") }) {
 		t.Errorf("the other conversation was sent the result: %q", got.users)

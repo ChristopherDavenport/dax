@@ -247,82 +247,6 @@ func TestACallWaitingOnAPermissionShowsWhatItWouldDo(t *testing.T) {
 	}
 }
 
-func TestASubAgentShowsItsBriefAndTheStartOfItsReport(t *testing.T) {
-	rs := SubAgents()
-	c := view.Call{Name: "task", State: view.CallRunning,
-		Args: `{"input":"Rename Steer to Nudge in internal/agent.\nKeep the tests passing.","context":"fork","model":"main"}`}
-	if got, want := head(rs["task"], c), "Rename Steer to Nudge in internal/agent. (fork, main model)"; got != want {
-		t.Errorf("head: %q, want %q", got, want)
-	}
-	// The tools a call gives are named, the first four; and a task is
-	// drawn under the schema it has now, which has no context, as under
-	// the one it had (v0.0.68 declined it for want of that property).
-	now := json.RawMessage(`{"type":"object","properties":{"input":{},"tools":{},"model":{},"background":{}}}`)
-	g := view.Call{Name: "task", State: view.CallRunning, Schema: now,
-		Args: `{"input":"Find the flag.","tools":["read","glob","grep","ls","mcp__brave__brave_web_search"]}`}
-	if got, want := head(rs["task"], g), "Find the flag. (tools read glob grep ls +1)"; got != want {
-		t.Errorf("head: %q, want %q", got, want)
-	}
-	// A call that wrote the sub-agent's own prompt says so, not what.
-	withInstructions := json.RawMessage(`{"type":"object","properties":{"input":{},"tools":{},"model":{},"instructions":{},"background":{}}}`)
-	in := view.Call{Name: "task", State: view.CallRunning, Schema: withInstructions,
-		Args: `{"input":"Review main.go.","instructions":"You are a strict reviewer.","model":"main"}`}
-	if got, want := head(rs["task"], in), "Review main.go. (main model, instructions given)"; got != want {
-		t.Errorf("head: %q, want %q", got, want)
-	}
-	// A fork has its brief and nothing to say of a model or a context.
-	f := view.Call{Name: "fork", State: view.CallRunning, Args: `{"input":"Try the other fix.\nReport which holds."}`}
-	if got, want := head(rs["fork"], f), "Try the other fix."; got != want {
-		t.Errorf("fork head: %q, want %q", got, want)
-	}
-	// A model the call names by its id is shown, on either tool; the
-	// roles' default is not.
-	for args, want := range map[string]string{
-		`{"input":"Review the diff.","model":"claude-opus-9"}`:                   "Review the diff. (model claude-opus-9)",
-		`{"input":"Review the diff.","model":"subagent"}`:                        "Review the diff.",
-		`{"input":"Review the diff.","model":"` + strings.Repeat("m", 60) + `"}`: "Review the diff. (model " + strings.Repeat("m", 39) + "…)",
-	} {
-		for _, name := range []string{"task", "explore"} {
-			if got := head(rs[name], view.Call{Name: name, State: view.CallRunning, Args: args}); got != want {
-				t.Errorf("%s head for %s: %q, want %q", name, args, got, want)
-			}
-		}
-	}
-	if got := drawn(rs["task"].Body(c, false)); got != nil {
-		t.Errorf("a running task has a body: %q", got)
-	}
-	c.State, c.Output = view.CallEnded, "Done.\n\nRenamed it in 4 files.\nThe tests pass.\n"
-	if got, want := drawn(rs["task"].Body(c, false)), []string{"Done.", "Renamed it in 4 files.", "… 1 more line (ctrl+o)"}; !slices.Equal(got, want) {
-		t.Errorf("report: %q, want %q", got, want)
-	}
-	if got := drawn(rs["task"].Body(c, true)); got != nil {
-		t.Errorf("expanded, the client shows the report: %q", got)
-	}
-	// The report is the call's answer, drawn as markdown; a running
-	// call, an empty report or a failure has none, so Body draws it.
-	answerer, ok := rs["task"].(toolview.Answerer)
-	if !ok {
-		t.Fatal("the task renderer is no Answerer")
-	}
-	if got, ok := answerer.Answer(c); !ok || got != c.Output {
-		t.Errorf("answer: %q %v, want the report", got, ok)
-	}
-	for _, d := range []view.Call{
-		{Name: "task", Args: c.Args, State: view.CallRunning},
-		{Name: "task", Args: c.Args, State: view.CallEnded, Output: " \n"},
-		{Name: "task", Args: c.Args, State: view.CallEnded, Output: "Error: the sub-agent hit its turn limit"},
-		{Name: "task", Args: c.Args, State: view.CallEnded, Output: "Done.", Schema: []byte(`{"type":"object","properties":{"other":{"type":"string"}}}`)},
-	} {
-		if got, ok := answerer.Answer(d); ok {
-			t.Errorf("%+v answered %q", d, got)
-		}
-	}
-	long := view.Call{Name: "explore", Args: `{"input":"` + strings.Repeat("x", 200) + `"}`}
-	if got := head(rs["explore"], long); len([]rune(got)) != headRunes {
-		t.Errorf("a long brief is not cut to %d: %d", headRunes, len([]rune(got)))
-	}
-}
-
 func TestDiff(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -442,10 +366,10 @@ func TestTheLinesCarryTheirRoles(t *testing.T) {
 	}
 }
 
-// dax-coding's renderers and the sub-agents' are separate sets, for
+// dax-coding's renderers and the agent tools' are separate sets, for
 // two extensions, and draw no tool in common.
 func TestTheRendererSetsAreSeparate(t *testing.T) {
-	coding, agents := Renderers(""), SubAgents()
+	coding, agents := Renderers(""), Agents()
 	for name := range agents {
 		if _, ok := coding[name]; ok {
 			t.Errorf("both sets draw %s", name)
@@ -456,7 +380,7 @@ func TestTheRendererSetsAreSeparate(t *testing.T) {
 			t.Errorf("no renderer for %s", name)
 		}
 	}
-	for _, name := range []string{"task", "explore"} {
+	for _, name := range []string{agentCreateTool, agentSendTool, agentListTool} {
 		if agents[name] == nil {
 			t.Errorf("no renderer for %s", name)
 		}

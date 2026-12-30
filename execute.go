@@ -279,5 +279,5 @@ func (p program) servedExtensions(maxRead int64) ([]extension.Extension, error) 
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(exts, func(e extension.Extension) bool { return e.Tools == nil }), nil
+	return slices.DeleteFunc(exts, func(e extension.Extension) bool { return !e.Serves() }), nil
 }

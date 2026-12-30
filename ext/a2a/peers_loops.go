@@ -296,8 +296,7 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 		return c
 	}
 	c := &peerSet{hub: h, key: key, noted: note,
-		peers: map[string]*peer{}, lost: map[string]string{}, handed: map[string]Definition{},
-		defs: map[string]Definition{}, closed: map[string]int{}, closingNames: map[string]bool{}}
+		defs: map[string]Definition{}, peers: map[string]*peer{}, calling: map[string]*agentCall{}}
 	parent := h.stop
 	if key != "" {
 		parentKey := ""
@@ -330,7 +329,7 @@ func (h *hub) setLocked(key string, note loopNote) *peerSet {
 			}
 			d.why = notConfigured
 		}
-		c.handed[d.Name] = d
+		c.defs[d.Name] = d
 	}
 	h.sets[key] = c
 	return c
@@ -483,20 +482,22 @@ func (h *hub) waiting(owners []string) bool {
 	return slices.ContainsFunc(owners, func(o string) bool { return h.originWaits[o] })
 }
 
-// landed runs when the task of p's conversation contextID, t, ended: a task
+// landed runs when the work w at p ended with the task t: a task
 // cancelled ends the loop the conversation was, with the peers it
 // created. It is what is then said of the work the conversation had given on
 // (tellGiven). The session's close ends every loop itself, and waits for t.
-func (p *peer) landed(contextID string, t agenttool.Task) string {
-	if t == nil || p.c.hub.ended() != nil {
+func (p *peer) landed(w *agentCall, t agenttool.Task) string {
+	defer w.rests()
+	if p.c.hub.ended() != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
+	owner := p.c.ownerOf(w.context)
 	if st, err := t.State(ctx); err == nil && st.Status == agenttool.TaskCancelled {
-		p.c.endLoop(ctx, p.c.ownerOf(contextID))
+		p.c.endLoop(ctx, owner)
 	}
-	return p.c.tellGiven(p.c.ownerOf(contextID))
+	return p.c.tellGiven(owner)
 }
 
 // loopTool is a tool as the loop a call of it is made in runs it.
@@ -523,18 +524,21 @@ func (h *hub) in(do loopTool) func(context.Context, agenttool.Call) (agenttool.R
 // hold on it, once the message is answered and no task of the conversation is
 // left (originHolds, originWaits).
 func (p *peer) startedBy(ctx context.Context, contextID string) (rest func()) {
+	// The set and not p in what is returned: the call that keeps it may be held by
+	// its request's context for longer than a closed agent is to be.
+	c := p.c
 	o := context.WithoutCancel(ctx)
-	owner := p.c.ownerOf(contextID)
-	p.c.originMu.Lock()
-	defer p.c.originMu.Unlock()
-	if p.c.origins == nil {
-		p.c.origins = map[string]context.Context{}
+	owner := c.ownerOf(contextID)
+	c.originMu.Lock()
+	defer c.originMu.Unlock()
+	if c.origins == nil {
+		c.origins = map[string]context.Context{}
 	}
-	if p.c.originHolds[owner] == 0 {
-		p.c.origins[owner] = o
+	if c.originHolds[owner] == 0 {
+		c.origins[owner] = o
 	}
-	p.c.holdLocked(owner)
-	return func() { p.c.restOrigin(owner) }
+	c.holdLocked(owner)
+	return func() { c.restOrigin(owner) }
 }
 
 // holdOrigin keeps the origin of the conversation owner, if there is

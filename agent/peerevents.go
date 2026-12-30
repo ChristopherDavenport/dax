@@ -44,7 +44,7 @@ func (e *sessionEnv) WatchEvents(ctx context.Context, a *agentturn.Agent, types 
 	}
 	held := e.EventTypes()
 	// What is returned is said to a model, so it is in dax's words: a
-	// server's or a library's error is in the log (watchType).
+	// server's or a library's error is in the log (watchServer).
 	var not []error
 	for _, name := range types {
 		// A server's name holds no "/" (config.CheckMCPName).
@@ -71,7 +71,7 @@ func (e *sessionEnv) WatchEvents(ctx context.Context, a *agentturn.Agent, types 
 				if t.Name != typ {
 					continue
 				}
-				if _, err := s.watchType(ctx, a, server, r, t, cursors, nil); err != nil {
+				if err := s.watchServer(ctx, a, server, r, []MCPEventType{t}, cursors, nil); err != nil {
 					not = append(not, fmt.Errorf("%s: could not be watched", name))
 				}
 			}

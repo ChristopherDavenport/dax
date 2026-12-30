@@ -46,7 +46,12 @@ func inDir(dir, tool string, args json.RawMessage) json.RawMessage {
 	changed := false
 	switch tool {
 	case "definition", "references", "hover", "rename", "symbols", "diagnostics":
-		changed = under("file", false)
+		// A name alone is looked for in the project the agent works in.
+		byName := m["file"] == nil && (m["symbol"] != nil || m["query"] != nil)
+		if byName {
+			m["file"] = json.RawMessage(`""`)
+		}
+		changed = under("file", byName)
 	case "language_server":
 		// A directory means something with an ecosystem alone: none is every server.
 		var eco string

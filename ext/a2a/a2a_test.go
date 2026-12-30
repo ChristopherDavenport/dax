@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/ChristopherDavenport/agentconsole/toolview"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,9 +51,9 @@ func TestARemoteIsChecked(t *testing.T) {
 		{"no host", func(r *daxa2a.Remote) { r.URL = "https:///x" }, "https"},
 		{"credentials in the URL", func(r *daxa2a.Remote) { r.URL = "https://me:secret@reviewer.example" }, "token_env"},
 		{"a query", func(r *daxa2a.Remote) { r.URL = "https://reviewer.example/?key=secret" }, "no query"},
-		{"an empty name", func(r *daxa2a.Remote) { r.Name = "" }, "peer name"},
-		{"a name with a space", func(r *daxa2a.Remote) { r.Name = "code review" }, "peer name"},
-		{"a name starting with a digit", func(r *daxa2a.Remote) { r.Name = "1st" }, "peer name"},
+		{"an empty name", func(r *daxa2a.Remote) { r.Name = "" }, "agent name"},
+		{"a name with a space", func(r *daxa2a.Remote) { r.Name = "code review" }, "agent name"},
+		{"a name starting with a digit", func(r *daxa2a.Remote) { r.Name = "1st" }, "agent name"},
 		{"an MCP name", func(r *daxa2a.Remote) { r.Name = "mcp__x" }, "mcp__"},
 		{"a token that is not a variable", func(r *daxa2a.Remote) { r.TokenEnv = "$TOKEN" }, "token_env"},
 	} {
@@ -78,16 +79,11 @@ func TestTheExtension(t *testing.T) {
 	// The tools, the claim a message to an agent makes and
 	// the claim of a created peer on another model are owned in every
 	// session, with or without configured remotes; both claims ask until
-	// a user's rule lifts them. No remote is a tool of its own; the
-	// renderers of the tools they were are kept, for a session recorded
-	// then. A created peer may be given the tools. task_model,
-	// the removed task tool's claim, is owned too, so a rule naming it
-	// still builds; it is no tool, and is not named to a peer as refused.
-	// The removed tools are retired, and their calls still
-	// drawn.
+	// a user's rule lifts them. No remote is a tool of its own. A created
+	// peer may be given the tools. The removed tools are retired.
 	tools := []string{daxa2a.CreateTool, daxa2a.AgentsTool, daxa2a.AgentSendTool, daxa2a.AgentReadTool, daxa2a.AgentCancelTool}
 	claims := []string{daxa2a.PeerCall, "peer_files", daxa2a.ModelCall}
-	owns := slices.Concat(tools, []string{daxa2a.CloseTool}, claims, []string{"task_model"})
+	owns := slices.Concat(tools, []string{daxa2a.CloseTool}, claims)
 	none := daxa2a.New(daxa2a.Options{Subagent: scriptedSub})
 	if none.Name != "dax-a2a" || !slices.Equal(none.Owns, owns) || none.Kit == nil || none.Tools != nil {
 		t.Errorf("with no peers: %+v", none)
@@ -96,22 +92,19 @@ func TestTheExtension(t *testing.T) {
 	if !slices.Equal(e.Owns, owns) || e.Tools != nil || e.Kit == nil {
 		t.Errorf("with peers: %+v", e)
 	}
-	if want := slices.Concat(tools, []string{daxa2a.CloseTool, "task_model"}); !slices.Equal(e.PeerTools, want) {
+	if want := slices.Concat(tools, []string{daxa2a.CloseTool}); !slices.Equal(e.PeerTools, want) {
 		t.Errorf("a peer may be given %v, want %v", e.PeerTools, want)
 	}
-	if want := []string{"task", "explore", "fork", "peer_create", "peer_close", "peer_send", "peers"}; !slices.Equal(e.Retired, want) {
+	if want := []string{"explore", "fork", "peer_close", "peer_create", "peer_send", "peers", "task", "task_model"}; !slices.Equal(slices.Sorted(maps.Keys(e.Retired)), want) {
 		t.Errorf("retired %v, want %v", e.Retired, want)
 	}
-	for _, name := range e.Retired {
-		if e.Renderers("")[name] == nil || e.Origins[name] != toolview.Harness {
-			t.Errorf("a %s call of an older record is not drawn as the harness's", name)
+	for name := range e.Retired {
+		if e.Origins[name] != toolview.Harness {
+			t.Errorf("a %s call of an older record is not the harness's", name)
 		}
 	}
 	if p := e.Policy; !slices.Equal(p.Allow, slices.Concat(tools, []string{"agent_close(peer:close:*)"})) || !slices.Equal(p.Ask, claims) || len(p.Deny) != 0 || !slices.Equal(e.Lifts, claims) {
 		t.Errorf("ships rules %+v and lifts %v; a message to an agent asks by default", p, e.Lifts)
-	}
-	if r := e.Renderers(""); r["a"] == nil || r["b"] == nil {
-		t.Errorf("renderers %v", r)
 	}
 }
 
@@ -847,7 +840,7 @@ func TestAPeerIsNamedOnce(t *testing.T) {
 			Model: "scripted", Streamer: &scripted{}, Dir: t.TempDir(), UserDir: t.TempDir(), Store: agentsession.NewMemoryStore(),
 			Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: scriptedSub, Remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}, {Name: "painter", URL: up.URL}}})},
 		})
-		if err == nil || !strings.Contains(err.Error(), "peer painter is configured twice") {
+		if err == nil || !strings.Contains(err.Error(), "agent painter is configured twice") {
 			t.Errorf("err = %v", err)
 		}
 	})

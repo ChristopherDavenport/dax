@@ -2,16 +2,18 @@ package a2a
 
 // The agents a loop makes with agent_create, each served in this process by
 // agentturn's front/a2a, one Executor a peer, and reached as any agent is
-// (agents.go, peers_ids.go).
+// (agents.go, peers_ids.go). a2a-mcp has the tools, the names and the agents' state,
+// and asks its Maker, the loop's set, for each (Make).
 //
 // A created peer's definition is on the main session's record (a custom
-// entry in PeerNS), the definitions on the session's path are read at the first
-// call of a process that needs them (restore), a peer is built when it is first
-// sent to (ensure), and a conversation nothing in memory holds is read from its
+// entry in PeerNS, keep), the definitions on the session's path are read as the
+// agents are first reached (restore), a peer is built when it is first
+// sent to, and a conversation nothing in memory holds is read from its
 // child session (recordedConversations).
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,18 +29,22 @@ import (
 	"sync"
 	"sync/atomic"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/agentturn/session"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
 	"github.com/a2aproject/a2a-go/a2a"
+	a2av2 "github.com/a2aproject/a2a-go/v2/a2a"
+	a2av2client "github.com/a2aproject/a2a-go/v2/a2aclient"
 
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
+	"github.com/ChristopherDavenport/dax/internal/cutcall"
 )
 
 // CreateTool establishes a peer and runs nothing.
@@ -112,8 +118,7 @@ type Definition struct {
 	Description  string `json:"description"`
 	Instructions string `json:"instructions,omitempty"`
 	// Model is the model argument as given: "", an entry's name or an
-	// id; subagent or main on a peer created before the catalogue, which
-	// is built again on ResolvedModel.
+	// id.
 	Model string `json:"model"`
 	// ResolvedModel is the model Model named when the peer was created.
 	ResolvedModel string `json:"resolved_model"`
@@ -131,13 +136,6 @@ type Definition struct {
 	// Made are the names in Tools that were a made workspace's, which no resumed
 	// session has.
 	Made []string `json:"made,omitempty"`
-	// Place and Cloned are on the record of a peer an earlier dax gave a copy of the
-	// session's place, its own or its creator's: no session opens that again.
-	Place  string `json:"place,omitempty"`
-	Cloned bool   `json:"cloned,omitempty"`
-	// PlaceHandle names such a peer's own copy, where the record kept it. It is read and
-	// never written.
-	PlaceHandle string `json:"place_handle,omitempty"`
 	// Closed says the peer was closed (agent_close): the last entry of a name on the
 	// path being a closed one, a resumed session has no such peer, and the name is free.
 	Closed bool `json:"closed,omitempty"`
@@ -151,12 +149,29 @@ type Definition struct {
 	// which the peer has one like it.
 	Handed     []Definition `json:"handed,omitempty"`
 	Configured bool         `json:"configured,omitempty"`
-	// given marks one of Handed in the set of the peer that was given it, why
-	// says why that set does not have it, and order is where a definition stands
-	// on the path, later being more recent. None is recorded.
+	// given marks one of Handed in the set of the peer that was given it, and why
+	// says why the peer is not run. Neither is recorded.
 	given bool
 	why   string
-	order int
+}
+
+// madeByOlder is why an agent is not run whose definition this dax cannot follow.
+const madeByOlder = "it was made by an older dax, whose agents of that kind do not run any more; its session is still readable"
+
+// readDefinition is the definition data holds. One with a field this dax does not
+// know, a copy of the place to work in, or that names a model or a tool in a way that
+// is gone, is not run (why): built without that it would be another agent.
+func readDefinition(data json.RawMessage) (d Definition, ok bool) {
+	if json.Unmarshal(data, &d) != nil || !peerName.MatchString(d.Name) {
+		return d, false
+	}
+	strict := json.NewDecoder(bytes.NewReader(data))
+	strict.DisallowUnknownFields()
+	if strict.Decode(&Definition{}) != nil || d.Model == "main" || d.Model == "subagent" ||
+		slices.ContainsFunc(d.Tools, func(n string) bool { return retired[strings.TrimSpace(n)] != "" }) {
+		d.why = madeByOlder
+	}
+	return d, true
 }
 
 // toolList is the tools argument of agent_create. A list that was given
@@ -189,19 +204,37 @@ func (l *toolList) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// A struct tag names no constant, so none of these names the tool or agent_close.
+// plainLists is args, agent_create's, with each list as an array, as the server's
+// schema has it, and nothing that is null.
+func plainLists(args json.RawMessage) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(args, &m) != nil {
+		return args, nil // not an object: the server refuses it
+	}
+	for k, v := range m {
+		if slices.Contains([]string{"tools", "events", "agents"}, k) {
+			var l toolList
+			if err := json.Unmarshal(v, &l); err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			v, _ = json.Marshal([]string(l))
+			m[k] = v
+		}
+		if string(bytes.TrimSpace(v)) == "null" {
+			delete(m, k)
+		}
+	}
+	return json.Marshal(m)
+}
+
+// createArgs are the arguments of agent_create that a2a-mcp leaves to dax. The model's
+// description is of the session (Arguments).
 type createArgs struct {
-	Name         string   `json:"name" desc:"The agent's name, for messages to it: lowercase letters, digits and hyphens, a letter first. Unique in this session"`
-	Description  string   `json:"description" desc:"What the agent is for, in one line of at most 200 bytes"`
-	Instructions string   `json:"instructions,omitempty" desc:"The agent's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the agent has the default"`
-	Model        string   `json:"model,omitempty" desc:"The model the agent runs: an entry's name, or a model id as the provider spells it, which asks the user first. Leave out for the sub-agent default"`
-	Workdir      string   `json:"workdir,omitempty" desc:"A directory of the workspace for the agent to work from, relative to yours (or absolute inside the workspace); it must exist. Its relative paths and the commands it runs start there. This is focus and not isolation: it shares the same workspace and policy and can still read and write the whole of it. Leave out to work where you do"`
-	Workspace    string   `json:"workspace,omitempty" desc:"A workspace that workspaces lists, for the agent to work in: it is given that workspace's coding and check tools, and none of your own unless tools names them. Not with workdir"`
-	Tools        toolList `json:"tools,omitempty" desc:"The tools the agent is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if an agent made you, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. An agent given this tool and agent_send makes and uses agents of its own; neither is in the default set, and only an agent that holds them can give them. With agent_send alone it reaches nobody: name them in agents"`
-	// Left out of the schema where the session has no event types (makingTools).
-	// The schema is one for every loop, so it names none.
-	Events toolList `json:"events,omitempty" desc:"Event types that are to wake the agent, of those you hold, by name as the agents tool lists them. It watches them from the first message you send it: that message's task then stays open, what the agent answers to an event reaches you as a report, and cancelling that task ends the watching"`
-	Peers  toolList `json:"agents,omitempty" desc:"Agents you reach that the new one may talk to. One the user configured is the same agent, and a message to it asks as yours does. Of one you made it gets one like it, of its own and with the original's tools: your conversations with yours stay yours, and closing yours does not end its own. For this it is given agent_send and what goes with it"`
+	Model     string   `json:"model,omitempty"`
+	Workspace string   `json:"workspace,omitempty" desc:"A workspace that workspaces lists, for the agent to work in: it is given that workspace's coding and check tools, and none of your own unless tools names them. Not with workdir"`
+	Tools     toolList `json:"tools,omitempty" desc:"The tools the agent is given, by name, any of your own. Leave out for your own default set: the coding tools, or, if an agent made you, those of them you hold. It gets exactly the tools you name, and each call it makes is decided by the same policy as yours. An agent given this tool and agent_send makes and uses agents of its own; neither is in the default set, and only an agent that holds them can give them. With agent_send alone it reaches nobody: name them in agents"`
+	Events    toolList `json:"events,omitempty" desc:"Event types that are to wake the agent, of those you hold, by name as the agents tool lists them. It watches them from the first message you send it: that message's task then stays open, what the agent answers to an event reaches you as a report, and cancelling that task ends the watching"`
+	Peers     toolList `json:"agents,omitempty" desc:"Agents you reach that the new one may talk to. One the user configured is the same agent, and a message to it asks as yours does. Of one you made it gets one like it, of its own and with the original's tools: your conversations with yours stay yours, and closing yours does not end its own. For this it is given agent_send and what goes with it"`
 }
 
 // peerSet are the agents of one loop: the main conversation's, or a
@@ -228,31 +261,20 @@ type peerSet struct {
 	// created is cut by it.
 	loopCtx context.Context
 	loopEnd context.CancelFunc
-	// reaches are the configured agents the loop reaches, and handed the made
-	// ones it was given (Definition.Handed), by name, each built in this set when
-	// first sent to. No created peer takes a name of either. Both are filled when
-	// the set is made and not changed.
+	// reaches are the configured agents the loop reaches. It is filled when the set is
+	// made and not changed.
 	reaches []*entry
-	handed  map[string]Definition
 
-	mu    sync.Mutex
-	peers map[string]*peer
-	// restored says the session's path was read (restore), and lost are the
-	// created peers it defines that could not be built from it, by name, with why:
-	// they are still on the record to be closed.
-	restored bool
-	lost     map[string]string
-	// defs are the created peers the record holds a definition of and
-	// that are not built yet, by name, and spawned the spawn IDs of the
-	// conversations on the path, which a peer built later is given (serveDefined).
+	// Which agents there are, and what is asked of their names, contexts and tasks,
+	// is a2a-mcp's to know (link). mu guards what dax knows of the made ones, by name:
+	// defs are their definitions, those the loop was given among them, peers those
+	// built, and calling the loop's calls going on at one, by number (at), of which
+	// there were called.
+	mu      sync.Mutex
 	defs    map[string]Definition
-	spawned []string
-	// closed counts, by name, the peers closed on the path and in this
-	// process: the generation the next peer of the name has.
-	closed map[string]int
-	// closingNames are the peers agent_close has taken out of the set and not yet
-	// ended or put back: a send or a create naming one is told so.
-	closingNames map[string]bool
+	peers   map[string]*peer
+	calling map[string]*agentCall
+	called  int
 	// link is the loop's way to its agents (agents.go), nil until
 	// its first use; agentsMu guards it, apart from mu, since making it
 	// connects.
@@ -268,13 +290,16 @@ type peer struct {
 	// gen is the peer's generation, and def the definition it was built from.
 	gen int
 	def Definition
-	// entry is the peer as an agent of its loop's set, kit what its agents are
+	// was is the definition of the name before it, one with no name for none.
+	was Definition
+	// client and card are how its loop's server reaches it, kit what its agents are
 	// built from, one for all its conversations, and exec the executor it is
 	// served by.
-	entry *entry
-	kit   *agentkit.Kit
-	exec  *fronta2a.Executor
-	store *recordedConversations
+	client *a2av2client.Client
+	card   *a2av2.AgentCard
+	kit    *agentkit.Kit
+	exec   *fronta2a.Executor
+	store  *recordedConversations
 	// has is what the peer was given, narrowed to what its creator has: its Tools
 	// are those it is offered. holder is what it holds
 	// of the made workspaces, and level the sub-agent calls its runs are below the
@@ -286,20 +311,10 @@ type peer struct {
 	// definition that its loop holds.
 	events []string
 
-	// closing says agent_close is ending the peer: a send it cuts says why.
-	closing atomic.Bool
 	// live counts the peer's runs going (record).
 	live atomic.Int64
 
 	mu sync.Mutex
-	// contexts are the peer's conversations with the loop, in the order they
-	// began, tasks the tasks its executor named to the loop, with the context of
-	// each, and working how many messages it is at work on (peers_ids.go).
-	contexts []string
-	tasks    map[string]string
-	working  int
-	// from is the agent_send call sending into each context now (sending).
-	from map[string]string
 	// unopened is what the latest task of a conversation could not watch,
 	// and why, and cursors are the conversations' own, so an event between
 	// two tasks of one is read by the next; both by context ID
@@ -307,7 +322,7 @@ type peer struct {
 	unopened map[string]string
 	cursors  map[string]*agentturn.MemoryCursors
 	// scopes are the contexts its conversations ran under, by context ID, for
-	// what each was granted to end with the peer (finishClose).
+	// what each was granted to end with the peer (end).
 	scopes map[string]context.Context
 	// stop ends every run of the peer when it is closed (agent_close); endRuns
 	// cancels it.
@@ -315,61 +330,45 @@ type peer struct {
 	endRuns context.CancelFunc
 }
 
-// makingTools are agent_create and agent_close.
-func (h *hub) makingTools() ([]agenttool.Tool, error) {
-	createSchema, err := agenttool.SchemaFor[createArgs]()
-	if err != nil {
-		return nil, err
-	}
-	closeSchema, err := agenttool.SchemaFor[closeArgs]()
-	if err != nil {
-		return nil, err
-	}
-	// What agent_create says of events is in a session that takes some.
-	createParams, createEvents := withModelDesc(createSchema, h.sub.ModelDescription(h.env)), ""
-	if len(h.env.EventTypes()) == 0 {
-		createParams = withoutProperty(createParams, "events")
+// Arguments implements a2amcp.Maker: what agent_create takes beside a name and a
+// description. The schema is one for every loop, so it names no event types.
+func (c *peerSet) Arguments() a2amcp.Arguments {
+	var ours struct{ Properties map[string]json.RawMessage }
+	// Of a struct of this file: neither fails.
+	schema, _ := agenttool.SchemaFor[createArgs]()
+	_ = json.Unmarshal(schema, &ours)
+	ours.Properties[modelField], _ = json.Marshal(map[string]string{"type": "string", "description": c.sub.ModelDescription(c.env)})
+	events := ""
+	if len(c.env.EventTypes()) == 0 {
+		delete(ours.Properties, "events")
 	} else {
-		createEvents = " An agent given events is woken by them, as the main agent is. The agents that watch are together woken about " + strconv.Itoa(maxWatchRuns) + " times for each time the person writes, and then stop watching; " + AgentsTool + " lists the types you may give."
+		events = " An agent given events is woken by them, as the main agent is. The agents that watch are together woken about " + strconv.Itoa(maxWatchRuns) + " times for each time the person writes, and then stop watching; " + AgentsTool + " lists the types you may give."
 	}
-	return []agenttool.Tool{
-		agenttool.NewFunc(CreateTool,
-			"Make an agent, which you converse with through "+AgentSendTool+", each conversation kept between your messages. "+
-				"It runs nothing until you send it a message, and an idle one costs nothing. It lasts for this session. "+
-				"An "+AgentSendTool+" to it may follow in the same response: the two run in that order. "+
-				"It carries out a piece of work in this project, a change or an investigation: it reads, writes and edits files and runs commands under the same policy, "+
-				"then reports what it did or found. It sees only what you send it, so brief it completely. "+
-				"Its tools, unless you name others in tools: "+strings.Join(toolNames(h.env.Tools()), ", ")+". "+
-				"That is your own default set: an agent that makes another hands on those of them it holds, and only one that holds "+CreateTool+" and "+AgentSendTool+" can give those. "+
-				"For a question or an investigation that should change nothing, give it only the tools that look: tools: "+quotedNames(toolNames(h.env.ReadOnlyTools()))+". Its bash can still write where commands run unasked, as in a box, so tell it to change nothing. "+
-				"Several agents may work at once; give them separate files. Review what an agent reports before relying on it. "+
-				"Its agents argument names those you reach that the new one may talk to."+createEvents,
-			// The model argument lists the session's entries, which a
-			// struct tag cannot.
-			createParams, h.in((*peerSet).create), agenttool.WithCallResource(resourceOf(nameField)),
-			// A model the user did not choose is asked about (ModelCall,
-			// peers_rules.go).
-			agenttool.WithFacts(h.createFacts)),
-		agenttool.NewFunc(CloseTool, closeDescription, closeSchema, h.in((*peerSet).closePeer), agenttool.WithCallResource(resourceOf(nameField)),
-			// What closing claims, and drop_work too (peers_close.go).
-			agenttool.WithFacts(h.closeFacts)),
-	}, nil
+	return a2amcp.Arguments{Instructions: true, Workdir: true, Extra: ours.Properties, Describe: map[string]string{
+		"instructions": "The agent's instructions, written by you: who it is and how it works. Given, they stand in place of the default sub-agent preamble and prompt; the project's AGENTS.md still follows them. Leave out and the agent has the default",
+		"workdir":      "A directory of the workspace for the agent to work from, relative to yours (or absolute inside the workspace); it must exist. Its relative paths and the commands it runs start there. This is focus and not isolation: it shares the same workspace and policy and can still read and write the whole of it. Leave out to work where you do",
+	}, Create: "You converse with it, each conversation kept between your messages, and an idle one costs nothing. " +
+		"An " + AgentSendTool + " to it may follow in the same response: the two run in that order. " +
+		"It carries out a piece of work in this project, a change or an investigation: it reads, writes and edits files and runs commands under the same policy, " +
+		"then reports what it did or found. Brief it completely. " +
+		"Its tools, unless you name others in tools: " + strings.Join(toolNames(c.env.Tools()), ", ") + ". " +
+		"That is your own default set: an agent that makes another hands on those of them it holds, and only one that holds " + CreateTool + " and " + AgentSendTool + " can give those. " +
+		"For a question or an investigation that should change nothing, give it only the tools that look: tools: " + quotedNames(toolNames(c.env.ReadOnlyTools())) + ". Its bash can still write where commands run unasked, as in a box, so tell it to change nothing. " +
+		"Several agents may work at once; give them separate files. Review what an agent reports before relying on it. " +
+		"Its agents argument names those you reach that the new one may talk to." + events,
+		Close: "The person is asked before drop_work cancels what it does. " +
+			"A command it left running in your workspace is not stopped by the close: it goes on until it is stopped or the session ends, " +
+			"and nobody is told of its end; read it in `tasks`."}
 }
 
-// create is agent_create: it builds the peer's configuration, serves it
-// and runs nothing.
+// create is agent_create: what is refused before a2a-mcp takes the name and has the
+// peer made (Make).
 func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	a, err := agenttool.Decode[createArgs](call.Args)
+	name, err := namedArg(call.Args, nameField)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if a.Tools != nil && !slices.ContainsFunc(a.Tools, func(n string) bool { return strings.TrimSpace(n) != "" }) {
-		return agenttool.Result{}, errors.New(agents.NoToolsNamed)
-	}
-	if !peerName.MatchString(a.Name) {
-		return agenttool.Result{}, fmt.Errorf("name %q: want lowercase letters, digits and hyphens, a letter first, at most 32", a.Name)
-	}
-	if a.Name == SenderPeer {
+	if name == SenderPeer {
 		return agenttool.Result{}, fmt.Errorf("the name %s means whoever sent you your message; choose another name", SenderPeer)
 	}
 	// A peer's loop is one level below its creator's: past
@@ -382,329 +381,253 @@ func (c *peerSet) create(ctx context.Context, call agenttool.Call) (agenttool.Re
 	if _, err := agents.ModelOf(call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
-	if err := checkDefinition(a); err != nil {
-		return agenttool.Result{}, err
-	}
-	a.Description = strings.TrimSpace(a.Description)
-	// Each event type is one the creating loop holds, and the error names
-	// no other.
-	var events []string
-	for _, n := range a.Events {
-		if n = strings.TrimSpace(n); n == "" || slices.Contains(events, n) {
-			continue
-		}
-		switch held := c.eventTypes(); {
-		case len(held) == 0:
-			return agenttool.Result{}, fmt.Errorf("events: %q: you hold no event type, so an agent you make is given none", n)
-		case !slices.Contains(held, n):
-			return agenttool.Result{}, fmt.Errorf("events: %q is not an event type you hold; you hold %s", n, strings.Join(held, ", "))
-		}
-		events = append(events, n)
-	}
-	if err := c.ended(); err != nil {
-		return agenttool.Result{}, err
-	}
-	// The name and the limit are checked before the tools are resolved, so
-	// that a call they refuse starts nothing, and again after: a tool may
-	// be of a server that has to be started, which takes a while, and the
-	// loop's other calls wait on c.mu. refused is called with it held.
-	refused := func() error {
-		if _, given := c.handed[a.Name]; given {
-			return fmt.Errorf("the name %s is an agent you were given; send to it with %s, or choose another name", a.Name, AgentSendTool)
-		}
-		if _, ok := c.configured(a.Name); ok {
-			return fmt.Errorf("the name %s is an agent the user configured; send to it with %s, or choose another name", a.Name, AgentSendTool)
-		}
-		if c.closingNames[a.Name] {
-			return fmt.Errorf("the agent %s is being closed; create one of that name once it is", a.Name)
-		}
-		d, recorded := c.defs[a.Name]
-		if why := d.gone(); why != "" {
-			return fmt.Errorf("the agent %s on the record is not available: %s. Close it with %s first", a.Name, why, CloseTool)
-		}
-		if recorded || c.peers[a.Name] != nil {
-			return fmt.Errorf("an agent named %s exists; send to it with %s, or choose another name", a.Name, AgentSendTool)
-		}
-		most, whose := maxCreated, "this session"
-		if strings.HasPrefix(c.key, callerPrefix) {
-			most, whose = maxCallerCreated, "this conversation"
-		}
-		if n := len(c.defs) + len(c.peers); n >= most {
-			return fmt.Errorf("%s has created %d agents, the most it may; send to one of them with %s", whose, n, AgentSendTool)
-		}
-		return nil
-	}
-	if err = c.open(ctx); err != nil {
-		return agenttool.Result{}, err
-	}
-	var handed []Definition
-	if err = refused(); err == nil {
-		handed, err = c.originals(ctx, a.Name, a.Peers)
-	}
-	c.mu.Unlock()
+	t, err := c.agentTool(ctx, CreateTool)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if a.Workspace != "" && a.Workdir != "" {
-		return agenttool.Result{}, errors.New("workdir is a directory of your own workspace, where an agent given workspace does not work: leave one of them out")
-	}
-	workdir, err := c.workdirOf(ctx, a.Workdir)
-	if err != nil {
+	if call.Args, err = plainLists(call.Args); err != nil {
 		return agenttool.Result{}, err
 	}
-	def := Definition{Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model, Tools: []string(a.Tools), Events: events, Workdir: workdir, Workspace: a.Workspace}
-	// Before the tools are resolved, so that a workspace that closes meanwhile is still
-	// recorded as one.
-	for _, n := range def.Tools {
-		if _, made := c.env.Workspaces().Tool(strings.TrimSpace(n)); made {
-			def.Made = append(def.Made, strings.TrimSpace(n))
-		}
-	}
-	def.Handed = handed
-	made, err := c.define(ctx, def, "")
-	if err != nil {
-		return agenttool.Result{}, err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ended(); err != nil {
-		return agenttool.Result{}, err
-	}
-	// A server started for a create refused here stays running until the
-	// session ends, as any server does once started.
-	if err := refused(); err != nil {
-		return agenttool.Result{}, err
-	}
-	def.Generation = c.closed[a.Name]
-	p, err := c.serveDefined(ctx, def, made)
-	if err != nil {
-		return agenttool.Result{}, err
-	}
-	// The definition goes on the creating conversation's record before
-	// the peer can be sent to, so a peer that answers is one a resume
-	// finds. A session that records nothing has the peer for this
-	// process alone.
-	def.ResolvedModel = p.has.Model
-	if rec, _ := c.where(); rec != nil {
-		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, def); err != nil {
-			return agenttool.Result{}, fmt.Errorf("recording the agent %s: %w", a.Name, err)
-		}
-	}
-	if def.Workspace != "" {
-		who := a.Name
-		if c.key != "" {
-			who = nestedWho
-		}
-		c.env.Workspaces().Occupy(def.Workspace, who, p.atWork)
-	}
-	c.peers[a.Name] = p
-	delete(c.lost, a.Name)
-	out := fmt.Sprintf("Created the agent %s on %s with the tools %s. It also has %s, %s and %s for its own background work. It has run nothing: send it a message with %s.",
-		a.Name, p.has.Model, strings.Join(p.has.Tools, ", "), taskguide.ListTool, taskguide.OutputTool, taskguide.CancelTool, AgentSendTool)
-	if missing := p.missing(made.Tools); len(def.Tools) > 0 && len(missing) > 0 {
-		out += fmt.Sprintf(" It does not have %s, which is not there now.", strings.Join(missing, ", "))
-	}
-	if len(p.events) > 0 {
-		out += fmt.Sprintf(" It will watch %s from the first message you send it, and what it answers to an event reaches you as a report.", strings.Join(p.events, ", "))
-	}
-	if len(def.Handed) > 0 {
-		out += " It may talk to " + handedNames(def.Handed) + "."
-	}
-	return text(out), nil
+	ctx, done := c.at(ctx, &agentCall{ctx: ctx, name: name})
+	defer done()
+	return t.Execute(ctx, call)
 }
 
-// open locks c.mu with the loop's record read (restore), for the caller to
-// unlock; on an error it is not locked.
-func (c *peerSet) open(ctx context.Context) error {
+// restore is what the path to the session's leaf holds of the loop's peers, for
+// a2a-mcp: those made and not closed, each with the conversations of its
+// generation, and how many of a name were closed. It is read as the loop's agents
+// are first reached, since the kit is not built when the extension's tools are. A
+// definition on a branch the session left is not on the path, and is not kept. The last
+// of a name is the one in force. It builds no peer: each is built when it is first
+// sent to, so a session with many costs what the ones it uses cost.
+func (c *peerSet) restore(ctx context.Context) ([]a2amcp.Entry, error) {
 	if c.env.Kit() == nil {
-		return errors.New("the session is not built")
+		return nil, errors.New("the session is not built")
 	}
-	c.mu.Lock()
-	err := c.restore(ctx)
-	if err != nil {
-		c.mu.Unlock()
+	var entries []a2amcp.Entry
+	var spawned []string
+	defs, closed := map[string]Definition{}, map[string]int{}
+	var path []agentsession.Entry
+	if rec, sid := c.where(); rec != nil {
+		sess, err := rec.Store().Open(context.WithoutCancel(ctx), sid)
+		switch {
+		case err == nil:
+			path = sess.Path(sess.Leaf())
+		case !errors.Is(err, agentsession.ErrNoSession):
+			return nil, fmt.Errorf("reading the agents this session made: %w", err)
+		}
 	}
-	return err
-}
-
-// restore reads, once a process, the definitions the path to the
-// session's leaf holds: the session as the store has it now, read at
-// the first call that needs it, since the kit is not built when
-// the extension's tools are. A definition on a branch the session left
-// is not on the path, and is not kept. The last definition of a name is
-// the one in force. It builds no peer: each is built when it is first
-// sent to (ensure), so a session with many created peers costs what the
-// ones it uses cost. The caller holds c.mu.
-func (c *peerSet) restore(ctx context.Context) error {
-	if c.restored {
-		return nil
-	}
-	rec, sid := c.where()
-	if rec == nil {
-		c.restored = true
-		return nil
-	}
-	sess, err := rec.Store().Open(context.WithoutCancel(ctx), sid)
-	if errors.Is(err, agentsession.ErrNoSession) {
-		c.restored = true
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("reading the agents this session made: %w", err)
-	}
-	for i, e := range sess.Path(sess.Leaf()) {
+	for _, e := range path {
 		if l, ok := e.(*agentsession.LinkEntry); ok && l.Rel == agentsession.RelSubsession && l.SpawnID != "" {
-			c.spawned = append(c.spawned, l.SpawnID)
+			spawned = append(spawned, l.SpawnID)
 			continue
 		}
 		ce, ok := e.(*agentsession.CustomEntry)
 		if !ok || ce.NS != PeerNS {
 			continue
 		}
-		var d Definition
-		if json.Unmarshal(ce.Data, &d) != nil || !peerName.MatchString(d.Name) {
+		d, ok := readDefinition(ce.Data)
+		if !ok {
 			continue
 		}
 		if d.Closed {
-			c.closed[d.Name]++
-			delete(c.defs, d.Name)
+			entries = append(entries, a2amcp.Entry{Spec: a2amcp.Spec{Name: d.Name}, Generation: closed[d.Name], Closed: true})
+			closed[d.Name]++
+			delete(defs, d.Name)
 			continue
 		}
-		// A peer created before the catalogue may name a role, which a
-		// call may no longer: it goes on with the model the role
-		// resolved to then.
-		if slices.Contains(roles, d.Model) && d.ResolvedModel != "" {
-			d.Model = d.ResolvedModel
-		}
-		d.order = i
-		c.defs[d.Name] = d
+		defs[d.Name] = d
 	}
-	for name, d := range c.defs {
-		_, given := c.handed[name]
-		if _, ok := c.configured(name); ok || given {
-			delete(c.defs, name)
-			continue
-		}
-		if was := renamed(d.Tools); was != nil {
-			c.env.Log("agent %s: tools it was given have other names now, and it is given those: %s", name, strings.Join(was, ", "))
-		}
-		for _, h := range d.Handed {
-			renamed(h.Tools)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for name, d := range defs {
+		if _, ok := c.configured(name); !ok && !c.defs[name].given {
+			c.defs[name] = d
 		}
 	}
-	c.restored = true
-	return nil
+	for _, d := range c.defs {
+		if d.why != "" && !d.given {
+			c.env.Log("agent %s: %s", d.Name, d.why)
+		}
+		says := strings.Trim(d.Description+"; "+c.detail(d, cmp.Or(d.ResolvedModel, d.Model), d.Tools), "; ")
+		entries = append(entries, a2amcp.Entry{Spec: a2amcp.Spec{Name: d.Name, Description: says}, Generation: d.Generation, Contexts: d.contexts(spawned), Given: d.given})
+	}
+	return entries, nil
 }
 
-// ensure is the created peer name: the one built, or the one its
-// definition on the record builds now, and why not when it cannot be
-// (a tool it was given is gone, its model is no longer one of the
-// session's): that is kept in lost, as a peer that cannot be connected
-// is. A peer the loop was given (handed) is built here too. nil and "" for
-// no peer of the name. The caller holds c.mu.
-func (c *peerSet) ensure(ctx context.Context, name string) (*peer, string) {
-	if p := c.peers[name]; p != nil {
-		return p, ""
+// keep is a2amcp.Options.Keep: the definition goes on the creating conversation's
+// record before the peer can be sent to, so a peer that answers is one a resume
+// finds, and that it is closed after. A session that records nothing has the peer
+// for this process alone.
+func (c *peerSet) keep(ctx context.Context, e a2amcp.Entry) error {
+	name := e.Spec.Name
+	c.mu.Lock()
+	d := c.defs[name]
+	if w := callOf(ctx); w != nil {
+		ctx = w.ctx
 	}
-	d, ok := c.defs[name]
-	if !ok {
-		d, ok = c.handed[name]
-	}
-	if !ok {
-		return nil, c.lost[name]
-	}
-	// A given one may be in a workspace of this process: why says when not.
-	if d.why != "" {
-		return nil, fmt.Sprintf("the agent %s is not run: %s", name, d.why)
-	}
-	if why := d.gone(); !d.given && why != "" {
-		return nil, fmt.Sprintf("the agent %s is not run: %s. Its conversations are kept; to make another of the name, close this one with %s first", name, why, CloseTool)
-	}
-	// With sub-agents off, one recorded is not run: its definition is
-	// kept, for agents to list.
-	if off := c.off(); off != "" {
-		return nil, fmt.Sprintf("the agent %s is not run: %s", name, off)
-	}
-	var p *peer
-	var err error
-	if d.given {
-		p, err = c.instance(ctx, d)
-	} else {
+	if e.Closed {
+		d = Definition{Name: name, Closed: true}
 		delete(c.defs, name)
-		// Its tools are the names the record gave it, resolved again.
-		p, err = c.establish(extension.Restoring(ctx), d)
 	}
-	if err != nil && d.given {
-		// Not kept: the loop can neither close it nor make it again, so the
-		// next message tries again.
-		c.env.Log("agent %s: not built: %v", name, err)
-		return nil, fmt.Sprintf("the agent %s could not be built: %v", name, err)
+	c.mu.Unlock()
+	rec, _ := c.where()
+	if rec == nil {
+		return nil
 	}
-	if err != nil {
-		c.lost[name] = fmt.Sprintf("the agent %s could not be built again from its definition on the record: %v; its conversations are kept: create it again with %s", name, err, CreateTool)
-		c.env.Log("agent %s: not built again from its definition: %v", name, err)
-		return nil, c.lost[name]
-	}
-	if p.has.Model != d.ResolvedModel {
-		c.env.Log("agent %s: created on model %s, goes on with %s", name, d.ResolvedModel, p.has.Model)
-	}
-	c.peers[name] = p
-	return p, ""
+	_, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, d)
+	return err
 }
 
-// establish builds and serves the peer d defines, and runs nothing:
-// restore's work for a definition on the record, and agent_create's in its
-// two halves. ctx is the context of the call that makes it, which says
-// whose call it is (agents.Options.Define).
-func (c *peerSet) establish(ctx context.Context, d Definition) (*peer, error) {
-	var lost []string
-	d.Tools = slices.DeleteFunc(slices.Clone(d.Tools), func(n string) bool {
-		made := slices.Contains(d.Made, strings.TrimSpace(n))
-		if made {
-			lost = append(lost, n)
+// Make implements a2amcp.Maker: it builds the peer, serves it and runs nothing.
+// The call it is for, whose context does not cross MCP, says whose it is.
+func (c *peerSet) Make(ctx context.Context, e a2amcp.Entry, again bool) (*a2amcp.Made, error) {
+	name, w, d := e.Spec.Name, callOf(ctx), c.def(e.Spec.Name)
+	if w == nil {
+		return nil, errors.New("the call was given up")
+	}
+	if err := c.ended(); err != nil {
+		return nil, err
+	}
+	var made agents.Made
+	var err error
+	if again {
+		if why := c.unrun(d); why != "" {
+			return nil, errors.New(why)
 		}
-		return made
-	})
-	// What it was given is looked at again, against what this loop holds now.
-	handed := d.Handed
-	d.Handed = nil
-	for _, h := range handed {
-		d.Handed = append(d.Handed, c.handOn(ctx, h))
+		if d, made, err = c.redefine(w.ctx, d); err != nil {
+			c.env.Log("agent %s: not built again from its definition: %v", name, err)
+			err = fmt.Errorf("%w; its conversations are kept", err)
+		}
+	} else {
+		d, made, err = c.defineNew(w.ctx, e)
 	}
-	note := ""
-	if lost != nil {
-		note = "\n\nYou no longer have " + strings.Join(lost, ", ") + ", of a workspace made before."
-	}
-	made, err := c.define(ctx, d, note)
 	if err != nil {
 		return nil, err
 	}
-	return c.serveDefined(ctx, d, made)
+	p, err := c.serveDefined(w.ctx, d, made)
+	if err != nil {
+		return nil, err
+	}
+	if again && !d.given && p.has.Model != d.ResolvedModel {
+		c.env.Log("agent %s: created on model %s, goes on with %s", name, d.ResolvedModel, p.has.Model)
+	}
+	d.ResolvedModel = p.has.Model
+	c.mu.Lock()
+	p.was = c.defs[name]
+	c.defs[name], c.peers[name] = d, p
+	c.mu.Unlock()
+	if d.Workspace != "" {
+		who := name
+		if d.given || c.key != "" {
+			who = nestedWho
+		}
+		c.env.Workspaces().Occupy(d.Workspace, who, p.atWork)
+	}
+	says := fmt.Sprintf("It runs %s with the tools %s. It also has %s, %s and %s for its own background work.",
+		p.has.Model, strings.Join(p.has.Tools, ", "), tasktools.ListTool, tasktools.OutputTool, tasktools.CancelTool)
+	if missing := p.missing(made.Tools); len(d.Tools) > 0 && len(missing) > 0 {
+		says += fmt.Sprintf(" It does not have %s, which is not there now.", strings.Join(missing, ", "))
+	}
+	if len(p.events) > 0 {
+		says += fmt.Sprintf(" It will watch %s from the first message you send it, and what it answers to an event reaches you as a report.", strings.Join(p.events, ", "))
+	}
+	if len(d.Handed) > 0 {
+		says += " It may talk to " + handedNames(d.Handed) + "."
+	}
+	return &a2amcp.Made{Client: p.client, Card: p.card, Metadata: p.origin, NewContext: p.begin,
+		Busy: func() bool { return p.live.Load() > 0 }, End: p.end, Says: says}, nil
+}
+
+// defineNew is the peer an agent_create asks for in e, and what it is and has.
+func (c *peerSet) defineNew(ctx context.Context, e a2amcp.Entry) (Definition, agents.Made, error) {
+	fail := func(err error) (Definition, agents.Made, error) { return Definition{}, agents.Made{}, err }
+	var a createArgs
+	raw, err := json.Marshal(e.Spec.Extra)
+	if err = errors.Join(err, json.Unmarshal(raw, &a)); err != nil {
+		return fail(err)
+	}
+	switch {
+	case a.Tools != nil && !slices.ContainsFunc(a.Tools, func(n string) bool { return strings.TrimSpace(n) != "" }):
+		return fail(errors.New(agents.NoToolsNamed))
+	case len(e.Spec.Instructions) > maxInstructions:
+		return fail(fmt.Errorf("instructions: %d bytes, at most %d", len(e.Spec.Instructions), maxInstructions))
+	case a.Workspace != "" && e.Spec.Workdir != "":
+		return fail(errors.New("workdir is a directory of your own workspace, where an agent given workspace does not work: leave one of them out"))
+	}
+	// Another in the place of one that could not be built again goes on with its
+	// conversations: not one of an agent that worked where this one does not.
+	had := c.def(e.Spec.Name)
+	if why := cmp.Or(had.why, had.gone()); why != "" {
+		return fail(fmt.Errorf("the one of that name on the record is not available: %s. Close it with %s first", why, CloseTool))
+	}
+	d := Definition{Name: e.Spec.Name, Description: e.Spec.Description, Instructions: e.Spec.Instructions, Generation: e.Generation,
+		Model: a.Model, Tools: a.Tools, Workspace: a.Workspace}
+	// Each event type is one the creating loop holds, and the error names no other.
+	for _, n := range a.Events {
+		if n = strings.TrimSpace(n); n == "" || slices.Contains(d.Events, n) {
+			continue
+		}
+		switch held := c.eventTypes(); {
+		case len(held) == 0:
+			return fail(fmt.Errorf("events: %q: you hold no event type, so an agent you make is given none", n))
+		case !slices.Contains(held, n):
+			return fail(fmt.Errorf("events: %q is not an event type you hold; you hold %s", n, strings.Join(held, ", ")))
+		}
+		d.Events = append(d.Events, n)
+	}
+	if d.Handed, err = c.originals(ctx, a.Peers); err != nil {
+		return fail(err)
+	}
+	if d.Workdir, err = c.workdirOf(ctx, e.Spec.Workdir); err != nil {
+		return fail(err)
+	}
+	// Before the tools are resolved, so that a workspace that closes meanwhile is still
+	// recorded as one.
+	for _, n := range d.Tools {
+		if _, made := c.env.Workspaces().Tool(strings.TrimSpace(n)); made {
+			d.Made = append(d.Made, strings.TrimSpace(n))
+		}
+	}
+	made, err := c.define(ctx, d, "")
+	return d, made, err
+}
+
+// redefine is the peer d, of the record or given to the loop, as this process can
+// have it now, and what it is and has. Of its own tools a made workspace's are
+// gone, and what it was given is looked at again, against what this loop holds.
+func (c *peerSet) redefine(ctx context.Context, d Definition) (Definition, agents.Made, error) {
+	note := ""
+	if !d.given {
+		ctx = extension.Restoring(ctx)
+		kept := slices.DeleteFunc(slices.Clone(d.Tools), func(n string) bool { return slices.Contains(d.Made, strings.TrimSpace(n)) })
+		if len(kept) < len(d.Tools) {
+			note = "\n\nYou no longer have " + strings.Join(d.Made, ", ") + ", of a workspace made before."
+		}
+		d.Tools = kept
+		handed := d.Handed
+		d.Handed = nil
+		for _, h := range handed {
+			d.Handed = append(d.Handed, c.handOn(ctx, h))
+		}
+	}
+	made, err := c.define(ctx, d, note)
+	return d, made, err
+}
+
+// unrun says why the peer d defines, which this process has not built, is not to be:
+// "" for one a message builds.
+func (c *peerSet) unrun(d Definition) string {
+	// A given one may be in a workspace of this process: why says when not.
+	if d.why == "" && !d.given {
+		d.why = d.gone()
+	}
+	return cmp.Or(d.why, c.off())
 }
 
 // nestedWho is who works in a workspace, as its close says it, when an agent that
 // another agent made does: its name is that one's to know.
 const nestedWho = "an agent made by another agent"
-
-// instance builds and serves the loop's own peer of d, which it was given:
-// as agent_create builds one, its workspace occupied.
-func (c *peerSet) instance(ctx context.Context, d Definition) (*peer, error) {
-	made, err := c.define(ctx, d, "")
-	if err != nil {
-		return nil, err
-	}
-	p, err := c.serveDefined(ctx, d, made)
-	if err != nil {
-		return nil, err
-	}
-	if d.Workspace != "" {
-		c.env.Workspaces().Occupy(d.Workspace, nestedWho, p.atWork)
-	}
-	return p, nil
-}
-
-// copyID is the form of the name a place has, which an older record's handle may not.
-var copyID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // gone says why the peer d defines is not built again from the record, "" when it is:
 // it was made to work where it cannot now, and it never works in the shared workspace
@@ -716,13 +639,6 @@ func (d Definition) gone() string {
 	case len(d.Made) > 0 && !slices.ContainsFunc(d.Tools, func(n string) bool { return !slices.Contains(d.Made, strings.TrimSpace(n)) }):
 		// It never falls back to the default tools.
 		return "it no longer has any tool it was given, each of them a workspace's"
-	case copyID.MatchString(d.PlaceHandle):
-		// A sweep of the box server's, of any later run, returns a copy at rest once it
-		// is past the bound, and the next lands what it holds (agentworkspace's checkout).
-		return "its copy " + d.PlaceHandle + " of the session's place is not opened again: about a day after that session ended, " +
-			"later `dax --box` runs land what work it still holds as branches in the repository"
-	case d.Place != "" || d.Cloned:
-		return "it worked in a copy of the session's place, which is not opened again"
 	}
 	return ""
 }
@@ -741,8 +657,7 @@ func (p *peer) workspaceGone() string {
 
 // define is what the peer d defines is and has, never more than the loop has,
 // whichever call ctx is of (holding); a definition naming a tool the loop does
-// not hold is refused. note ends its prompt. Resolving a
-// tool may start a server, so agent_create calls this without c.mu.
+// not hold is refused. note ends its prompt. Resolving a tool may start a server.
 //
 // A peer the loop was given has its original's grant, not the loop's, at the
 // loop's level, and holds a workspace's tools as the original did. A peer
@@ -768,12 +683,10 @@ func (c *peerSet) define(ctx context.Context, d Definition, note string) (agents
 }
 
 // serveDefined builds the kit of the peer d defines, made (define), and serves
-// its agents behind front/a2a. The conversations the path records of its
-// generation are its own to go on with, also those of one that could not be built
-// again and was made anew. The caller holds c.mu.
+// its agents behind front/a2a.
 func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Made) (*peer, error) {
 	p := &peer{c: c, name: d.Name, gen: d.Generation, def: d, level: 1, holder: c.noteOf().holder.Under(),
-		contexts: d.contexts(c.spawned), tasks: map[string]string{}, from: map[string]string{}, unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}, scopes: map[string]context.Context{}}
+		unopened: map[string]string{}, cursors: map[string]*agentturn.MemoryCursors{}, scopes: map[string]context.Context{}}
 	p.stop, p.endRuns = context.WithCancel(context.Background())
 	if nestedKey(c.key) {
 		p.level = c.noteOf().level + 1
@@ -846,20 +759,22 @@ func (c *peerSet) serveDefined(ctx context.Context, d Definition, made agents.Ma
 		// words are written there (origin, and record's entries).
 		fronta2a.WithOrigins(func(_ context.Context, principal string) bool { return principal == sessionPrincipal }),
 		fronta2a.WithEscalation())
-	// Of one it was given, a peer is not told what it was established with.
-	detail := ""
-	if !d.given {
-		detail = fmt.Sprintf("model %s; tools %s", p.has.Model, strings.Join(toolNames(cfg.ResolveTools(ctx)), ", "))
-		for _, of := range [][2]string{{"working directory ", d.Workdir}, {"may talk to ", handedNames(d.Handed)}, {wokenBy, strings.Join(p.events, ", ")}} {
-			if of[1] != "" {
-				detail += "; " + of[0] + of[1]
-			}
+	return p, p.serve(ctx, c.detail(d, p.has.Model, toolNames(cfg.ResolveTools(ctx))))
+}
+
+// detail is what agents says of the peer d defines beside its description: what it was
+// established with, "" for one the loop was given, which is not told.
+func (c *peerSet) detail(d Definition, model string, tools []string) string {
+	if d.given {
+		return ""
+	}
+	detail := "model " + model + "; tools " + cmp.Or(strings.Join(tools, ", "), "the default tools")
+	for _, of := range [][2]string{{"workspace ", d.Workspace}, {"working directory ", d.Workdir}, {"may talk to ", handedNames(d.Handed)}, {wokenBy, strings.Join(c.wakes(d), ", ")}} {
+		if of[1] != "" {
+			detail += "; " + of[0] + of[1]
 		}
 	}
-	if p.entry, err = p.join(ctx, detail); err != nil {
-		return nil, fmt.Errorf("serving %s: %w", d.Name, err)
-	}
-	return p, nil
+	return detail
 }
 
 // missing are the tools named that the peer's kit does not have: one of a server
@@ -1028,25 +943,61 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
-	// A call cut with its run has no output on the record and none will come: a created
-	// peer has no call its caller answers, and what it asked was held in memory alone. It
-	// is dropped, as front/a2a drops one of a tool the peer still has (closeOwnPending),
-	// which would else take it for the caller's and refuse every later message.
+	return cutCalls(ctx, child, agentturn.Transcript(items), rec.ReadOptions()), heard, nil
+}
+
+// cutCalls is items with an output for each call that has none. A call cut
+// with its run has no output on the record and none will come: a created peer
+// has no call its caller answers, and what it asked was held in memory alone.
+// The peer reads what the main agent reads of its own (cutcall), so it does
+// not run again what may have run; front/a2a would else take the call for the
+// caller's and refuse every later message. The output is not written on the
+// record, so each dax that reads the conversation gives it again.
+func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.Transcript, opts []session.ReadOption) agentturn.Transcript {
 	answered := map[string]bool{}
 	for _, item := range items {
 		if o, ok := item.(*openresponses.FunctionCallOutput); ok {
 			answered[o.CallID] = true
 		}
 	}
-	return slices.DeleteFunc(agentturn.Transcript(items), func(item openresponses.Item) bool {
-		c, ok := item.(*openresponses.FunctionCall)
-		return ok && !answered[c.CallID]
-	}), heard, nil
+	// A record that cannot say what is pending says nothing of any call: that
+	// must not refuse the conversation for ever.
+	pending, _ := session.Pending(child, append(slices.Clone(opts), session.WithContext(ctx))...)
+	known := map[string]agentturn.PendingCall{}
+	for _, p := range pending {
+		known[p.Call.CallID] = p
+	}
+	out := make(agentturn.Transcript, 0, len(items))
+	// owed are the outputs of the calls just read, which go after the whole
+	// response, before the next message that is not the model's.
+	var owed []openresponses.Item
+	for _, item := range items {
+		switch c := item.(type) {
+		case *openresponses.FunctionCall:
+			if !answered[c.CallID] {
+				owed = append(owed, cutOutput(c, known[c.CallID]))
+			}
+		case *openresponses.Message:
+			if c.Role != openresponses.RoleAssistant {
+				out, owed = append(out, owed...), nil
+			}
+		}
+		out = append(out, item)
+	}
+	return append(out, owed...)
 }
 
-// errClosing is what a message to a peer that is being closed gets.
-func errClosing(name string) error {
-	return fmt.Errorf("the agent %s is being closed (%s); it takes no message", name, CloseTool)
+// cutOutput is the output of the call c, which p says what the record knows
+// of, the zero one when it says nothing.
+func cutOutput(c *openresponses.FunctionCall, p agentturn.PendingCall) openresponses.Item {
+	switch {
+	case p.Call == nil:
+		return openresponses.NewFunctionCallOutput(c.CallID, cutcall.Unknown)
+	case p.Reason == agentturn.PendingDeferred && !p.Dispatched,
+		p.Reason == agentturn.PendingUndispatched && p.Question != nil:
+		return openresponses.NewFunctionCallOutput(c.CallID, cutcall.Waiting)
+	}
+	return cutcall.Answer(p)
 }
 
 // text is a result of one text.

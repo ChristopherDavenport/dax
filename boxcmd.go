@@ -23,6 +23,7 @@ import (
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/agentworkspace/checkout"
 	"github.com/ChristopherDavenport/agentworkspace/container"
+	"github.com/ChristopherDavenport/workspace-mcp/connect"
 
 	"github.com/ChristopherDavenport/dax/internal/boxplace"
 )
@@ -90,7 +91,7 @@ func newBoxGoneCmds(p program) []*cobra.Command {
 		{"up", "up is gone: run `%[1]s --box` in the project, which makes the box's place and ends it with the session (box.lifetime persistent keeps one across sessions)"},
 		{"serve", "serve is gone with the box host: run `%[1]s --box` for a session's tools in a box; on another machine, log in and run it there, or use --workspace ssh://user@host/path, which runs the tools there without a box. Take a `%[1]s box serve` command out of executor.command and ~/.ssh/authorized_keys"},
 		{"pull", "pull is gone with the box host: run `%[1]s --box` in the project; with box.mode clone, the default, the work comes back as branches when the place is returned"},
-		{"proxy", "proxy is gone with the box host: it was the proxy of an older box's sidecar, and a `%[1]s --box` place starts its own. At the start of a box session %[1]s names an older box's containers and the command that removes them"},
+		{"proxy", "proxy is gone with the box host: it was the proxy of an older box's sidecar, and a `%[1]s --box` place starts its own"},
 	} {
 		cmds = append(cmds, &cobra.Command{
 			Use:    c.name,
@@ -327,18 +328,19 @@ func newBoxDownCmd(d boxDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), boxplace.ReturnTimeout)
+			ctx, cancel := context.WithTimeout(cmd.Context(), connect.BoxEndTimeout)
 			defer cancel()
 			end, verb := m.Return, "returned"
 			if how == "abandon" {
 				end, verb = m.Abandon, "abandoned"
 			}
-			r, err := end(ctx, p.ID)
+			back, err := end(ctx, p.ID)
+			r := connect.BoxReturned{Returned: back}
 			if err != nil {
-				fmt.Fprintln(cmd.OutOrStdout(), placeIndent(view.Clean(boxplace.Summary(r))))
+				fmt.Fprintln(cmd.OutOrStdout(), placeIndent(view.Clean(r.Summary())))
 				return fmt.Errorf("box down: place %s: %w", p.ID, errors.New(view.Clean(err.Error())))
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "place %s %s:\n%s\n", p.ID, verb, placeIndent(view.Clean(boxplace.Summary(r))))
+			fmt.Fprintf(cmd.OutOrStdout(), "place %s %s:\n%s\n", p.ID, verb, placeIndent(view.Clean(r.Summary())))
 			return nil
 		},
 	}

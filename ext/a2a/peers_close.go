@@ -7,7 +7,6 @@ package a2a
 // created peer is, the second is asked of the person, since it cancels the peer's work.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,17 +36,8 @@ const (
 	CloseSpec = closeSubject + "*"
 )
 
-type closeArgs struct {
-	Name     string `json:"name" desc:"The agent's name, as agents lists it"`
-	DropWork bool   `json:"drop_work,omitempty" desc:"Close the agent even while it is working, which cancels its work. The person is asked first. Leave out to close an idle one"`
-}
-
-// closeDescription is the tool's own description.
-const closeDescription = "End an agent you made with " + CreateTool + ": its conversations end, and its name is free for " + CreateTool + " again. " +
-	"One that is still working is not closed: wait for it or cancel its task, or drop_work: true closes it, cancelling what it does, and the person is asked first. " +
-	"A command it left running in your workspace is not stopped by the close: it goes on until it is stopped or the session ends, " +
-	"and nobody is told of its end; read it in `tasks`. " +
-	"An agent the user configured cannot be closed."
+// dropField is the argument that has the agent's work cancelled.
+const dropField = "drop_work"
 
 // closeSubjectMatcher matches a rule's specifier against a claim's subject: a specifier
 // that ends in :* is a prefix of it, any other is the whole.
@@ -64,40 +54,19 @@ func closeSubjectMatcher(spec string, args json.RawMessage) bool {
 	return *m.Subject == spec
 }
 
-// closeArgsOf reads agent_close's arguments; a key that is name or drop_work in another
-// case is refused, since the tool's decoder would take it and the claim would not.
-func closeArgsOf(args json.RawMessage) (closeArgs, error) {
-	var a closeArgs
-	if len(bytes.TrimSpace(args)) == 0 {
-		return a, nil
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(args, &m); err != nil {
-		return a, nil // not an object: the tool's decoder refuses it
-	}
-	for k := range m {
-		for _, f := range []string{"name", "drop_work"} {
-			if k != f && strings.EqualFold(k, f) {
-				return a, fmt.Errorf("argument %q is %q in another case; write it once, as %q", k, f, f)
-			}
-		}
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return closeArgs{}, fmt.Errorf("arguments: %w", err)
-	}
-	return a, nil
-}
-
 // closeFacts is the claim of an agent_close call: peer:close:<name>, and with drop_work
 // peer:drop:<name> too, every subject of which a policy must allow.
 func (c *hub) closeFacts(_ context.Context, args json.RawMessage) (agenttool.Facts, error) {
-	a, err := closeArgsOf(args)
-	if err != nil {
+	name, err := namedArg(args, nameField, dropField)
+	var a struct {
+		DropWork bool `json:"drop_work"`
+	}
+	if err = errors.Join(err, json.Unmarshal(args, &a)); err != nil {
 		return agenttool.Facts{}, err
 	}
-	subjects := []string{closeSubject + a.Name}
+	subjects := []string{closeSubject + name}
 	if a.DropWork {
-		subjects = append(subjects, dropSubject+a.Name)
+		subjects = append(subjects, dropSubject+name)
 	}
 	calls := make([]agenttool.FactCall, len(subjects))
 	for i, s := range subjects {
@@ -110,97 +79,27 @@ func (c *hub) closeFacts(_ context.Context, args json.RawMessage) (agenttool.Fac
 	return agenttool.Facts{Calls: calls}, nil
 }
 
-// closePeer is agent_close.
+// closePeer is agent_close, which a2a-mcp carries out (end).
 func (c *peerSet) closePeer(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
-	a, err := closeArgsOf(call.Args)
+	name, err := namedArg(call.Args, nameField, dropField)
 	if err != nil {
 		return agenttool.Result{}, err
 	}
-	if err := c.ended(); err != nil {
-		return agenttool.Result{}, err
-	}
-	if _, given := c.handed[a.Name]; given {
-		return agenttool.Result{}, fmt.Errorf("the agent %s was given to you and is not yours to close: it ends when you do", a.Name)
-	}
-	if _, ok := c.configured(a.Name); ok {
-		return agenttool.Result{}, fmt.Errorf("the agent %s is one the user configured: only one you made can be closed", a.Name)
-	}
-	if err := c.open(ctx); err != nil {
-		return agenttool.Result{}, err
-	}
-	p := c.peers[a.Name]
-	if p == nil {
-		_, unbuilt := c.defs[a.Name]
-		_, lost := c.lost[a.Name]
-		if unbuilt || lost {
-			return c.closeUnbuilt(ctx, a.Name)
-		}
-		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("no agent named %q: %s lists them", a.Name, AgentsTool)
-	}
-	// The busy check and the peer's leaving the set are one step: no send can reach
-	// the peer after the check, and one that took its turn before it is seen as busy.
-	working, err := p.beginClose(a.DropWork)
+	t, err := c.agentTool(ctx, CloseTool)
 	if err != nil {
-		c.mu.Unlock()
-		return agenttool.Result{}, fmt.Errorf("the agent %s %w", a.Name, err)
-	}
-	delete(c.peers, a.Name)
-	c.closingNames[a.Name] = true
-	c.mu.Unlock()
-	// A refusal puts the peer back as it was.
-	refuse := func(err error) (agenttool.Result, error) {
-		c.putBack(p)
 		return agenttool.Result{}, err
 	}
-	if working {
-		if !c.cancelWork(ctx, p) {
-			return refuse(fmt.Errorf("the agent %s's work did not stop in time; call %s again", a.Name, CloseTool))
-		}
-	}
-	// What it and the peers under it made is brought back first, never dropped.
-	back, err := p.holder.Close(ctx)
-	if err != nil {
-		if back != "" {
-			back += "\n"
-		}
-		return refuse(fmt.Errorf("%sthe agent %s stays: %w\nCall %s again to close it", back, a.Name, err, CloseTool))
-	}
-	p.cutRuns()
-	gave := c.finishClose(ctx, p)
-	c.mu.Lock()
-	delete(c.closingNames, a.Name)
-	c.mu.Unlock()
-	out := fmt.Sprintf("Closed the agent %s.", a.Name)
-	if back != "" {
-		out += "\n" + back
-	}
-	if working {
-		out += " Its running work was cancelled; what it answers from now on is discarded."
-	}
-	if gave != "" {
-		out += " " + gave
-	}
-	if note := c.leftNote(ctx, a.Name); note != "" {
-		out += " " + note
-	}
-	return text(out), nil
+	on, done := c.at(ctx, &agentCall{ctx: ctx, name: name, closing: true})
+	defer done()
+	// A close that is begun is waited for: its end reads the call's own context.
+	return t.Execute(context.WithoutCancel(on), call)
 }
 
-// closeUnbuilt closes the peer name, which the record defines and this process has not
-// built, so it has nothing running: a created peer's work does not outlive its process,
-// and a task of one is lost on a resume without building it. It is not built for this,
-// so one that cannot be is closed too. The caller holds c.mu, which is given back.
-func (c *peerSet) closeUnbuilt(ctx context.Context, name string) (agenttool.Result, error) {
-	delete(c.defs, name)
-	delete(c.lost, name)
-	c.closingNames[name] = true
-	c.mu.Unlock()
-	c.recordClosed(ctx, name)
+// def is the definition of the loop's made agent name, one with no name for none.
+func (c *peerSet) def(name string) Definition {
 	c.mu.Lock()
-	delete(c.closingNames, name)
-	c.mu.Unlock()
-	return text(fmt.Sprintf("Closed the agent %s.", name)), nil
+	defer c.mu.Unlock()
+	return c.defs[name]
 }
 
 // leftNote is what is said of the commands the peer called name left
@@ -237,43 +136,98 @@ func (c *peerSet) leftRunning(ctx context.Context, name string) bool {
 // atWork says the peer has a run going, or a message on its way to it or being
 // worked on.
 func (p *peer) atWork() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.live.Load() > 0 || p.working > 0
+	p.c.mu.Lock()
+	coming := slices.ContainsFunc(slices.Collect(maps.Values(p.c.calling)), func(w *agentCall) bool { return w.message && w.name == p.name })
+	p.c.mu.Unlock()
+	return p.live.Load() > 0 || coming ||
+		slices.ContainsFunc(p.c.mirrored(), func(m *mirror) bool { return m.agent == p.name && m.loop == p.c.key })
 }
 
-// beginClose marks the peer closing, which no send gets past, unless it is working and
-// force is not set, or a close has begun. It says whether the peer was working. The
-// check and the mark are made under the lock a send counts itself under (work), so a
-// send that did is seen here and one that did not is refused there.
-func (p *peer) beginClose(force bool) (working bool, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closing.Load() {
-		return false, errors.New("is being closed already")
+// halt cuts the runs of p that go on after its tasks were cancelled, and waits for
+// them, at most closeStopWait. One that does not end then leaves the peer as it was.
+func (p *peer) halt(ctx context.Context) error {
+	for until := time.Now().Add(closeStopWait); p.live.Load() > 0; time.Sleep(20 * time.Millisecond) {
+		p.cutRuns()
+		if ctx.Err() != nil || time.Now().After(until) {
+			p.goesOn()
+			return errors.New("its work did not stop in time")
+		}
 	}
-	if working = p.working > 0; working && !force {
-		return false, errors.New("is still working: wait for it or cancel its task")
-	}
-	p.closing.Store(true)
-	return working, nil
+	return nil
 }
 
-// putBack returns a peer whose close was refused to the set as it was: it takes
-// messages again, and its runs may start.
-func (c *peerSet) putBack(p *peer) {
+// goesOn has the runs of p start again after a close that did not come about.
+func (p *peer) goesOn() {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.stop.Err() != nil {
 		p.stop, p.endRuns = context.WithCancel(context.Background())
 	}
-	p.mu.Unlock()
-	p.closing.Store(false)
-	c.mu.Lock()
-	delete(c.closingNames, p.name)
-	if c.peers[p.name] == nil {
-		c.peers[p.name] = p
+}
+
+// end is a2amcp.Made's End: a2a-mcp has cancelled the peer's tasks, waited for them,
+// and lets no message to it. For agent_close it ends what is left of the peer: what
+// it and the peers under it made is brought back first, never dropped, and one whose
+// close fails has the peer stay; then its runs, the loops its conversations were
+// and its executor. What it returns is what is to be said of that. With no call it is
+// the loop or the session that ends, which ended the runs; whatever other call of the
+// loop's is at the peer then. With any other call it is one that had the peer made and
+// was given up before it was there: nothing ran, and what was before it is again.
+func (p *peer) end(ctx context.Context) (string, error) {
+	c, w := p.c, callOf(ctx)
+	if w == nil || !w.closing {
+		p.closeExec(ctx)
+		if w != nil {
+			p.cutRuns()
+			p.endScopes()
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			delete(c.peers, p.name)
+			if c.defs[p.name] = p.was; p.was.Name == "" {
+				delete(c.defs, p.name)
+			}
+		}
+		return "", nil
 	}
+	if err := p.halt(w.ctx); err != nil {
+		return "", err
+	}
+	back, err := p.holder.Close(w.ctx)
+	if err != nil {
+		p.goesOn()
+		if back != "" {
+			back += "\n"
+		}
+		return "", fmt.Errorf("%s%w", back, err)
+	}
+	p.cutRuns()
+	wctx, cancel := context.WithTimeout(ctx, closeWait)
+	defer cancel()
+	p.mu.Lock()
+	contexts := slices.Collect(maps.Keys(p.scopes))
+	p.mu.Unlock()
+	owners := make([]string, len(contexts))
+	for i, id := range contexts {
+		owners[i] = c.ownerOf(id)
+		c.endLoop(wctx, owners[i])
+	}
+	p.closeExec(ctx)
+	p.endScopes()
+	c.mu.Lock()
+	delete(c.peers, p.name)
+	delete(c.defs, p.name)
 	c.mu.Unlock()
+	said := slices.DeleteFunc([]string{back, c.tellGiven(owners...), c.leftNote(w.ctx, p.name)}, func(s string) bool { return s == "" })
+	return strings.Join(said, "\n"), nil
+}
+
+// closeExec ends the peer's executor.
+func (p *peer) closeExec(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, closeWait)
+	defer cancel()
+	if err := p.exec.Close(ctx); err != nil {
+		p.c.env.Log("agent %s: ending it after it was closed: %v", p.name, err)
+	}
 }
 
 // stopCtx is the context that ends the peer's runs.
@@ -295,60 +249,6 @@ func (p *peer) cutRuns() {
 // it cancelled them.
 var closeStopWait = 5 * time.Second
 
-// cancelWork cancels the loop's tasks that mirror the peer's work
-// and cuts its runs, and waits for them to end, at most closeStopWait: false says they
-// had not (or ctx ended).
-func (c *peerSet) cancelWork(ctx context.Context, p *peer) bool {
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeStopWait)
-	defer cancel()
-	for _, m := range c.mirrored() {
-		if m.agent == p.name && m.loop == c.key {
-			_ = m.task.Cancel(wctx)
-		}
-	}
-	p.cutRuns()
-	for p.atWork() {
-		select {
-		case <-wctx.Done():
-			return false
-		case <-time.After(20 * time.Millisecond):
-		case <-ctx.Done():
-			return false
-		}
-	}
-	return true
-}
-
-// finishClose ends what is left of a peer that is out of the set, whose work is over:
-// its place among the loop's agents, its executor, the
-// loops its conversations were, and its record, which says it was closed. It is what
-// is said of the work it had left going at agents the user configured, which ends now.
-func (c *peerSet) finishClose(ctx context.Context, p *peer) string {
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
-	defer cancel()
-	c.agentsMu.Lock()
-	if c.link != nil {
-		c.link.leave(p.entry)
-	}
-	c.agentsMu.Unlock()
-	p.mu.Lock()
-	contexts := slices.Clone(p.contexts)
-	p.mu.Unlock()
-	owners := make([]string, len(contexts))
-	for i, id := range contexts {
-		owners[i] = c.ownerOf(id)
-		c.endLoop(wctx, owners[i])
-	}
-	ectx, end := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
-	defer end()
-	if err := p.exec.Close(ectx); err != nil {
-		c.env.Log("agent %s: ending it after it was closed: %v", p.name, err)
-	}
-	p.endScopes()
-	c.recordClosed(ctx, p.name)
-	return c.tellGiven(owners...)
-}
-
 // endScopes ends what each conversation of the peer was granted, and its folds,
 // and lets go of its kit.
 func (p *peer) endScopes() {
@@ -369,17 +269,4 @@ func (p *peer) endScopes() {
 		}
 	}
 	_ = p.kit.Close()
-}
-
-// recordClosed notes that the peer name is closed: the next of the name is of the next
-// generation, and a resumed session has no such peer.
-func (c *peerSet) recordClosed(ctx context.Context, name string) {
-	c.mu.Lock()
-	c.closed[name]++
-	c.mu.Unlock()
-	if rec, _ := c.where(); rec != nil {
-		if _, err := rec.Annotate(context.WithoutCancel(ctx), PeerNS, Definition{Name: name, Closed: true}); err != nil {
-			c.env.Log("agent %s: recording that it was closed: %v; a resumed session finds it again", name, err)
-		}
-	}
 }

@@ -25,9 +25,9 @@ import (
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/authn"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/offer"
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
+	"github.com/ChristopherDavenport/workspace-mcp/servers"
 )
 
 // testSecretEnv is the variable the test server's secret tool reports,
@@ -71,8 +71,8 @@ func servedEnv() []string { return tool.DefaultEnv(nil) }
 
 // offeringOf is dir offering the servers file names, as dax workspace
 // --servers offers them: the file read by config.ParseOffered and
-// offered through internal/offer.
-func offeringOf(t *testing.T, dir, file string) *offer.Offering {
+// offered through workspace-mcp's servers.
+func offeringOf(t *testing.T, dir, file string) *servers.Offering {
 	t.Helper()
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -82,16 +82,18 @@ func offeringOf(t *testing.T, dir, file string) *offer.Offering {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var servers []offer.Server
+	var list []servers.Server
 	for _, name := range slices.Sorted(maps.Keys(parsed)) {
 		m := parsed[name]
-		servers = append(servers, offer.Server{Name: name, Description: m.Description, Command: m.Command, SecretEnv: m.SecretEnv})
+		args, err := splitCommand(m.Command)
+		must(t, err)
+		list = append(list, servers.Server{Name: name, Description: m.Description, Args: args, Secrets: m.SecretEnv})
 	}
 	local, err := workspace.NewLocal(dir, servedEnv())
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := offer.Offer(local, servers, os.LookupEnv)
+	o, err := servers.Offer(local, list)
 	if err != nil {
 		local.Close()
 		t.Fatal(err)
@@ -457,8 +459,8 @@ func TestASecretIsGivenOnlyToTheServerNamingIt(t *testing.T) {
 	// A variable that is not set, or too short to redact, fails the
 	// start, naming it and never the value.
 	for _, tc := range []struct{ value, want string }{
-		{"", "secret_env " + testSecretEnv + " is not set"},
-		{"a1b2c3", "secret_env " + testSecretEnv + " is shorter than 8 bytes"},
+		{"", "secret " + testSecretEnv + " is not set"},
+		{"a1b2c3", "secret " + testSecretEnv + " is shorter than 8 bytes"},
 	} {
 		t.Setenv(testSecretEnv, tc.value)
 		o2 := options(t, &scripted{})

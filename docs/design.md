@@ -114,10 +114,14 @@ two serves never share them. Closing stops taking A2A work first, then
 ends and waits for the runs, then refuses every write to the directory
 before it lets go of the lock. front/a2a saves a transcript when a task
 is over, so a run cut by a kill is on the session's record alone. The
-store marks a conversation while it is at work (`working/`), and the next
-serve reads those left marked once, as it starts (`takeCuts`). A run a
-person had going in such a session, or a session they hold, is left alone.
-a2a-go's tasks are not kept. The
+store marks a task while it is at work (`working/`), and as the next serve
+starts, `session/a2arecord`'s `Recover` puts what the record has of such a
+turn back into the conversation. A session that holds a run of anyone else's,
+or one a person has open, is left alone. The tasks are kept there too, so a
+caller can read, answer and cancel its task after a restart; one that was
+under way is then failed. All of it is front/a2a's `FileStore` and `Server`
+and that `Recover`; dax says where the directory is, who may call and which
+session records a conversation. The
 conversations and the served session act in one workspace at the same
 time, as parallel sub-agents do.
 
@@ -143,10 +147,7 @@ Where dax does not keep to this yet, and what each needs:
   so the offering names the set whose tools it runs. `--workspace
   ssh://` takes the same executor path (`agent.SSHWorkspace`): it needs no
   dax installed there. A server over ssh keeps the default read ceiling.
-- Agents, of `dax serve --a2a`: a2a-go's task store is in
-  memory, so a task waiting for input does not survive a restart, though
-  its conversation does, and after one the caller cannot cancel that
-  task; front/a2a writes a conversation's transcript, its escalated
+- Agents, of `dax serve --a2a`: front/a2a writes a conversation's transcript, its escalated
   calls and the task it waits on in three calls, each replacing the one
   record whole, so a crash between them leaves the record a step behind,
   not torn; and a conversation runs under the model and reasoning serve
@@ -165,14 +166,15 @@ Where dax does not keep to this yet, and what each needs:
 | Judging the calls beside the policy | `agentmonitor`: what a judge is shown of a session, the two judges, the runner that judges in the background under a cap, their record | dax-shadow: which calls it is told of (`ext/shadow/gate.go`, from the verdict alone: `Verdict.AllowedBy`, never a second decision), the live sessions, the judges' store beside the sessions', the models (`Env.UnmeteredModel`, past the session's limits, which the judges must not reach for it, counted under the extension's name in `agent.Info.Beside`); `dax sessions gc sweep` prunes the store of sessions that are gone; `shadow.go`, `dax sessions shadow`. No verdict of a judge reaches the engine, the agent or the judged session's record |
 | Reaching an agent | `a2a-mcp`: an MCP server over A2A agents, its card and client (`connect`), following tasks and finding them again, what a model reads | dax-a2a: a server and client of its own for each loop, in memory (`Env.ConnectMCP`); `agents`, `agent_send`, `agent_read`, `agent_cancel` passed to it; the claim by a configured agent's name, files read from paths, the person's answer to an approval (`Options.Approve`), events to the inbox of the call whose task they are of |
 | A made agent | `agentturn/front/a2a`, joined in memory to `a2a-mcp` | dax-a2a: `agent_create`, `agent_close`; what it is and has from `ext/agents` (`agents.Options.Define`, one `agentkit.Definition`), one kit for all its conversations (`Env.NewAgent`), each recorded as subsessions |
-| The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the mount, the A2A token, the card, a session per conversation, the conversations kept on disk under a lock; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
+| The agent served to A2A callers | `agentturn/front/a2a` over a2a-go's server | `serve_a2a.go`: the A2A token, a session per conversation, where the conversations are kept; `agent.Session.PeerConfig`, `OpenPeer` and `Viewing` |
 | Tool contract, MCP client, the facts claim | `agenttool` | `tool`: dax-coding's read, write, edit, glob, grep, ls, bash, each making the facts claim (`agenttool.Factual`), and `Files`, the tools' view of a workspace; `facts/factspolicy`: the policy's subjects and the rewrite hook from those claims |
 | Where the tools act | `agentworkspace`: the `Workspace` interface, `Starter`, and `Local`, this machine's directory | the session's workspace (`Options.Workspace`, or a `Local` over `Dir`); MCP stdio servers started in it through `Start` |
 | Where the tools run | workspace-mcp (`toolset`, `connect`, `offer`, `internal/bind`); dax | `agent/entry.go`: `agent.Workspace`, how a box, a directory over ssh or an executor is reached and what dax knows of it, and `agent.OpenWorkspace`, the one function that opens them (trust, saved grants and lists still tell an ssh directory by its recorded ref, and only the prompt's `Workspaces:` section goes by how dax reached it), with, for every session, the local directory's included, what dax itself knows of its workspace (made by dax, reached over a connection, this machine's directory), which the rest of the package asks in place of looking for an executor, and the opening of the workspace and its tools; `agent/executor.go`: `agent.Executor`, the client a session started with `--executor` runs the extensions' tools through (`connect.Remote`), with each model response's facts read together for its decisions; `agent/ssh.go`: what is the ssh entry's own and the identity of a directory there; `agent/toolsets.go`: the extensions' tool sets, served in this process over MCP in memory (`inProcess`) or served by `dax workspace-mcp serve` and `dax execute` (`workspacemcp.go`, `execute.go`, `ServedSets`) |
 | Allow, ask, deny | `agentpolicy` | `policy` merges one source per extension with the user's and the project's; dax-coding's rules, matchers and the bash splitter's use are in `ext/coding` |
 | The session record | `agentsession` | `Options.Store` or the store at `Root`, `dax sessions list`, `dax sessions verify`, `--resume`, `dax sessions gc`; or `Options.Recorder`, a recorder an evaluation runner opened (`agent/eval.go`: `HeaderOf`, `SessionOptionsOf` and `Build` for agenteval's `Runner`, a header that is not dax's refused before anything is written) |
 | AGENTS.md | `agentsmd` | the session: the chain's extent, reading it through the workspace, screening and budget |
-| Skills, memory | `agentskill`, `agentmemory` | dax-skills and dax-memory: directories, trust, scopes |
+| Skills | `agentskill` | dax-skills: directories, trust |
+| Memory | `agentmemory` and its MCP `server`, which the kit reaches (`WithMemoryServer`) as any harness reaches one, in memory here; agentkit's `memorypass` | dax-memory: where the store is, the scopes, that it is the person's, when a pass runs and who is asked |
 | Settings | dax | `internal/config` |
 | Presentation | dax (REPL); agentconsole (the terminal client) | `front.go`, `internal/render`; `toolrender` draws dax-coding's and dax-a2a's calls, and the removed sub-agent tools', in the terminal client |
 | The command line | dax | `dax.Main`; `cmd/dax` calls it with no options |
@@ -350,7 +352,9 @@ touches a path in it; the agent's first request does not hold it.
 A made workspace (`workspace_create`, `ext/workspaces`) is a place the box
 server makes or derives, on a connection of its own (`boxworkspaces.go`),
 joined to the session as an MCP server (`extension.Env.Workspaces`,
-`agent/made.go`). It is never reconnected: the connection holds the place.
+`agent/made.go`). Its `group` is the box server's own argument, with the
+workspace's name as the member's: the network is agentworkspace's. It is
+never reconnected: the connection holds the place.
 The session grants `mcp__<name>__*`, bound to the place's id and never
 kept, and agentkit's tool filter keeps the box's lifecycle tools from every
 model. The extension keeps the table; a name is used once. A close marks
@@ -414,7 +418,7 @@ the line mentions (`@S:uri`, `agent/mcpresource.go`), is marked with
 agentturn's `WithProvenance`: the prompt or the resource as
 its instructions layer, and untrusted, so the record never reads a
 server's text as the person's words. Of the memory tools a made agent has
-`memory_search` alone by default (dax-memory's `Extension.Agent`); another
+`memory_search` and `memory_read` alone by default (dax-memory's `Extension.Agent`); another
 extension's kit tool reaches it only when its `agent_create` names it.
 
 ## Tools
@@ -617,7 +621,7 @@ through a workspace over the project, the flags. The files are strict
 JSON: an unknown field is an error naming the file. A project file comes
 from a repository, so it may only tighten the policy: it may not set the
 provider, model, endpoint, instructions, skills, memory, MCP servers
-or configured agents (`peers`).
+or configured agents (`remote_agents`).
 See the README for the schema.
 
 ## Fronts
@@ -662,9 +666,11 @@ own beyond the workspace is not a caller's either: an extension's
 `PersonOnly` tools (dax-memory's memory tools, dax-skills'
 `skill_manage`) are refused to a caller and its sub-agents outright by
 a hook beside the default-mode floor (`personOnlyRefusal`), asking no
-one; dax-memory's store reads empty on a caller's context
-(`Env.Caller`), so the kit renders a caller's requests with no memory
-block; and dax-skills serves a caller only installed skills, and
+one; dax-memory has the kit keep the memory from a caller's context
+(agentkit's `WithMemoryFilter`, on `Env.Caller`), so a caller's requests
+carry no memory block and no note of a change to it, and
+`Session.PeerConfig` leaves the block out of the instructions a caller's
+record starts with; and dax-skills serves a caller only installed skills, and
 leaves the learned ones out of its catalogue (agentkit's
 `WithSkillFilter`, on `Env.Caller`).
 A front's input is
@@ -694,9 +700,9 @@ the call (agentturn RFC 0001 Composition; a made agent's call is
 escalated over A2A, below), never handed to the main agent to make under
 the conversation's grants. A call of a removed tool is asked of nobody
 and answered as an unknown tool's. An extension declares the names
-(`extension.Extension.Retired`; dax-a2a's are `task`, `explore`,
-`fork`, and `peer_create`, `peer_close`, `peer_send` and `peers`, which have
-other names now), and a name the session has a tool for today is not one. A held
+(`extension.Extension.Retired`, each with the tool that has its place;
+dax-a2a's are `task`, `explore`, `fork`, and `peer_create`, `peer_close`,
+`peer_send` and `peers`, which have other names now), and a name the session has a tool for today is not one. A held
 call of one is
 left out by `HeldPermissions` and answered by `Resume`; a live one is
 blocked by a hook of the policy engine (`Session.retiredRefusal`), so no
@@ -805,7 +811,7 @@ is:
   the configured executor's address recorded, without connecting to
   it; dax-memory's project scope is the workspace's (this machine's
   stays the directory's, so older memory is kept), with an archive
-  beside it and beside the user's (`ArchiveScope`), searched and never
+  beside it and beside the user's (agentmemory's `ArchiveScope`), searched and never
   rendered.
 - A directory over ssh is never one of this machine's. Its descriptor is
   kind `local`, the host as the URL writes it, and a ref
@@ -978,7 +984,7 @@ own are built from the same fields a program's are:
 | dax-coding | `ext/coding` | read, write, edit, glob, grep, ls, bash; their rules, matchers, aliases, the bash stamp, the prompt's nudge, renderers |
 | dax-skills | `ext/skills` | the skill tool and catalogue; grants under `--trust-skills` |
 | dax-memory | `ext/memory` | the memory tools and block; the background pass after a run |
-| dax-a2a | `ext/a2a` | `agent_create` and `agent_close`; `agents`, `agent_send`, `agent_read`, `agent_cancel` over made agents and the user's configured ones, in every session; rules that allow them and ask about `peer`, `peer_files` and `peer_model`; the guides to both; the renderers of the old tools, one a configured agent |
+| dax-a2a | `ext/a2a` | `agent_create` and `agent_close`; `agents`, `agent_send`, `agent_read`, `agent_cancel` over made agents and the user's configured ones, in every session; rules that allow them and ask about `peer`, `peer_files` and `peer_model`; the guides to both |
 | dax-plan | `ext/plan` | `exit_plan_mode`, plan mode's one ask; its renderer |
 | dax-toolsearch | `ext/toolsearch` | agentkit's `WithToolSearch` over `Env.DeferMCP`: a large MCP server's tools listed by name and loaded with `tool_search`, which its one rule allows; with it, offered servers start at their first use |
 
@@ -1070,18 +1076,14 @@ the session's policy as a sub-agent's of its name
 (`Env.ChildPolicy`), so a message to it claims nothing more; an
 `agent_create` naming a model other than the session's two claims
 `peer_model` with the id. The claims name only dax-a2a's own names.
-dax-a2a also owns `task_model`, the model claim of the `task` tool
-removed in v0.0.80, with its matcher, since the policy refuses to build
-over a rule with a specifier whose tool has no matcher; it logs one line
-for each user, project or saved rule naming `task` or `task_model`, with
-what to write or what happens now. Until v0.0.71 a configured agent was a tool named by its key;
-dax-a2a reads the session's rules (`Env.Rules`: the user's, the
-project's and the kept allows, as written) to log one line for each
-that names such a tool, with the `peer(<name>)` rule to write. `peer_create`,
-`peer_close`, `peer_send` and `peers`, the names until `agent_create`,
-`agent_close`, `agent_send` and `agents`, are aliases of those, so a rule that
-names one, a deny above all, keeps its force, its specifier too; a definition
-on the record that gives an agent one is read as giving the other (`newNames`). An
+`peer_create`, `peer_close`, `peer_send` and `peers` were the names until
+`agent_create`, `agent_close`, `agent_send` and `agents`: a rule of the user's
+or the project's that names one would match nothing, a deny too, so the session
+refuses it as it starts, with the name to write (`assembly.goneRule`), unless an
+extension has a tool of the name. A saved
+rule with a specifier on a tool that has no matcher now is left out of the
+policy (`savedRules`), which would not build over it. A definition on the
+record that this dax cannot follow is not run (`readDefinition`). An
 extension reads `Env.Rules` to say something of a rule, never to decide
 by it: what a call gets is the policy's alone.
 
@@ -1171,7 +1173,8 @@ session whose policy is off is an error. One tool value is shared by
 every agent that has it, possibly at once, so a tool that keeps state
 guards it, as agenttool's contract asks.
 
-An extension's `Tools` are execution; the tools its `Kit` adds
+An extension's `Tools`, or the set of a library's that its `Build` makes
+(dax-language's), are execution; the tools its `Kit` adds
 (memory, dax-a2a's, skill) are control and run where the
 session does. The session runs the execution through an executor, always
 over MCP (workspace-mcp's `offer` and `connect`). Given none
@@ -1388,11 +1391,11 @@ own, where under `auto` its own source (`dax:memory-pass`, at
 `policy.RankGrant`) allows the memory writers, below every ask and deny
 the user and the extensions have. It asks, through the question path a
 sub-agent's asked call takes, before it changes an entry no pass wrote
-(the journal's `Change.Session` against the passes' ledger), and
-every write it makes is conditional on the entry as it read it when it
-decided the call, before any question (`IfHash` on that hash, kept by
-call ID; a forget compares the entry again just before it, the store
-having no conditional forget). Under
+last. The run itself is agentkit's `memorypass`: the excerpt, the token
+cap, who wrote an entry (the journal's `Change.Batch`), and every write
+conditional on the entry as the pass read it when it decided the call,
+before any question; and the undo is agentmemory's, from the journal alone.
+dax decides when a pass runs, on which model, and who is asked. Under
 `propose`, and after a run that reached an open world, the pass waits
 for the person: an extension's `BeforePrompt` runs at the start of the
 person's prompt (`Session.Prompt`), before it is sent, and the prompt
@@ -1591,7 +1594,7 @@ itself (agenttool's `TaskAbout`: `background`'s command, the agent and what
 `agent_send` sent it), with no call to its owner; one that does not say, an
 MCP server's of another's or one found again after a restart, is told by its
 tool and the call's arguments as compact JSON. `tasks` writes a task the
-same way (`foreign.Work`).
+same way (`Work` of agentturn's `tools/tasks`).
 
 For the main agent's own tasks the session keeps each call's tool,
 arguments and time as its after-tool hook sees the task handed back, until
@@ -1601,7 +1604,7 @@ asks a task its state, which for a remote one is a call over the network.
 On a resume it reads them off the record, for each task the agent takes
 up again: the arguments from the call's `function_call` item and the time
 from its started `agenttool.Background` record
-(`agent/lostbackground.go`). A task no hook saw, a call cut as it
+(`Session.takeUp`). A task no hook saw, a call cut as it
 returned, is told from the conversation, with no time.
 
 The note is hidden rather than marked with provenance because it is the
@@ -1669,28 +1672,31 @@ after untrusted input, so event text can lead to calls the rules allow.
 
 A server's `events` block (the user's config alone) subscribes the
 session to MCP Events (SEP-3415) by poll. Each configured event type is
-a source the agent watches (`agent/mcpwatch.go`): agentturn's
-`Agent.Watch` over mcpclient's `Remote.EventSource`, with the id
+a source the agent watches (`agent/mcpwatch.go`, by
+`agentkit.WatchMCPEvents`): agentturn's `Agent.Watch` over mcpclient's
+`Remote.EventSource`, with the id
 `mcpclient.SourceID` (a hash of the server, type and arguments), the
 source "server type", and the consent `config`, since only the user's
 config may name events. agentturn records each as an
 `agenttool.background` record of kind `source`, started before its
 first event and ended by any path, retries a failed watch from the
-saved cursor after a backoff, and ends them all when the session
-closes. A server whose session ends is started again
+saved cursor after a backoff of at most a minute, for as long as the
+session lasts, and ends them all when the session closes. A server whose session ends is started again
 (`Remote.Refresh`). An event is recorded under the trigger
 `source-event` (source "server type", ref the event id, `source_id`,
 `event_type` and `event_time` beside), and its header names the
 server. A watch past the bound is refused, and resumes from the last
 cursor taken once there is room.
 
-The cursors are kept in `~/.dax/mcp-events.json` (private, locked),
-under the source's id, and read from the key the poll loop before kept
-(`server|type|hash`) until a cursor is saved under the new one. A
+The cursors are kept in `~/.dax/mcp-events` (private), a file a
+source (`agentkit.DirCursors`), and are the person's, not a session's: a new
+session hears what came since the last one, and of two at once each goes by its
+own place while it lasts. A made agent's are in memory, for its context alone. A
+cursor not there yet is read from the file dax kept up to v0.0.119. A
 cursor is saved only once a run has taken its event, and a poll that
 found nothing keeps its position, so a restart neither skips an event
-nor loses one. On resume, dax's lost-work sweep and
-`session.EndLostSources` end what the process before left open, before
+nor loses one. On resume, agentkit's
+`Control.TakeUp` takes up or ends what the process before left open, before
 any server is watched. `session: "dedicated"`, the events in a
 session record of their own that a view attaches to, is defined but not
 served: it would need a second session hosted in the process with its

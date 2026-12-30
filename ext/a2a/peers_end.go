@@ -16,12 +16,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	a2amcp "github.com/ChristopherDavenport/a2a-mcp"
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agenttool"
@@ -31,7 +33,6 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
-	"github.com/ChristopherDavenport/workspace-mcp/tools/taskguide"
 )
 
 // closeWait is how long the session's close waits for the peers' runs
@@ -53,10 +54,10 @@ type ending struct {
 	// runs counts the peers' runs going, each from its record to its
 	// release.
 	runs sync.WaitGroup
-	// mirrors are the loops' tasks at their agents until their loops see them end, and
-	// sending counts, by loop, the messages being sent that have none yet (room).
+	// mirrors are the loops' tasks at their agents until their loops see them end.
 	mirrors map[*mirror]struct{}
-	sending map[string]int
+	// persons and callers are what the loops of each class share (limits).
+	persons, callers *a2amcp.Limit
 	// given is, by loop, the work it had given agents that was still going when its
 	// own task ended, until whoever waits for that task is told (tellGiven).
 	given map[string][]givenOn
@@ -129,75 +130,34 @@ func (c *hub) run() (release func(), err error) {
 // one loop may, so a caller does not use up the person's share.
 const classShare = 4
 
-// room takes a place for a message of the loop before it is sent, so that
-// messages sent at once cannot all find room. The loop's messages being
-// worked on, those being sent and those with a task, are at most
-// max_subagents, and its class's at most classShare times that. The place is
-// given up by unsent, or kept by the task's mirror.
-func (c *peerSet) room() error {
-	caller := strings.HasPrefix(c.key, callerPrefix)
+// limits are how many messages the loop's agents may be at work on at once:
+// max_subagents, and its class's at most classShare times that.
+func (c *peerSet) limits() []*a2amcp.Limit {
+	most := c.env.MaxSubagents()
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
-	n, all := 0, 0
-	count := func(loop string, k int) {
-		if strings.HasPrefix(loop, callerPrefix) != caller {
-			return
-		}
-		all += k
-		if loop == c.key {
-			n += k
-		}
+	class := &c.persons
+	if strings.HasPrefix(c.key, callerPrefix) {
+		class = &c.callers
 	}
-	for loop, k := range c.sending {
-		count(loop, k)
+	if *class == nil {
+		// So that a very large max_subagents does not overflow.
+		*class = a2amcp.NewLimit(min(most, math.MaxInt/classShare)*classShare, limitName)
 	}
-	for m := range c.mirrors {
-		if !m.over {
-			count(m.loop, 1)
-		}
-	}
-	most := c.env.MaxSubagents()
-	// Divided, so a very large max_subagents does not overflow.
-	if n < most && all/classShare < most {
-		if c.sending == nil {
-			c.sending = map[string]int{}
-		}
-		c.sending[c.key]++
-		return nil
-	}
-	if n < most {
-		n = all
-	}
-	return fmt.Errorf("%d messages to agents are being worked on, the most there may be (max_subagents); wait for one's answer, or stop one with %s", n, taskguide.CancelTool)
+	return []*a2amcp.Limit{a2amcp.NewLimit(most, limitName), *class}
 }
 
-// track adds m to the mirrors, which takes over the place of its message
-// when sent says it took one.
-func (c *hub) track(m *mirror, sent bool) {
+// limitName is what a refusal names the limits by.
+const limitName = "max_subagents"
+
+// track adds m to the mirrors.
+func (c *hub) track(m *mirror) {
 	c.endMu.Lock()
 	defer c.endMu.Unlock()
-	if sent {
-		c.unsentLocked(m.loop)
-	}
 	if c.mirrors == nil {
 		c.mirrors = map[*mirror]struct{}{}
 	}
 	c.mirrors[m] = struct{}{}
-}
-
-// unsent gives up the place of a message of the loop that came to no task.
-func (c *peerSet) unsent() {
-	c.endMu.Lock()
-	defer c.endMu.Unlock()
-	c.unsentLocked(c.key)
-}
-
-// unsentLocked takes one from the messages of loop being sent. The caller
-// holds endMu.
-func (c *hub) unsentLocked(loop string) {
-	if c.sending[loop]--; c.sending[loop] == 0 {
-		delete(c.sending, loop)
-	}
 }
 
 // rested notes that the work of m is over: it counts no more. Its loop may not see the
@@ -277,7 +237,8 @@ const endedWithAgent = "the task of the agent that began it ended"
 // endedWith is record, a made agent's agentturn.Config.ToolRecorder, but that a task
 // cancelled as the agent's own task ended is recorded as that. front/a2a closes the
 // tasks of an agent whose task ends as agentturn closes a session's, whose reason then
-// says that the session closed. While the session does close, it is so.
+// says that the session closed, before what the agent the work was given to said of its
+// end, which is kept. While the session does close, it is so.
 func (c *hub) endedWith(record agenttool.RecordFunc) agenttool.RecordFunc {
 	if record == nil {
 		return nil
@@ -286,15 +247,19 @@ func (c *hub) endedWith(record agenttool.RecordFunc) agenttool.RecordFunc {
 	return func(ctx context.Context, rec *agenttool.Record) error {
 		var b agenttool.Background
 		if rec == nil || rec.NS != agenttool.BackgroundNS || json.Unmarshal(rec.Data, &b) != nil ||
-			b.Phase != agenttool.BackgroundEnded || b.Kind != agenttool.BackgroundKindTask || b.Reason != closed || c.ended() != nil {
+			b.Phase != agenttool.BackgroundEnded || b.Kind != agenttool.BackgroundKindTask || c.ended() != nil {
 			return record(ctx, rec)
 		}
-		b.Reason = string(agenttool.TaskCancelled) + ": " + endedWithAgent
-		said, err := agenttool.RecordOf(b)
+		said, ok := strings.CutPrefix(b.Reason, closed)
+		if !ok || said != "" && !strings.HasPrefix(said, ": ") {
+			return record(ctx, rec)
+		}
+		b.Reason = string(agenttool.TaskCancelled) + ": " + endedWithAgent + said
+		again, err := agenttool.RecordOf(b)
 		if err != nil {
 			return err
 		}
-		return record(ctx, said)
+		return record(ctx, again)
 	}
 }
 

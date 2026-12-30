@@ -18,13 +18,10 @@
 package boxservice
 
 import (
-	"encoding/json"
-	"strings"
-
 	"github.com/ChristopherDavenport/agentconsole/toolview"
-	"github.com/ChristopherDavenport/agentpolicy"
 
 	"github.com/ChristopherDavenport/workspace-mcp/box"
+	"github.com/ChristopherDavenport/workspace-mcp/rules"
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/policy"
@@ -43,21 +40,6 @@ var Tools = []string{"services", "service_logs", "service_restart"}
 // A user's ask or deny rule for a service tool still holds.
 func Rules() policy.Rules {
 	return policy.Rules{Allow: []string{"services", "service_logs", "service_restart(service:restart:*)", "service_restart(place:*)"}}
-}
-
-// subjectMatcher matches a rule's specifier against a claim's subject: a specifier
-// that ends in :* is a prefix of it, any other is the whole.
-func subjectMatcher(spec string, args json.RawMessage) bool {
-	var m struct {
-		Subject *string `json:"subject"`
-	}
-	if err := json.Unmarshal(args, &m); err != nil || m.Subject == nil {
-		return false
-	}
-	if p, ok := strings.CutSuffix(spec, "*"); ok && strings.HasSuffix(p, ":") {
-		return strings.HasPrefix(*m.Subject, p)
-	}
-	return *m.Subject == spec
 }
 
 // Instructions are what the model is told when the session has services: under 60 words.
@@ -82,7 +64,7 @@ func New(o Options) extension.Extension {
 		SetTools: Tools,
 		ReadOnly: []string{"services", "service_logs"},
 		Policy:   Rules(),
-		Matchers: extension.FixedMatchers(map[string]agentpolicy.ToolMatcher{"service_restart": {Match: subjectMatcher}}),
+		Matchers: extension.FixedMatchers(rules.Matchers("service_restart")),
 		Origins:  origins,
 		// The calls drawn in the terminal client, from the record alone.
 		Renderers: func(string) toolview.Renderers { return toolrender.Services() },

@@ -161,9 +161,6 @@ func TestASessionWithCallsOfARemovedToolStillResumes(t *testing.T) {
 					t.Errorf("the model was not told %q:\n%s", want, all)
 				}
 			}
-			if _, ok := peers.Renderers("")[name]; !ok {
-				t.Errorf("a %s call has no renderer", name)
-			}
 			origins, err := extension.Origins([]extension.Extension{peers})
 			if err != nil {
 				t.Fatal(err)
@@ -389,74 +386,4 @@ func TestALiveCallOfARemovedToolAsksNobody(t *testing.T) {
 			t.Errorf("asked about %q, want the task call", *asked)
 		}
 	})
-}
-
-// A rule "yes, always" saved that names a removed tool, fork, task or
-// task's model claim, is told of at the start, with what to expect, once,
-// whether or not the session's options hold it too.
-func TestASavedRuleOfARemovedToolIsLogged(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	userDir := t.TempDir()
-	var logged []string
-	sub := agents.Options{Model: "scripted"}
-	opts := Options{
-		Model: "scripted", Streamer: &oldTaskSeen{}, Dir: t.TempDir(), UserDir: userDir, Store: agentsession.NewMemoryStore(),
-		Policy:     &policy.Settings{Builtin: true, Fallback: "ask"},
-		Extensions: []extension.Extension{daxa2a.New(daxa2a.Options{Subagent: sub})},
-		Log: func(format string, args ...any) {
-			if line := fmt.Sprintf(format, args...); strings.Contains(line, "matches nothing") {
-				logged = append(logged, line)
-			}
-		},
-	}
-	first, err := New(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	desc := first.ws.Descriptor()
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if len(logged) != 0 {
-		t.Fatalf("logged %q with nothing saved", logged)
-	}
-	file := DefaultGrantsFile(userDir)
-	for _, rule := range []string{"task_model(opus-9)", "task", "fork"} {
-		if err := saveGrant(file, desc, rule, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	second, err := New(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := second.Close(); err != nil {
-		t.Fatal(err)
-	}
-	said := "(saved, " + file + ") names the task tool, removed in v0.0.80, so it matches nothing: it was saved by \"yes, always\": "
-	want := []string{
-		`[allow rule "task_model(opus-9)" ` + said + "you are asked again before an agent runs that model]",
-		`[allow rule "task" ` + said + "nothing replaces it, since the agent tools are allowed]",
-		`[allow rule "fork" (saved, ` + file + `) names the fork tool, which has been removed, so it matches nothing: it was saved by "yes, always": nothing replaces it, since the agent tools are allowed]`,
-	}
-	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
-		t.Errorf("logged %q, want %q", logged, want)
-	}
-
-	// A reopen's options hold the file's rules already.
-	logged = nil
-	carried := *opts.Policy
-	carried.Saved = []string{"task_model(opus-9)", "task", "fork"}
-	opts.Policy = &carried
-	third, err := New(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := third.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
-		t.Errorf("with the options holding the rules, logged %q, want %q", logged, want)
-	}
 }

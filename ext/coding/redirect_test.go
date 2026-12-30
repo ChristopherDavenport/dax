@@ -15,6 +15,7 @@ import (
 // whatever the fallback; before, the target was its raw text, so the
 // deny was an ask, and an allow fallback wrote .env.
 func TestARedirectIsDecidedAsTheFileItWrites(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for name, content := range map[string]string{".env": "SECRET=1\n", "README.md": "# hi\n", "sub/a.txt": "a\n"} {
 		p := filepath.Join(dir, name)

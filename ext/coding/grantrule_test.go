@@ -15,6 +15,7 @@ import (
 // command, and build tools with a command-running flag or variable:
 // go test -exec, make --eval).
 func TestTheOfferedGrantIsAPrefixOnlyFromTheAllowlist(t *testing.T) {
+	t.Parallel()
 	ws, files := local(t, t.TempDir())
 	offer := grantRule(extension.ToolEnv{Workspace: ws, Files: files})
 	exact := func(line string) string { return "bash(" + line + ")" }

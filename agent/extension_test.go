@@ -351,6 +351,22 @@ func TestTheSessionClosesTheExtensionsTools(t *testing.T) {
 			t.Errorf("closed %d times, want once", n)
 		}
 	})
+	// What an agent left running is then not recorded as ended (recordAgentEnds).
+	t.Run("a tool that cannot end what it ran says so", func(t *testing.T) {
+		left := errors.New("it may still run")
+		o := options(t, &echo.Adapter{})
+		o.Extensions = append(o.Extensions, extension.Extension{Name: "acme", Tools: func(extension.ToolEnv) []agenttool.Tool {
+			return []agenttool.Tool{fn("held", nil, agenttool.WithCloser(func() error { return left }))}
+		}})
+		s, err := New(context.Background(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if err := s.closeTools(); !errors.Is(err, left) {
+			t.Errorf("the tools' close: %v, want %v", err, left)
+		}
+	})
 	t.Run("when a kit option fails", func(t *testing.T) {
 		var closed atomic.Int32
 		o := options(t, &echo.Adapter{})

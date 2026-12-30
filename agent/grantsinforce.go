@@ -115,7 +115,12 @@ func (s *Session) savedRules(given []string, kept keptGrants) []string {
 			out = append(out, r)
 		}
 	}
-	return out
+	// One with a specifier on a tool of an older dax, which has no matcher, would
+	// stop the session, and nobody wrote it.
+	return slices.DeleteFunc(out, func(r string) bool {
+		tool, _, spec := strings.Cut(r, "(")
+		return spec && s.modes.matched != nil && !s.modes.matched(tool)
+	})
 }
 
 // applySaved puts the saved rules in force into the session's policy, and

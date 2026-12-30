@@ -4,6 +4,7 @@ package a2a
 // each stays in a quoted value.
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -100,6 +101,20 @@ func TestAnIDThatNamesNoTaskIsNotGiven(t *testing.T) {
 	} {
 		if got := (&heardTask{Task: namedTask{id: c.id}, context: c.context}).Names(); got != c.want {
 			t.Errorf("Names of %.20q in %q is %q, want %q", c.id, c.context, got, c.want)
+		}
+	}
+}
+
+type refTask struct{ namedTask }
+
+func (refTask) Ref() json.RawMessage { return json.RawMessage(`{"kind":"k"}`) }
+
+// The loop's record of an agent's task has the ref its owner gave it, or none.
+func TestAHeardTaskHasItsOwnersRef(t *testing.T) {
+	t.Parallel()
+	for want, task := range map[string]agenttool.Task{`{"kind":"k"}`: refTask{}, "": namedTask{}} {
+		if got := string(agenttool.TaskRefOf(&heardTask{Task: task})); got != want {
+			t.Errorf("ref %q, want %q", got, want)
 		}
 	}
 }

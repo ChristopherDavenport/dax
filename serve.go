@@ -27,7 +27,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	neturl "net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -130,9 +129,6 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 	}
 	defer cleanup()
 	url := scheme + "://" + servedHost(ln.Addr())
-	// The A2A conversations' runs end when serving does.
-	peersCtx, endPeers := context.WithCancel(context.WithoutCancel(ctx))
-	defer endPeers()
 	var (
 		peers                  *a2aPeers
 		a2aToken, a2aTokenFile string
@@ -153,21 +149,14 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 		if err := checkA2AWorkspace(si.Workspace, sess.UserDir(), f.memoryDir, storeRoot(sess, f.sessions)); err != nil {
 			return err
 		}
-		var base *neturl.URL
-		if f.a2aURL != "" {
-			if base, err = checkA2AURL(f.a2aURL); err != nil {
-				return err
-			}
-		}
 		dir := f.a2aDir
 		if dir == "" {
 			dir = a2aDir(storeRoot(sess, f.sessions), f.hostDir, si.Workspace)
 		}
-		peers, err = newA2APeers(sess, a2aOptions{
-			base: base, version: f.info.Version, dir: dir,
+		peers, err = newA2APeers(ctx, sess, a2aOptions{
+			url: f.a2aURL, version: f.info.Version, dir: dir,
 			tokens:   map[string]string{a2aToken: a2aPrincipal},
 			escalate: f.a2aEscalate,
-			stop:     peersCtx,
 		})
 		if err != nil {
 			return err
@@ -247,7 +236,6 @@ func (f *serveFront) Run(ctx context.Context, sess *agent.Session) error {
 	if peers != nil {
 		peers.close(drain)
 	}
-	endPeers()
 	if sess.State().Running {
 		sess.Abort()
 		for deadline := time.Now().Add(drain); sess.State().Running && time.Now().Before(deadline); {
@@ -468,7 +456,7 @@ func serveHandler(sess *agent.Session, dir, token string, peers *a2aPeers, logf 
 	mux.Handle(controlPrefix+"/", http.StripPrefix(controlPrefix, ctl))
 	mux.Handle(storePrefix+"/", http.StripPrefix(storePrefix, store))
 	if peers != nil {
-		peers.mount(mux)
+		peers.server.Mount(mux)
 	}
 	return mux, func() { store.Close() }
 }

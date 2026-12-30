@@ -20,7 +20,7 @@ func TestPeerToolsSayWhatSideWorkNeeds(t *testing.T) {
 		daxa2a.CreateTool: {
 			"unless you name others in tools: read, write, edit, glob, grep, ls, bash",
 			`only the tools that look: tools: ["read","glob","grep","ls","bash"]`,
-			"It sees only what you send it",
+			"sees only what you send it",
 			"Several agents may work at once; give them separate files",
 			"Review what an agent reports before relying on it",
 			"in the same response: the two run in that order",

@@ -43,6 +43,7 @@ func hostileRepo(t *testing.T, config string) string {
 // R2-1 of the second review: a clean filter named in .git/config ran
 // under an auto-allowed git status; gpg.program under %GG.
 func TestGitCommandsAskWhenTheRepositoryNamesAProgram(t *testing.T) {
+	t.Parallel()
 	hostile := map[string]string{
 		"filter.x.clean":              "[filter \"x\"]\n\tclean = touch PROBE; cat\n",
 		"filter.x.smudge":             "[filter \"x\"]\n\tsmudge = cat\n",
@@ -101,6 +102,7 @@ func TestGitCommandsAskWhenTheRepositoryNamesAProgram(t *testing.T) {
 }
 
 func TestPercentGInAFormatAsks(t *testing.T) {
+	t.Parallel()
 	for _, cmd := range []string{
 		"git log --pretty=format:%GG -1", "git log --pretty=format:%GS -1", "git log --format=%GK", "git show --format=%G? HEAD",
 		"git log --pretty=%H%GG", "git log --format='%h %GS'",
@@ -118,6 +120,7 @@ func TestPercentGInAFormatAsks(t *testing.T) {
 // auto-allowed git commands to files and repositories outside the
 // workspace.
 func TestGitAsksWhenTheRepositoryIsSomewhereElse(t *testing.T) {
+	t.Parallel()
 	cmds := []string{"git status", "git diff", "git log -p", "git show HEAD", "git log --oneline -n 3"}
 	other := hostileRepo(t, "")
 	secretHome := t.TempDir()
@@ -174,6 +177,7 @@ func TestGitAsksWhenTheRepositoryIsSomewhereElse(t *testing.T) {
 // user's own rule allowed was not auto-allowed, so it ran as typed,
 // with the repository's fsmonitor.
 func TestAMixedLineAsksWhenTheRepositoryNamesAProgram(t *testing.T) {
+	t.Parallel()
 	probe := filepath.Join(t.TempDir(), "PROBE")
 	script := filepath.Join(t.TempDir(), "fsmon")
 	os.WriteFile(script, []byte("#!/bin/sh\ntouch "+probe+"\n"), 0o755)

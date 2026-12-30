@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
+	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -124,6 +126,9 @@ func (t fullTask) Output(ctx context.Context, since int64) ([]byte, int64, error
 }
 func (fullTask) About() string { return "the work" }
 func (fullTask) Names() string { return "its names" }
+func (fullTask) Ref() json.RawMessage {
+	return json.RawMessage(`{"kind":"k"}`)
+}
 
 // A task has its owner's ID unless a running task has it: one that ended
 // holds none, one a resumed session took up again does, and a task handed
@@ -173,7 +178,10 @@ func TestATaskKeepsItsIDUnlessARunningTaskHasIt(t *testing.T) {
 			if a, b := agenttool.AboutOf(got), agenttool.AboutOf(tc.task); a != b {
 				t.Errorf("about %q, want %q", a, b)
 			}
-			if n, ok := tc.task.(extension.NamedTask); ok && got.(extension.NamedTask).Names() != n.Names() {
+			if a, b := agenttool.TaskRefOf(got), agenttool.TaskRefOf(tc.task); string(a) != string(b) {
+				t.Errorf("ref %s, want %s", a, b)
+			}
+			if n, ok := tc.task.(tasktools.Named); ok && got.(tasktools.Named).Names() != n.Names() {
 				t.Error("the names its owner knows it by are lost")
 			}
 		})

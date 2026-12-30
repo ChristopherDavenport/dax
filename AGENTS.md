@@ -79,10 +79,11 @@ package's shape.
 - `ext/boxfetch` (dax-box): claims a box's `fetch` (set workspace-mcp/fetch), asked of the person by default, unasked in a clone box.
 - `ext/boxcheck` (dax-check): owns the check set (workspace-mcp/check: `check`, `check_status`, `check_output`), allowed unasked: claims a box's, an executor's or ssh's (in any executor session, its text given only when the set is bound), or builds the in-place set itself (`checks_local.go` in the root), served as the session's other tools are: the checks file's and, by default, those derived from the project's ecosystem, whose run asks first.
 - `ext/boxservice` (dax-service): claims the service set a workspace serves (workspace-mcp/service: `services`, `service_logs`, `service_restart`; a box serves it when its host config has `services`), in any executor session; allowed unasked (a restart touches only the place's own throwaway service, which starts empty).
-- `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` (or a box's host config) turns them on, and in an executor session claimed where served, never failing the session; its rules allow every call but a server's start, which asks (not in a clone box).
+- `ext/language` (dax-language): language servers as tools (workspace-mcp's `language` set), off unless `language_servers` (or a box's host config) turns them on, and in an executor session claimed where served, never failing the session; its rules allow every call but the start of a server the person did not name, which asks (not in a clone box); an A2A caller's stop or rescan asks, and its start ends no other server. In process it is the library's own set (`Extension.Build`).
 - `ext/workspaces` (dax-workspaces): `workspace_create`, `workspaces` and `workspace_close`, over the program's `Maker` and `extension.Env.Workspaces`.
 - `ext/tasks` (dax-tasks): `tasks`, `task_output` and `task_cancel`
-  over the agent's open tasks (agenttool RFC 0002).
+  (agentturn's `tools/tasks`) over the tasks each agent may see: its own, a
+  caller's apart, and those others left running in the workspace.
 - `ext/toolsearch` (dax-toolsearch): large MCP servers' tools held
   back until `tool_search` loads them (agentkit's `WithToolSearch`
   over `Env.DeferMCP`, `agent/mcpdefer.go`).
@@ -100,12 +101,11 @@ package's shape.
   client (`agent/executor.go`, `agent.Executor`). dax's tool sets for
   them are `agent/toolsets.go`. A session given no executor serves them
   with the same `offer` server in its own process and reaches it over MCP
-  in memory: no tool of an extension is called directly.
+  in memory: no tool of an extension is called directly. An MCP server's
+  command starts through workspace-mcp's `servers`, never in dax itself.
 - `internal/boxconfig`: the box host config and its validation, a session's request of it and what it resolves to; the standard library alone.
-- `internal/boxplace`: the project a box is of, its images and secret references, and a box session's place as workspace-mcp's in-process box server: the box host config as the maker's options, the box server's options (its checks too, and a return's check lines), the MCP units beside the place (workspace-mcp's `unit`) with their secrets and the sweep of dead ones, the names of containers an older dax's box host left, and the harness's lifecycle client.
+- `internal/boxplace`: the project a box is of, its images and secret references, and the box host config and a session's request mapped to the config of workspace-mcp's in-process box server (`command.NewBoxServer`), which makes the place and runs the MCP units beside it. The client that makes and ends places, and the words of a return, are workspace-mcp's `connect.Box`.
 - `internal/config`: the JSON config layers, validation, `Resolve`.
-- `internal/offer`: MCP servers that hold secrets, and those `dax
-  workspace --servers` offers.
 - `internal/authn`: dax's bearer tokens and the tunnel's proof.
 - `internal/acp`: ACP's JSON-RPC wire and v1 messages.
 - `internal/cmdline`: `Split`, a command line as a program and its
@@ -121,7 +121,7 @@ package's shape.
   through the agents dax made.
 - `internal/askedby`: who asks a question for the person: the tool, and the
   agent dax made that runs it.
-- `internal/foreign`: what a remote chooses, a task's ID, its status or what it says it is about, as written in the model's text outside any markers, plain or cut and quoted; and what a line of `tasks` and of the background note says a task is.
+- `internal/foreign`: cuts and quotes what a remote chose for the model's text outside any markers; a task's ID, status and subject are written by `tools/tasks`.
 
 ## Siblings
 
@@ -231,5 +231,5 @@ an `Unreleased` changelog line:
   (`--executor`, MCP servers, the key command) goes through
   `internal/cmdline`'s `Split`. `internal/authn` and `internal/acp` are
   standard library only, and so is `internal/boxconfig`.
-  `internal/boxplace` may import agentworkspace's root, `checkout`, `container` and `ecosystem`, agentecosystem's root, `agenttool`, workspace-mcp's `box`, `command` (its services config), `connect`, `language`, `maker`, `place`, `tools`, `toolset` and `unit` (the box server, its units and its lifecycle client) and `internal/boxconfig`. `internal/config` takes its box types from `internal/boxconfig`, so it stays free of the maker and docker. Bearer tokens are `internal/authn`'s:
+  `internal/boxplace` may import agentworkspace's root, `checkout` and `container`, agentecosystem's `checks`, workspace-mcp's `box` (its check type), `command`, `language`, `tools`, `toolset` and `unit` and `internal/boxconfig`. `internal/config` takes its box types from `internal/boxconfig`, so it stays free of the maker and docker. Bearer tokens are `internal/authn`'s:
   no dax code uses a library's `BearerTokens` or `WithBearerToken`.

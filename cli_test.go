@@ -518,14 +518,14 @@ func TestTheLaunchersVariablesDoNotReachTheToolsHere(t *testing.T) {
 func TestAPeersTokenReachesNoToolHere(t *testing.T) {
 	h := home(t)
 	t.Setenv("REVIEWER_BEARER", "s3cret-bearer")
-	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"peers":{"reviewer":{"url":"https://r.example","token_env":"REVIEWER_BEARER"}}}`)
+	write(t, filepath.Join(h, ".config", "dax", "config.json"), `{"remote_agents":{"reviewer":{"url":"https://r.example","token_env":"REVIEWER_BEARER"}}}`)
 	proj := t.TempDir()
 	s, err := settingsOf(local(t, proj), "", config.Flags{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var p program
-	exts, err := p.selected(choice{Peers: s.Peers})
+	exts, err := p.selected(choice{RemoteAgents: s.RemoteAgents})
 	if err != nil {
 		t.Fatal(err)
 	}

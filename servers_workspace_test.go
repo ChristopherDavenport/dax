@@ -19,8 +19,8 @@ import (
 	"github.com/ChristopherDavenport/dax/agent"
 	"github.com/ChristopherDavenport/dax/internal/authn"
 	"github.com/ChristopherDavenport/dax/internal/config"
-	"github.com/ChristopherDavenport/dax/internal/offer"
 	"github.com/ChristopherDavenport/dax/policy"
+	"github.com/ChristopherDavenport/workspace-mcp/servers"
 )
 
 // A servers workspace on the command line: dax workspace, granted
@@ -249,7 +249,7 @@ func TestADialedServersWorkspaceThatHangsDoesNotHoldTheClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer local.Close()
-	o, err := offer.Offer(local, plain, os.LookupEnv)
+	o, err := servers.Offer(local, plain)
 	if err != nil {
 		t.Fatal(err)
 	}

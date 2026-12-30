@@ -28,9 +28,11 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
+	"github.com/ChristopherDavenport/agentworkspace/mcpworkspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/render"
 )
 
 // notStarted is the state of a server offered to a session and not started
@@ -62,14 +64,15 @@ func (o Options) startsAtFirstUse() bool {
 
 // offeredDial is the dial of the offered server m, each start of it, its
 // first and every restart: refused unless its workspace still lists it as it
-// did when the session opened.
+// did when the session opened. Its diagnostics are cleaned here, by a cleaner
+// of each start's own, so a character one start's output ends inside never
+// joins the next's.
 func offeredDial(m MCPServer) mcpDial {
-	dial := mcpOffered(m.offeredBy, m.declared, m.Name)
 	return func(ctx context.Context) (mcp.Transport, error) {
 		if err := stillDeclared(ctx, m); err != nil {
 			return nil, err
 		}
-		return dial(ctx)
+		return mcpworkspace.ServerTransport(m.offeredBy, m.declared, render.CleanWriter(mcpWarnings(m.Name))), nil
 	}
 }
 

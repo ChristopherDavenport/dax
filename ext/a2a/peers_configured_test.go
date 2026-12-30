@@ -46,7 +46,7 @@ func TestAMessageToAnAgentAsks(t *testing.T) {
 			{daxa2a.AgentSendTool, agentSend("scout", "hi")},
 		}, 0, "", "peer saw 1 user messages: [hi]"},
 		{"an unknown agent is refused by the tool", nil, nil, [][2]string{send("nobody")}, 0, "", `there is no agent "nobody"`},
-		{"a created peer may not take an agent's name", nil, nil, [][2]string{{daxa2a.CreateTool, `{"name":"painter","description":"another"}`}}, 0, "", "the name painter is an agent the user configured; send to it with agent_send"},
+		{"a created peer may not take an agent's name", nil, nil, [][2]string{{daxa2a.CreateTool, `{"name":"painter","description":"another"}`}}, 0, "", "the name painter is an agent that was configured; send to it with agent_send"},
 		{"agent in another case is refused", []string{"peer(*)"}, nil, [][2]string{{daxa2a.AgentSendTool, `{"Agent":"staging","input":"hi"}`}}, 0, "", "in another case"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

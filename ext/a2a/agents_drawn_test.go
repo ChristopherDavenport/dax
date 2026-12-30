@@ -4,6 +4,7 @@ package a2a_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestTheAgentToolsAreDrawn(t *testing.T) {
 		t.Fatalf("outputs %q", asked)
 	}
 
-	rs := toolrender.Peers()
+	rs := toolrender.Agents()
 	call := func(name, args, out string) view.Call {
 		c := view.Call{Name: name, Args: args, Output: out, State: view.CallEnded}
 		tl, ok := s.Kit.LookupTool(name)
@@ -62,7 +63,7 @@ func TestTheAgentToolsAreDrawn(t *testing.T) {
 	}{
 		{call(daxa2a.AgentSendTool, look, sent), "scout: look", `↗ running as task "` + taskOf(t, sent) + `"`},
 		{call(daxa2a.AgentReadTool, about, read), "scout task " + taskOf(t, sent), answer},
-		{call(daxa2a.AgentsTool, `{}`, list), "1 agent", "agent scout"},
+		{call(daxa2a.AgentsTool, `{}`, list), "1 agent", "agent scout: you made it; idle; contexts " + strconv.Quote(contextOf(t, sent))},
 		{call(daxa2a.AgentSendTool, again, refused), "scout: more", "The message was not taken."},
 		{call(daxa2a.AgentSendTool, join, joined), "scout: more", "delivered into its working task"},
 		{call(daxa2a.AgentSendTool, `{"agent":"nobody","input":"x"}`, unknown), "nobody: x", `there is no agent "nobody"; the agents are ["scout"]`},

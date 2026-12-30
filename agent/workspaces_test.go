@@ -478,7 +478,7 @@ func TestACreatedPeerReadsItsWorkspaces(t *testing.T) {
 	}
 	got := sectionOf(model.childReqs[0].Instructions)
 	want := "Workspaces:\n- dax-app-1a2b3c4d (yours; container, isolated, /work, no network): " + boxStandard + "\n" +
-		"- laptop (not isolated, network): memory_search\n\n" +
+		"- laptop (not isolated, network): memory_*\n\n" +
 		"Each tool acts in the workspace that lists it.\nWorkspaces do not share files: send content, not paths."
 	if got != want {
 		t.Errorf("the peer reads\n%q\nwant\n%q", got, want)

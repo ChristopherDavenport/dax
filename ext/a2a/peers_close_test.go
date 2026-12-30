@@ -27,7 +27,7 @@ var (
 		return [2]string{daxa2a.CloseTool, `{"name":"` + name + `","drop_work":true}`}
 	}
 	noSuch    = func(name string) string { return `there is no agent "` + name + `"` }
-	noneNamed = func(name string) string { return `no agent named "` + name + `"` }
+	noneNamed = func(name string) string { return `there is no agent "` + name + `"` }
 )
 
 // The tool is offered with the two arguments and a description that says what
@@ -44,7 +44,7 @@ func TestPeerCloseIsAToolWithTwoArguments(t *testing.T) {
 			t.Errorf("the schema %s lacks %s", tl.Parameters(), want)
 		}
 	}
-	for _, want := range []string{"name is free", "drop_work: true", "cancelling what it does", "the person is asked"} {
+	for _, want := range []string{"name is free", "close it with drop_work, which cancels what it does", "The person is asked"} {
 		if !strings.Contains(tl.Description(), want) {
 			t.Errorf("the description %q lacks %q", tl.Description(), want)
 		}
@@ -69,8 +69,8 @@ func TestPeerCloseEndsAPeerAndFreesItsName(t *testing.T) {
 		t.Fatalf("%d outputs, want 8: %q", len(out), out)
 	}
 	for i, want := range map[int]string{
-		1: "R says:", 2: noneNamed("ghost"), 3: "painter is one the user configured", 4: "Closed the agent reviewer.",
-		5: "painter", 6: noSuch("reviewer"), 7: "Created the agent reviewer",
+		1: "R says:", 2: noneNamed("ghost"), 3: "painter was configured: only one you made can be closed", 4: "Closed the agent reviewer.",
+		5: "painter", 6: noSuch("reviewer"), 7: "Made the agent reviewer",
 	} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
@@ -100,7 +100,7 @@ func TestAResumedSessionDoesNotReviveAClosedPeer(t *testing.T) {
 	if strings.Contains(out[0], "reviewer") {
 		t.Errorf("agents lists the closed one: %q", out[0])
 	}
-	for i, want := range []string{"", noSuch("reviewer"), "Created the agent reviewer", "no such context or task of yours", "R says:"} {
+	for i, want := range []string{"", noSuch("reviewer"), "Made the agent reviewer", "no such context or task of yours", "R says:"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}
@@ -135,12 +135,12 @@ func TestPeerCloseRefusesAWorkingPeerUnlessDropWork(t *testing.T) {
 		t.Fatalf("outputs %q", outs)
 	}
 	out := outs[2:]
-	for i, want := range []string{"the agent builder is still working: wait for it or cancel its task", "Closed the agent builder.", "Created the agent builder"} {
+	for i, want := range []string{"the agent builder is still working: wait for it, cancel its task with agent_cancel", "Closed the agent builder.", "Made the agent builder"} {
 		if !strings.Contains(out[i], want) {
 			t.Errorf("output %d = %q, want %q", i, out[i], want)
 		}
 	}
-	for _, want := range []string{"Its running work was cancelled; what it answers from now on is discarded.", "A command it left running goes on"} {
+	for _, want := range []string{"Its work was cancelled: no answer comes from it.", "A command it left running goes on"} {
 		if !strings.Contains(out[1], want) {
 			t.Errorf("the close with drop_work = %q, want %q", out[1], want)
 		}
@@ -193,7 +193,7 @@ func TestPeerCloseOfAnAgentWhoseCallWaits(t *testing.T) {
 	if _, err := closing(t, s, `{"name":"scout"}`); err == nil || !strings.Contains(err.Error(), "is still working") {
 		t.Errorf("closing it while its call waits: %v", err)
 	}
-	if out, err := closing(t, s, `{"name":"scout","drop_work":true}`); err != nil || !strings.Contains(out, "Its running work was cancelled") {
+	if out, err := closing(t, s, `{"name":"scout","drop_work":true}`); err != nil || !strings.Contains(out, "Its work was cancelled") {
 		t.Errorf("dropping its work: %q, %v", out, err)
 	}
 	if id := next(t, closed, "withdrawal"); id != q.ID {
@@ -262,7 +262,7 @@ func TestABranchBeforeAClosedPeerHasThePeer(t *testing.T) {
 	}
 	t.Cleanup(func() { again.Close() })
 	out := answered(t, again, agent.Rules{})
-	if n := len(out); n < 2 || !strings.Contains(out[n-2], "reviewer: created") || !strings.Contains(out[n-1], "R says:") {
+	if n := len(out); n < 2 || !strings.Contains(out[n-2], `agent "reviewer"`) || !strings.Contains(out[n-1], "R says:") {
 		t.Errorf("the branch before the close has no such agent: %q", out)
 	}
 }

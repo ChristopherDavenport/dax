@@ -36,11 +36,16 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	workspace "github.com/ChristopherDavenport/agentworkspace"
 	"github.com/ChristopherDavenport/openresponses"
+	"github.com/ChristopherDavenport/workspace-mcp/toolset"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ChristopherDavenport/dax/policy"
 	"github.com/ChristopherDavenport/dax/tool"
 )
+
+// Serves says the extension has tools of its own for an executor to run (Tools or
+// Build), rather than claiming those another serves, or none.
+func (e Extension) Serves() bool { return e.Tools != nil || e.Build != nil }
 
 // ToolSet names a tool set an executor serves: its ID and its version, as
 // workspace-mcp's toolset names them.
@@ -114,6 +119,12 @@ type Extension struct {
 	// control: they run where the session does, and never go to the
 	// executor.
 	Tools func(ToolEnv) []agenttool.Tool
+	// Build, in place of Tools, gives the extension's Set whole, for one a
+	// library already makes a toolset.Builder of: with the tools the set says are
+	// read-only, what it gives other sets' tools (toolset.Set.Beside) and what it
+	// closes with the session. Its ID and version must be the Set's, and its tools
+	// among SetTools; all that is said of Tools holds for them.
+	Build toolset.Builder
 	// ReadOnly names the Tools that only look (Env.ReadOnlyTools), which
 	// dax-a2a names to the main agent as the ones to give a
 	// peer that is to investigate: a tool none of
@@ -154,14 +165,16 @@ type Extension struct {
 	// error.
 	PeerTools []string
 	// Retired names tools the extension, or one before it, offered once
-	// and that no longer exist: dax-a2a's task, explore, fork, peer_create
-	// and peer_send. A call of one is answered as an unknown tool's and nobody
+	// and that no longer exist, each with the tool a rule is to name in its
+	// place, "" for none: dax-a2a's task, explore, fork, peer_create
+	// and peer_send. A rule of the user's or the project's on one is an error
+	// as the session starts, since it would match nothing, a deny too. A call of one is answered as an unknown tool's and nobody
 	// is asked about it, whether the model makes it now or a resumed
 	// session holds it for approval. A name the session has a tool for today, this
 	// extension's or another's, is not retired. It is for a tool that is
 	// gone, not for one an option of the session leaves out, whose held
 	// call is still the person's to decide.
-	Retired []string
+	Retired map[string]string
 	// Agent is what the extension gives an agent the session makes
 	// (dax-a2a's agent_create), beside its Tools: opts are options of that
 	// agent's kit, as Kit's are of the main agent's (dax-memory's store), and
@@ -197,8 +210,7 @@ type Extension struct {
 	// the session's ToolEnv, as the tools are.
 	Matchers func(ToolEnv) map[string]agentpolicy.ToolMatcher
 	// Aliases are names a rule may use for the extension's
-	// tools: dax-coding's Read stands for read, grep, glob and ls, and
-	// dax-a2a's peer_create for agent_create, which took its place.
+	// tools: dax-coding's Read stands for read, grep, glob and ls.
 	Aliases map[string][]string
 	// Policy are the rules the extension ships. They are trusted and
 	// rank with every extension's, below the user's config: an
@@ -564,15 +576,6 @@ type SharedTask struct {
 	Task agenttool.Task
 }
 
-// NamedTask is implemented by a task that the tools of the extension that made it
-// know by ids of their own, as dax-a2a's know an agent's. Names says them in a few
-// words, for the model, which task_output shows: what first told the model may be
-// folded away. What another chose in it is quoted. "" says there are none.
-type NamedTask interface {
-	agenttool.Task
-	Names() string
-}
-
 // agentNameKey carries the name of the agent whose run it is.
 type agentNameKey struct{}
 
@@ -654,9 +657,9 @@ type Env interface {
 	// its sub-agents' (dax serve --a2a), and names it: who and the
 	// session that records it. A caller is not the person: an extension
 	// that holds the person's own data beyond the workspace shows a
-	// caller none of it, as dax-memory's store does, which reads empty
-	// on a caller's context, so a caller's requests carry no memory
-	// block (PersonOnly refuses the tools).
+	// caller none of it, as dax-memory has the kit do with the memory
+	// (agentkit's WithMemoryFilter), so a caller's requests carry no
+	// memory block (PersonOnly refuses the tools).
 	Caller(ctx context.Context) (who string, ok bool)
 	// CarryCaller is to, made the context of the same A2A caller as from
 	// when from is a caller's (Caller), and to as it is otherwise. It
@@ -795,8 +798,9 @@ type Env interface {
 	// session's agent watches them (agentturn's Agent.Watch, with the
 	// consent of the user's config), for an agent of an extension's own
 	// (dax-a2a's watching peers): on ctx, whose values the runs an event
-	// starts have, each subscription's cursor kept in cursors. A watch
-	// that ends, for good or after failing in a row, stays ended. It opens
+	// starts have, each subscription's cursor kept in cursors. A watch goes
+	// on through an outage of its server, and one that ends for good stays
+	// ended. It opens
 	// what it can: the error says of each type it could not watch which and
 	// why, one to a line and none of it a server's words, and the others are
 	// watched.
@@ -945,14 +949,16 @@ func claims(by map[string]Extension, e Extension, name string) (keep bool, other
 	prev, ok := by[name]
 	switch {
 	case !ok:
-	case slices.Contains(e.Retired, name):
+	case retires(e, name):
 		return false, ""
-	case !slices.Contains(prev.Retired, name):
+	case !retires(prev, name):
 		return false, prev.Name
 	}
 	by[name] = e
 	return true, ""
 }
+
+func retires(e Extension, name string) bool { _, ok := e.Retired[name]; return ok }
 
 // Summarizers are the extensions' summarizers for a session rooted at
 // dir, for a front to hand the terminal client beside Renderers. Two
