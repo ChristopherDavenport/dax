@@ -8,8 +8,10 @@ package agent
 // force only while the server that has the name is that one.
 
 import (
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ChristopherDavenport/agentpolicy"
 
@@ -114,16 +116,42 @@ func (m MCPServer) identity() *grantServer {
 	return &id
 }
 
+// serverIDs is which server each MCP server connected is, by the name its
+// tools are under: what a grant of one of them is bound to. It is nil for a
+// server that cannot be identified. Nothing else is locked while its lock is
+// held, so a caller may hold any.
+type serverIDs struct {
+	mu     sync.Mutex
+	byName map[string]*grantServer
+}
+
+// set keeps which server has name now.
+func (ids *serverIDs) set(name string, id *grantServer) {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	if ids.byName == nil {
+		ids.byName = map[string]*grantServer{}
+	}
+	ids.byName[name] = id
+}
+
+// remove forgets the server called name.
+func (ids *serverIDs) remove(name string) {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	delete(ids.byName, name)
+}
+
+// all is which server each name is of now, a copy.
+func (ids *serverIDs) all() map[string]*grantServer {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	return maps.Clone(ids.byName)
+}
+
 // setMCPIdentity keeps which server has name now, once it is one the
 // session connects.
-func (s *Session) setMCPIdentity(name string, id *grantServer) {
-	s.serversMu.Lock()
-	defer s.serversMu.Unlock()
-	if s.mcpIDs == nil {
-		s.mcpIDs = map[string]*grantServer{}
-	}
-	s.mcpIDs[name] = id
-}
+func (s *Session) setMCPIdentity(name string, id *grantServer) { s.mcpIDs.set(name, id) }
 
 // serverState is what the session knows of the server whose tools a rule
 // names.
@@ -157,7 +185,10 @@ func (o ruleOwner) identity() *grantServer {
 }
 
 // ruleServer is whose tools rule names now.
-func (s *Session) ruleServer(rule string) ruleOwner {
+func (s *Session) ruleServer(rule string) ruleOwner { return s.mcpIDs.owner(rule) }
+
+// owner is whose tools rule names now.
+func (ids *serverIDs) owner(rule string) ruleOwner {
 	if !namesMCPTool(rule) {
 		return ruleOwner{state: ruleOfNoServer}
 	}
@@ -165,9 +196,9 @@ func (s *Session) ruleServer(rule string) ruleOwner {
 	if !ok {
 		return ruleOwner{state: serverAbsent}
 	}
-	s.serversMu.Lock()
-	defer s.serversMu.Unlock()
-	switch id, has := s.mcpIDs[name]; {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	switch id, has := ids.byName[name]; {
 	case !has:
 		return ruleOwner{state: serverAbsent}
 	case id == nil:

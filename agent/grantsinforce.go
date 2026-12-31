@@ -10,7 +10,6 @@ package agent
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 
@@ -72,11 +71,7 @@ func grantsInForce(kept keptGrants, servers map[string]*grantServer) (inForce []
 }
 
 // identities is which server each name is of now.
-func (s *Session) identities() map[string]*grantServer {
-	s.serversMu.Lock()
-	defer s.serversMu.Unlock()
-	return maps.Clone(s.mcpIDs)
-}
+func (s *Session) identities() map[string]*grantServer { return s.mcpIDs.all() }
 
 // heldLine is the one line a session says at its start of the rules of
 // held that file keeps and it holds back, and why; "" for none. A rule

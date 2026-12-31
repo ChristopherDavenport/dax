@@ -85,26 +85,60 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 		return GrantOffer{}
 	}
 	call := st.Pending[i].Call
-	v, ok := s.Kit.Engine().Deferred(st.RunID, callID)
-	if !ok || v.Action != agentturn.Defer || v.Rule != nil || v.Hooked {
+	if v, ok := s.Kit.Engine().Deferred(st.RunID, callID); !ok || !offerable(v) {
 		return GrantOffer{}
 	}
-	rule := call.Name
-	if fn, ok := s.grantRules[call.Name]; ok {
-		rule = fn(ctx, call.Name, json.RawMessage(call.Arguments))
-	}
-	if r, err := agentpolicy.ParseRules(rule); rule == "" || err != nil || len(r) != 1 {
-		return GrantOffer{}
-	}
-	return GrantOffer{Rule: rule, Saved: s.keepable(rule)}
+	return offerGrant(ctx, s.grantRules[call.Name], call.Name, json.RawMessage(call.Arguments), s.mcpIDs.owner, s.opts.grantsFile())
 }
 
-// keepable says whether rule can be kept for the project: a rule of an
-// MCP server's tool only while dax can say which server it is, and never
-// one of a made workspace's.
+// offerable says whether a call deferred as v says may be offered a grant: the
+// policy asked for want of a rule, and no hook did.
+func offerable(v agentpolicy.Verdict) bool {
+	return v.Action == agentturn.Defer && v.Rule == nil && !v.Hooked
+}
+
+// grantRuleFor is the one rule a grant of a call of the tool name with args is
+// made of, in the words of fn, the tool's GrantRule, or with no fn the tool's
+// bare name; "" for none.
+func grantRuleFor(ctx context.Context, fn func(context.Context, string, json.RawMessage) string, name string, args json.RawMessage) string {
+	rule := name
+	if fn != nil {
+		rule = fn(ctx, name, args)
+	}
+	if r, err := agentpolicy.ParseRules(rule); rule == "" || err != nil || len(r) != 1 {
+		return ""
+	}
+	return rule
+}
+
+// offerGrant is what is offered beside such a call, once it may be offered a
+// grant at all: the rule, and whether it can be kept in the grants file file,
+// "" for never, by whose tools owner says the rule names.
+func offerGrant(ctx context.Context, fn func(context.Context, string, json.RawMessage) string, name string, args json.RawMessage, owner func(rule string) ruleOwner, file string) GrantOffer {
+	rule := grantRuleFor(ctx, fn, name, args)
+	if rule == "" {
+		return GrantOffer{}
+	}
+	return GrantOffer{Rule: rule, Saved: canKeep(rule, owner, file)}
+}
+
+// canKeep says whether rule can be kept for the project in file: a rule of an
+// MCP server's tool only while dax can say which server it is, and never one
+// of a made workspace's.
+func canKeep(rule string, owner func(rule string) ruleOwner, file string) bool {
+	if file == "" {
+		return false
+	}
+	if !namesMCPTool(rule) {
+		return true
+	}
+	id := owner(rule).identity()
+	return id != nil && id.Origin != originWorkspace
+}
+
+// keepable says whether rule can be kept for the project.
 func (s *Session) keepable(rule string) bool {
-	id := s.ruleServer(rule).identity()
-	return s.opts.grantsFile() != "" && (!namesMCPTool(rule) || id != nil && id.Origin != originWorkspace)
+	return canKeep(rule, s.mcpIDs.owner, s.opts.grantsFile())
 }
 
 // Grant makes the grant a person chose with their approval of the
@@ -456,14 +490,8 @@ func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) Grant
 	if !ok || a.name != q.Call.Name {
 		return GrantOffer{}
 	}
-	rule := a.name
-	if fn, ok := s.grantRules[a.name]; ok {
-		rule = fn(ctx, a.name, a.args)
-	}
-	if r, err := agentpolicy.ParseRules(rule); rule == "" || err != nil || len(r) != 1 {
-		return GrantOffer{}
-	}
-	return GrantOffer{Rule: rule}
+	// Kept in no file: a question's grant is the session's alone.
+	return offerGrant(ctx, s.grantRules[a.name], a.name, a.args, s.mcpIDs.owner, "")
 }
 
 // GrantQuestion makes the session grant a person chose with their yes to

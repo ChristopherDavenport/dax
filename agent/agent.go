@@ -794,10 +794,9 @@ type Session struct {
 	// as Info.MCP lists them.
 	servers   []MCPServerInfo
 	serversMu sync.Mutex
-	// mcpIDs is, by name, which server each MCP server the session
-	// connects is, as a saved grant records it, nil for one it cannot
-	// identify; serversMu guards it.
-	mcpIDs map[string]*grantServer
+	// mcpIDs is which server each MCP server the session connects is, as
+	// a saved grant records it.
+	mcpIDs serverIDs
 	// made are the workspaces made in the session (made.go).
 	made madeWorkspaces
 	// starting are the names of the servers being started mid-session
@@ -2355,7 +2354,7 @@ func (s *Session) RemoveMCP(label string) error {
 func (s *Session) removeMCP(name, label string) error {
 	err := s.Kit.RemoveMCP(label)
 	s.serversMu.Lock()
-	delete(s.mcpIDs, name)
+	s.mcpIDs.remove(name)
 	delete(s.held, name)
 	delete(s.deferred, name)
 	s.made.remove(name)
