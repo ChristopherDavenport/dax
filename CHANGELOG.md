@@ -5,6 +5,14 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a background task's result, a message or an event that arrived while an approval waited was lost when dax stopped before you answered. It is in the record from when it arrives. Where a task ended and its result was lost all the same, a resume tells the model once that it did not reach the conversation.
+- Fixed: an agent's task no longer waits for ever where the question it had put to you was withdrawn by an older answer that arrived late.
+- Changed: a message to an agent whose answer follows also tells the model not to wait for it with `agent_read`, so it no longer reads the same answer twice.
+- Fixed: with the `claude-cli` provider, after a compaction the model could take the provider's private directory for its working directory and run its commands there.
+- Dependencies: agentturn v0.0.71 (from v0.0.70), agenttool v0.0.54 (from v0.0.53), a2a-mcp v0.0.8 (from v0.0.6) and claude-cli-openresponses-provider v0.0.11 (from v0.0.10).
+
 ## v0.0.121 - 2026-12-29
 
 - Security: a `secret_env` value of several lines, such as a key file, passed the redaction whole. Each line of 8 bytes or more is redacted by itself now. A shorter line is not, as it would be found inside the server's own messages, and a value with no line that long is refused at the start; the white space around a line does not count. A PEM block's `BEGIN` and `END` lines are not redacted: they are no secret, every server that reads a key prints them, and a value of only such lines is refused. The same holds for a box unit's secrets.
