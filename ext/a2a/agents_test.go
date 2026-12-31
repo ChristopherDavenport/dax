@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/openresponses"
@@ -744,6 +745,70 @@ func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 	}
 	if n := up.sent(); n != 2 {
 		t.Errorf("the agent was sent %d messages, want the two", n)
+	}
+}
+
+// A task of an agent that cannot be reached as the session resumes is not
+// lost: the record keeps it open, and the resume that reaches the agent finds
+// it and takes its answer.
+func TestATaskOfAnAgentOutOfReachIsNotLost(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	up := frontAgent(t, gated{release})
+	a := agentsSession{
+		model: turnEnding{Streamer: &chaining{calls: [][2]string{
+			{daxa2a.AgentSendTool, `{"agent":"painter","input":"paint"}`},
+		}}},
+		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter"),
+		store: agentsession.NewMemoryStore(), dir: t.TempDir(), udir: t.TempDir(),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	s := a.open(t)
+	if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	away := a
+	away.remotes = []daxa2a.Remote{{Name: "painter", URL: unanswered(t)}}
+	r, err := agent.Resume(ctx, away.options(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing is waited for: this session has no way to the agent.
+	if err := r.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+	back, err := agent.Resume(ctx, a.options(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close()
+	if err := back.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driven(t, ctx, back, agent.Rules{}, openresponses.UserText("and now?")); err != nil {
+		t.Fatal(err)
+	}
+	var late []string
+	for _, it := range back.Agent().State().Transcript {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			if _, is := openresponses.ItemLate(o); is {
+				late = append(late, o.Output.Text)
+			}
+		}
+	}
+	if len(late) != 1 || !strings.Contains(late[0], "  | done: paint") {
+		t.Errorf("late results %q, want the agent's answer alone", late)
 	}
 }
 

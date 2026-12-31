@@ -2,12 +2,15 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn/session"
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
@@ -206,5 +209,62 @@ func TestAResumeHandsEachOpenTaskToItsTool(t *testing.T) {
 	}
 	if !model.heard(calls["gone"]) {
 		t.Errorf("the lost task's late result never reached the model: %q", model.texts)
+	}
+}
+
+// A task of an agent's session that cannot be looked for on a resume, its
+// owner out of reach, is not lost: it stays open on the record, and the main
+// agent is told of nothing.
+func TestAnAgentsTaskThatCannotBeLookedForStaysOpen(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	board := &jobBoard{jobs: map[string]chan struct{}{}}
+	model := &scripted{calls: [][2]string{{"job", `{"id":"far"}`}}}
+	o := options(t, model)
+	base := slices.Clone(o.Extensions)
+	o.Extensions = append(o.Extensions, board.ext())
+	s, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := promptOn(ctx, s, "start the job", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Its record stands in for an agent's, which takes up in the same way.
+	id := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	model.calls = nil
+	away := agenttool.WithTaskResumer(func(context.Context, agenttool.Background) (agenttool.Task, error) {
+		return nil, errors.New("connection lost")
+	})
+	o.Extensions = append(base, kitTool("jobs", board.job(away)))
+	r, err := New(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	child, err := r.peek(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lost []string
+	r.takeUpChild(ctx, child, func(string) bool { return true }, func(_ session.OpenTask, why string) {
+		lost = append(lost, why)
+	})
+	if len(lost) != 0 {
+		t.Errorf("told as lost: %q", lost)
+	}
+	if child, err = r.peek(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	open, err := session.OpenTasks(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 {
+		t.Errorf("open tasks on the record = %+v, want the one that could not be looked for", open)
 	}
 }

@@ -137,9 +137,10 @@ func (s *Session) peek(ctx context.Context, id string) (*agentsession.Session, e
 // gives lost those that are. Only a task of a tool served here (served) is
 // given to its tool: it cannot have survived, where another's may, and a
 // handle on one still running would follow it for nobody. Any other ends on
-// the record as not followed, so it is told once. A session with no open task
-// is left alone, and one that is written to is let go before the return, for
-// the agent's next message.
+// the record as not followed, so it is told once. A tool's word that it could
+// not look is not that the task is lost: it is left open. A session with no open
+// task is left alone, and one that is written to is let go before the return,
+// for the agent's next message.
 func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, served func(string) bool, lost func(session.OpenTask, string)) {
 	skip := func(err error) {
 		s.opts.log("the session %s of an agent was not taken up: %v", child.ID(), err)
@@ -175,6 +176,12 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 		if tool, ok := tools.Lookup(t.Tool); ok && served(t.Tool) {
 			// One found again after all is left open on the record.
 			if _, err = agenttool.ResumeTaskOf(tctx, tool, t.Started); err == nil {
+				continue
+			}
+			// One that could not be looked for is not gone, and stays open for
+			// the next resume.
+			if !errors.Is(err, agenttool.ErrTaskLost) {
+				s.opts.log("the task %s of the session %s of an agent could not be looked for, and is left for the next resume: %v", tasktools.ID(t.Started.ID), child.ID(), err)
 				continue
 			}
 		}

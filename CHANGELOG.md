@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Fixed: a task left running at an agent that could not be reached as a session resumed, or a made agent's command whose workspace could not be, was recorded as lost. It is left open now, said once, and a later resume looks for it again.
 - Fixed: a background task's result, a message or an event that arrived while an approval waited was lost when dax stopped before you answered. It is in the record from when it arrives. Where a task ended and its result was lost all the same, a resume tells the model once that it did not reach the conversation.
 - Fixed: an agent's task no longer waits for ever where the question it had put to you was withdrawn by an older answer that arrived late.
 - Changed: a message to an agent whose answer follows also tells the model not to wait for it with `agent_read`, so it no longer reads the same answer twice.

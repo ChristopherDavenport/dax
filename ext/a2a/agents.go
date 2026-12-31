@@ -483,35 +483,64 @@ func (c *peerSet) peer(name string) *peer {
 // agentResume is agent_send's agenttool.TaskResumer: a task handed back
 // before the process ended is found again at its agent, by the id the MCP
 // task has, which begins with the agent's name.
+//
+// Only a task that is gone is answered with agenttool.ErrTaskLost. One that
+// cannot be looked for, its agent out of reach, is a handle that follows
+// nothing (unfollowed): an error would have agentturn ask again for five
+// minutes, which a session that did not connect the agent cannot use, and then
+// call it lost.
 func (h *hub) agentResume(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
+	task, err := h.findAgentTask(ctx, started)
+	if err == nil || errors.Is(err, agenttool.ErrTaskLost) {
+		return task, err
+	}
+	h.env.Log("the task %s could not be looked for, and is left for a later resume: %v", tasktools.ID(started.ID), err)
+	return unfollowed{started.ID, err}, nil
+}
+
+func (h *hub) findAgentTask(ctx context.Context, started agenttool.Background) (agenttool.Task, error) {
 	c, done, err := h.of(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
+		return nil, err
 	}
 	defer done()
 	name, _, _ := a2amcp.SplitTaskID(started.ID)
 	t, err := c.agentTool(ctx, AgentSendTool)
-	if e, ok := c.configured(name); err != nil {
-	} else if ok && e.err != nil {
-		err = errors.New(e.notConnected())
-	} else if !ok && c.def(name).Name == "" {
-		err = fmt.Errorf("this session has no agent %q now", name)
-	} else if !ok {
-		err = fmt.Errorf("the task of the agent %s ended when the session restarted: the work of an agent you made does not outlive the session, and its answer was not delivered. Its context is kept: go on with it by %s, or ask what was done", name, AgentSendTool)
-	}
-	var task agenttool.Task
-	if err == nil {
-		task, err = agenttool.ResumeTaskOf(ctx, t, started)
-	}
 	if err != nil {
-		if !errors.Is(err, agenttool.ErrTaskLost) {
-			err = fmt.Errorf("%w: %w", agenttool.ErrTaskLost, err)
-		}
+		return nil, err
+	}
+	switch e, ok := c.configured(name); {
+	case ok && e.err != nil:
+		return nil, errors.New(e.notConnected())
+	case !ok && c.def(name).Name == "":
+		return nil, fmt.Errorf("%w: this session has no agent %q now", agenttool.ErrTaskLost, name)
+	case !ok:
+		return nil, fmt.Errorf("%w: the task of the agent %s ended when the session restarted: the work of an agent you made does not outlive the session, and its answer was not delivered. Its context is kept: go on with it by %s, or ask what was done", agenttool.ErrTaskLost, name, AgentSendTool)
+	}
+	task, err := agenttool.ResumeTaskOf(ctx, t, started)
+	if err != nil {
 		return nil, err
 	}
 	call, _ := agenttool.CallFrom(ctx)
 	return c.agentTask(name, nil, &agentCall{ctx: ctx, id: call.ID, found: true}, task), nil
 }
+
+// unfollowed is a task this session cannot follow, as agenttool has a handle
+// that stopped: done, its state not terminal, with ErrTaskDetached. The agent
+// records no end of it, so a later resume looks for it.
+type unfollowed struct {
+	id  string
+	why error
+}
+
+var closedChan = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+func (u unfollowed) ID() string { return u.id }
+func (u unfollowed) State(context.Context) (agenttool.TaskState, error) {
+	return agenttool.TaskState{ID: u.id, Status: agenttool.TaskWorking, Err: fmt.Errorf("%w: %w", agenttool.ErrTaskDetached, u.why)}, nil
+}
+func (u unfollowed) Done() <-chan struct{}        { return closedChan }
+func (u unfollowed) Cancel(context.Context) error { return agenttool.ErrTaskDetached }
 
 // agentTask counts t, the task of the work w at the agent name, as the loop's while it
 // runs (hub.mirror), and is t as the loop has it; p is the agent when the loop made
