@@ -15,7 +15,7 @@ versions may break flags and the config file.
 - Fixed: a call you or a rule refused, whose answer dax had not yet written when it stopped, was told to the model on a resume as one that may or may not have run. It reads that the call was refused and did not run, with the reason.
 - Changed: a message to an agent whose answer follows also tells the model not to wait for it with `agent_read`, so it no longer reads the same answer twice.
 - Fixed: with the `claude-cli` provider, after a compaction the model could take the provider's private directory for its working directory and run its commands there.
-- Dependencies: agentturn v0.0.71 (from v0.0.70), agenttool v0.0.54 (from v0.0.53), a2a-mcp v0.0.8 (from v0.0.6) and claude-cli-openresponses-provider v0.0.11 (from v0.0.10).
+- Dependencies: agentturn v0.0.72 (from v0.0.70), agenttool v0.0.55 (from v0.0.53), a2a-mcp v0.0.8 (from v0.0.6) and claude-cli-openresponses-provider v0.0.11 (from v0.0.10).
 
 ## v0.0.121 - 2026-12-29
 
