@@ -10,6 +10,7 @@ versions may break flags and the config file.
 - Fixed: a task left running at an agent that could not be reached as a session resumed, or a made agent's command whose workspace could not be, was recorded as lost. It is left open now, said once, and a later resume looks for it again.
 - Fixed: a background task's result, a message or an event that arrived while an approval waited was lost when dax stopped before you answered. It is in the record from when it arrives. Where a task ended and its result was lost all the same, a resume tells the model once that it did not reach the conversation.
 - Fixed: an agent's task no longer waits for ever where the question it had put to you was withdrawn by an older answer that arrived late.
+- Fixed: `agent_create` and `agent_close` run alone in their place among a batch of calls, so a message to a new agent in the batch that made it cannot run before it exists, and an `agents` or `agent_read` call cut off by a stop is run again rather than left with its outcome unknown.
 - Changed: a message to an agent whose answer follows also tells the model not to wait for it with `agent_read`, so it no longer reads the same answer twice.
 - Fixed: with the `claude-cli` provider, after a compaction the model could take the provider's private directory for its working directory and run its commands there.
 - Dependencies: agentturn v0.0.71 (from v0.0.70), agenttool v0.0.54 (from v0.0.53), a2a-mcp v0.0.8 (from v0.0.6) and claude-cli-openresponses-provider v0.0.11 (from v0.0.10).

@@ -914,3 +914,29 @@ func TestAnAgentsTaskIsCancelledByTaskCancel(t *testing.T) {
 		t.Errorf("outputs %q, want the message sent", got)
 	}
 }
+
+// dax's own agent tools claim what a2a-mcp's do: agent_create and agent_close
+// run alone in their place in a batch, so a message in the batch that made an
+// agent finds it, and a look at the agents, cut off, may be run again.
+func TestTheAgentToolsClaimWhatTheServersDo(t *testing.T) {
+	t.Parallel()
+	s := agentsSession{model: &chaining{}}.open(t)
+	for name, want := range map[string]struct{ barrier, again bool }{
+		daxa2a.CreateTool:    {barrier: true},
+		daxa2a.CloseTool:     {barrier: true},
+		daxa2a.AgentsTool:    {again: true},
+		daxa2a.AgentReadTool: {again: true},
+		daxa2a.AgentSendTool: {},
+	} {
+		tl, ok := s.Kit.LookupTool(name)
+		if !ok {
+			t.Fatalf("no tool %s", name)
+		}
+		if got := agenttool.IsBarrier(tl); got != want.barrier {
+			t.Errorf("%s is a barrier: %v, want %v", name, got, want.barrier)
+		}
+		if got := agenttool.ReplayOf(t.Context(), tl, json.RawMessage(`{"agent":"scout"}`)) == agenttool.ReplaySafe; got != want.again {
+			t.Errorf("%s may run again: %v, want %v", name, got, want.again)
+		}
+	}
+}

@@ -128,11 +128,14 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 	}{
 		// A model the user did not choose is asked about (ModelCall, peers_rules.go), and
 		// what closing claims, drop_work too (peers_close.go).
-		{CreateTool, (*peerSet).create, []agenttool.Option{agenttool.WithCallResource(resourceOf(nameField)), agenttool.WithFacts(h.createFacts)}},
-		{CloseTool, (*peerSet).closePeer, []agenttool.Option{agenttool.WithCallResource(resourceOf(nameField)), agenttool.WithFacts(h.closeFacts)}},
-		{AgentsTool, (*peerSet).list, nil},
+		// These are dax's own tools, so a2a-mcp's claims are made again. A model
+		// makes an agent and sends it work in one batch, so the two that change
+		// which agents there are run alone in their place.
+		{CreateTool, (*peerSet).create, []agenttool.Option{agenttool.WithCallResource(resourceOf(nameField)), agenttool.WithFacts(h.createFacts), agenttool.WithBarrier()}},
+		{CloseTool, (*peerSet).closePeer, []agenttool.Option{agenttool.WithCallResource(resourceOf(nameField)), agenttool.WithFacts(h.closeFacts), agenttool.WithBarrier()}},
+		{AgentsTool, (*peerSet).list, []agenttool.Option{agenttool.WithReplay(looksOnly)}},
 		{AgentSendTool, (*peerSet).send, []agenttool.Option{agenttool.WithFacts(h.agentFacts("send a message to the agent %s (%s)", namedFiles)), agenttool.WithTaskResumer(h.agentResume), agenttool.WithCallResource(resourceOf(agentField))}},
-		{AgentReadTool, pass(AgentReadTool), nil},
+		{AgentReadTool, pass(AgentReadTool), []agenttool.Option{agenttool.WithReplay(looksOnly)}},
 		{AgentCancelTool, pass(AgentCancelTool), []agenttool.Option{agenttool.WithFacts(h.agentFacts("cancel a task of the agent %s (%s)", nil))}},
 	} {
 		making := d.name == CreateTool || d.name == CloseTool
@@ -162,6 +165,9 @@ func (h *hub) tools(ctx context.Context) ([]agenttool.Tool, error) {
 	}
 	return out, nil
 }
+
+// looksOnly is the replay claim of a tool that changes nothing.
+func looksOnly(context.Context, json.RawMessage) agenttool.Replay { return agenttool.ReplaySafe }
 
 // agentLink is a loop's way to its agents.
 type agentLink struct {
