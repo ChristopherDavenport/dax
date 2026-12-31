@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentsession"
@@ -19,12 +20,13 @@ import (
 type diesAt struct {
 	agentsession.Store
 	at   func(agentsession.Entry) bool
-	dead bool
+	dead atomic.Bool
 }
 
 func (d *diesAt) Append(ctx context.Context, id string, e agentsession.Entry) (string, error) {
-	d.dead = d.dead || d.at(e)
-	if d.dead {
+	// Sessions of one store are written to at once.
+	if d.dead.Load() || d.at(e) {
+		d.dead.Store(true)
 		return "", errors.New("killed")
 	}
 	return d.Store.Append(ctx, id, e)
