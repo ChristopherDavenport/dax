@@ -5,6 +5,8 @@
 package cutcall
 
 import (
+	"strings"
+
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -27,6 +29,9 @@ const (
 	// Waiting is a made agent's call that a person had yet to approve: it
 	// never ran, and the question went with the dax that held it.
 	Waiting = "Error: this call was waiting for approval when dax stopped, so it did not run. Call it again if it is still needed."
+	// refused begins a call that was refused and whose output the stop left
+	// unwritten; what the record says of the refusal follows it.
+	refused = "Error: this call was refused and did not run"
 )
 
 // Answer is the output the model is given for p: a call whose tool returned
@@ -37,6 +42,9 @@ func Answer(p agentturn.PendingCall) *openresponses.FunctionCallOutput {
 		out := *p.Ran
 		out.CallID = p.Call.CallID
 		return &out
+	}
+	if p.Reason == agentturn.PendingRejected {
+		return openresponses.MarkError(openresponses.NewFunctionCallOutput(p.Call.CallID, rejected(p.Refused)))
 	}
 	return openresponses.NewFunctionCallOutput(p.Call.CallID, text(p))
 }
@@ -55,4 +63,16 @@ func text(p agentturn.PendingCall) string {
 		return NeverRan
 	}
 	return Unknown
+}
+
+// rejected is the output of a refused call. The record's words are a rule's
+// ("denied by bash") or all a person's refusal had the model read, which
+// begins as an error does.
+func rejected(record string) string {
+	why := strings.TrimSpace(record)
+	why = strings.TrimSpace(strings.TrimPrefix(why, "Error:"))
+	if why == "" {
+		return refused + ". " + policy.NoWorkAround
+	}
+	return refused + ": " + why
 }
