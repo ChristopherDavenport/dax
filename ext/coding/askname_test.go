@@ -24,6 +24,7 @@ func askTree(t *testing.T) string {
 		"secrets/db.txt", "secrets/secrets.go", "secrets/id_rsa", "secrets/sub.d/a", "secrets/vendor.js/a", "a/.secrets/x", "a/secret/x",
 		"my-secret.txt", "secret.md", "Secret.GO", "credentials.md", "Client_Secret", "my-secret.json", "my-secret.sh", "secret.md.bak",
 		"cfg/secrets.yaml", "cfg/secret.go", "run/secrets/token", "harmless.txt",
+		"a/.secrets/my-secret", "cfg/.secret", "cfg/sub/deep-secret",
 	} {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

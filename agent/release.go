@@ -67,6 +67,7 @@ func (s *Session) childRelease(eng *atomic.Pointer[agentpolicy.Engine], set *con
 		}
 		return beforeRelease(e, set, func(ctx context.Context) context.Context {
 			s.ownGrantsHeld(ctx)
+			s.passesHeld(ctx)
 			if _, peer := ctx.Value(peerKey{}).(string); peer || s.Kit == nil {
 				return ctx
 			}

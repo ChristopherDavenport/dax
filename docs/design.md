@@ -532,6 +532,24 @@ then (the deferred verdict names no rule), in the words of the tool's
 extension (`GrantRule`). After a restart the waiting call is decided again
 as the session opens, so the offer is there as before.
 
+A pass (`extension.Extension.Pass`, `agent/passes.go`) is the one yes to
+a rule's ask: dax-coding's, for a folder of files asked about for their
+names alone. A grant below the ask's source cannot shadow it, so passes
+are a grant set of their own, `policy.SourcePass`, at the extensions'
+rank, holding the allow rules and a copy of every other ask of that rank
+or below, which would otherwise be shadowed with them
+(`policy.PassSet`). One is offered only when a trial engine with the
+rule passed lets the whole call run, and only for what stands at the
+path, so a model cannot pick the folder offered by naming a file that is
+not there. A claim dax makes of a made workspace's file is marked
+(`tool.WorkspaceArg`): the path is not the session's, so it is asked
+about as a file and no pass matches it. A resumed session takes from its
+record only a rule a pass would give. The copy is of the policy in force,
+so the set is made anew when a mode switch or the saved grants change
+it. It is activated under the conversation's grant scope, and under
+each sub-agent's before its calls are decided, since what a sub-agent
+inherits shadows nothing; never for an A2A caller's.
+
 A grant can be made while another call is being decided. The policy then
 decides that call again, up to four times, and asks its hooks again. A
 hook of an extension's must bear that. dax-hooks keeps the word of a user's
@@ -1626,8 +1644,9 @@ each task it starts, carries an inbox bound to it, so a tool may say
 what happened (`agenttool.EventsFrom`), and each watched source has
 one. The harness decides who may start runs, and says so in the
 record: `agentkit.WithEvents(policy.SourceUser, policy.SourceSession,
-policy.SourceSaved)` takes an allow from the person, at the prompt or
-by a rule of their own config, a grant of this session or a saved one,
+policy.SourcePass, policy.SourceSaved)` takes an allow from the person,
+at the prompt or by a rule of their own config, a grant of this session
+(a folder passed among them) or a saved one,
 as consent for the call's tasks' events. The rules of an extension that
 sets `EventConsent` are added to those sources (dax-a2a's, so what an
 agent says wakes an idle one). The harness stamps that

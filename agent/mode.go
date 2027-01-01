@@ -327,6 +327,8 @@ func (s *Session) applyMode(ctx context.Context, mode, why string) error {
 		s.modes.inForce.Store(from)
 		return err
 	}
+	// The folders let through have a copy of the policy's other asks.
+	s.repass(ctx)
 	if s.modes.swapped != nil {
 		s.modes.swapped()
 	}

@@ -102,6 +102,10 @@ func (s *Session) policyInfo() *PolicyInfo {
 		for _, r := range set.Allow {
 			g.Allow = append(g.Allow, r.String())
 		}
+		// A pass's asks are copies of the policy's, listed above.
+		if set.Source.Name == policy.SourcePass {
+			set.Ask = nil
+		}
 		for _, r := range set.Ask {
 			g.Ask = append(g.Ask, r.String())
 		}

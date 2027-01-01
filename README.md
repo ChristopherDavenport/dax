@@ -2690,7 +2690,34 @@ of it.
 
 The other names above still ask for such a file or folder (`secrets/id_rsa`,
 `wsmcp-secrets/.env`, `credentials.md`). What a box's copy of your project
-leaves out is wider, and holds any path with `secret` anywhere in it.
+leaves out is wider, and holds any path with `secret` anywhere in it. A
+search of a whole folder (`grep` on `cfg`) is not caught, as before: what
+it reads is not named.
+
+*Yes, for a folder.* When the name is all a read asks about, dax offers,
+beside once, the folder it is in: `reading files named "secret" in
+app/cfg/ and the folders under it`, or `reading files in secrets/ and the
+folders under it`. It is `a` in the REPL and the terminal client, and an
+option of an ACP editor's question. It then covers what is read under that
+folder, and under the folders in it, by `read`, `grep`, `glob`, `ls` and
+the bash lines that run as reads, when the name is all that asks:
+
+- never a write, and never a file another name above asks about (`.env`,
+  a key, `credentials*`);
+- what a folder called `secret`, `secrets`, `.secret` or `.secrets` asks
+  about only when the folder offered is that one or lies in it: passing
+  `app/` leaves `app/secrets/` asking;
+- offered only for a file or folder that is there, and of the session's
+  workspace: a file an agent of a made workspace sends asks on;
+- not offered for the working directory itself or for a path outside it,
+  nor where a rule of yours, the project's or an extension's asks about
+  the call too, and such a rule goes on asking under the folder;
+- for the session, a resume of it included, never kept for the project;
+- for the main agent and every agent it makes, also ones made later, and
+  not for a caller from outside.
+
+The terminal client does not yet offer it on the question a sub-agent's
+or made agent's own call puts; the REPL and ACP do.
 
 Name the path to open one, in your own config:
 `"allow": ["read(.env)"]` (or `Read(config/*.pem)`) allows it for every
@@ -2850,7 +2877,9 @@ your config if you want it. The tool's name for an MCP server's tool, and nothin
 run). A grant ranks below every other source, so it answers only what
 asks for want of a rule: never a rule's ask (dax-coding's secret paths,
 your config's, the project's) nor a hook's, never a deny, and dax offers none for a
-call such a rule or a hook asked about. A session's grant is agentpolicy's grant
+call such a rule or a hook asked about. The one exception is the folder
+offered for files asked about for their names alone (see
+[Yes, for a folder](#policy)). A session's grant is agentpolicy's grant
 set under the conversation's scope, on the record with that scope; it
 holds across a mode switch, reaches the session's sub-agents (a
 sub-agent's call it covers runs unasked, its verdict naming the grant;

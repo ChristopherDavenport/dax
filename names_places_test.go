@@ -6,15 +6,20 @@ package dax
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ChristopherDavenport/openresponses"
+
+	"github.com/ChristopherDavenport/dax/agent"
 )
 
 // senderRig is a session with a made workspace w, whose files are thereFiles,
 // beside the session's own hereFiles, and an agent p in it that may send them.
-func senderRig(t *testing.T, hereFiles, thereFiles []string) *spacesRig {
+func senderRig(t *testing.T, hereFiles, thereFiles []string, edit func(*agent.Options)) *spacesRig {
 	t.Helper()
-	r := newSpacesRig(t, false, nil)
+	r := newSpacesRig(t, false, edit)
 	r.create(t, `{"name":"w"}`)
 	for dir, files := range map[string][]string{r.opts.Dir: hereFiles, r.place(t, "w").dir: thereFiles} {
 		for _, f := range files {
@@ -61,8 +66,43 @@ func (r *spacesRig) sends(t *testing.T, file string) (told string, asked []strin
 // is a file there, and asks for its name.
 func TestAFileOfAMadeWorkspaceIsNoFolderHere(t *testing.T) {
 	t.Parallel()
-	r := senderRig(t, []string{"x-secret/notes"}, []string{"x-secret", "plain.txt"})
+	r := senderRig(t, []string{"x-secret/notes"}, []string{"x-secret"}, nil)
 	if told, asked := r.sends(t, "x-secret"); len(asked) != 1 {
 		t.Errorf("the file of w was sent unasked: %q, answered %q", asked, told)
+	}
+}
+
+// A pass speaks of the session's folder: the file at the same path of a made
+// workspace asks on.
+func TestNoPassForAFileOfAMadeWorkspace(t *testing.T) {
+	t.Parallel()
+	r := senderRig(t, []string{"cfg/a-secret", "cfg/x-secret"}, []string{"cfg/x-secret"}, nil)
+	r.model.mu.Lock()
+	r.model.calls["let"] = [][2]string{{"read", `{"path":"cfg/a-secret"}`}, {"read", `{"path":"cfg/x-secret"}`}}
+	r.model.mu.Unlock()
+	var offered []string
+	if _, err := agent.Drive(t.Context(), r.s, agent.Rules{Permit: func(c *openresponses.FunctionCall, _ string) agent.PermitAnswer {
+		o := r.s.GrantOffer(t.Context(), c.CallID)
+		offered = append(offered, o.Words)
+		return agent.PermitAnswer{Allow: true, Grant: agent.GrantSession, Rule: o.Rule}
+	}}, openresponses.UserText("let")); err != nil {
+		t.Fatal(err)
+	}
+	// One question, so the folder here is let through, cfg/x-secret with it.
+	if !slices.Equal(offered, []string{`reading files named "secret" in cfg/ and the folders under it`}) {
+		t.Fatalf("offered %q", offered)
+	}
+	if told, asked := r.sends(t, "cfg/x-secret"); len(asked) != 1 {
+		t.Errorf("the file of w was sent unasked: %q, answered %q", asked, told)
+	}
+}
+
+// The mark on a made workspace's file hides its path from no rule of the
+// user's.
+func TestTheUsersRulesHoldAFileOfAMadeWorkspace(t *testing.T) {
+	t.Parallel()
+	r := senderRig(t, nil, []string{"notes.txt"}, func(o *agent.Options) { o.Policy.User.Deny = []string{"Read(notes.txt)"} })
+	if told, _ := r.sends(t, "notes.txt"); strings.Contains(told, "completed") || !strings.Contains(told, "Read(notes.txt)") && !strings.Contains(told, "read(notes.txt)") {
+		t.Errorf("the send was answered %q, want the user's deny", told)
 	}
 }

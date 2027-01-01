@@ -240,6 +240,9 @@ type Extension struct {
 	// grant ranks below every source, policy.RankGrant). It is built
 	// over the session's ToolEnv, as the tools are.
 	GrantRule func(ToolEnv) func(ctx context.Context, tool string, args json.RawMessage) string
+	// Pass is how a person's yes answers one of the extension's own asks
+	// for a folder, for the rest of the session (Pass); nil offers none.
+	Pass *Pass
 	// Lifts are the extension's tools whose asks a user's allow rule
 	// with a specifier lifts: allowing read(.env) means reading .env,
 	// though dax-coding asks about secret-looking paths.
@@ -393,6 +396,34 @@ type Extension struct {
 	// but the origin of a name the extension declares Retired gives way
 	// to another's.
 	Origins map[string]toolview.Origin
+}
+
+// Pass lets a person answer an ask of the extension's once for a folder:
+// "yes, for this folder, this session". The session offers it for a call
+// one of Asks deferred, and only where the allow rule Rule gives would
+// let the whole call run, so a call something else asks about too is not
+// offered it. Granted, the rule lets through the calls of the person's
+// own agent and of the sub-agents and agents it makes, never an A2A
+// caller's, until the session ends; it is never kept for the project.
+// It answers those asks alone: every other rule, the user's, the
+// project's and the other extensions', goes on asking.
+type Pass struct {
+	// Asks are the specifiers of the extension's own shipped ask rules
+	// (Policy, ModeRules) a pass answers, as they are written there:
+	// dax-coding's Read(named:secret) is "named:secret".
+	Asks []string
+	// Rule is the allow rule that answers them for the call of tool, one
+	// of the extension's, with args, a call or one subject of it (a file a
+	// shell line reads), or "" for none: one rule with a specifier, for a
+	// tool or an alias of the extension's, no carve-out. Its matcher (Matchers)
+	// must hold it to the calls Asks are about and nothing else asks
+	// about. It is built over the session's ToolEnv, as the tools are.
+	Rule func(ToolEnv) func(ctx context.Context, tool string, args json.RawMessage) string
+	// Words says what a rule Rule gave lets through, as the person reads
+	// it before "this session": `reading files named "secret" in app/ and
+	// the folders under it`. It is "" for a rule Rule could not have given,
+	// which a resumed session's record may hold and which is then dropped.
+	Words func(rule string) string
 }
 
 // PolicyHooks are an extension's hooks in the policy engine's decision

@@ -49,10 +49,21 @@ const (
 // approval "always" would grant ("" offers only once), and Saved,
 // whether it can be kept for the project: false for a session that keeps
 // none, and for a tool of an MCP server dax cannot identify (one a
-// program connects over a transport of its own).
+// program connects over a transport of its own). Words, set for an
+// extension's pass of a folder (extension.Pass), is what the rule lets
+// through as the person reads it; such a grant is the session's alone.
 type GrantOffer struct {
 	Rule  string
 	Saved bool
+	Words string
+}
+
+// Says is what the person is offered in place of once: Words, or the rule.
+func (o GrantOffer) Says() string {
+	if o.Words != "" {
+		return o.Words
+	}
+	return o.Rule
 }
 
 // grants are the rules granted for the session, which each grant
@@ -62,6 +73,13 @@ type grants struct {
 	mu      sync.Mutex
 	session []string
 	own     map[string][]string
+	// passed are the folders' passes granted for the session (passes.go),
+	// passGen counts the changes of them and of the policy they are made
+	// from, and passedAt is the count each sub-agent's scope was last
+	// activated at.
+	passed   []string
+	passGen  uint64
+	passedAt map[string]uint64
 	// bound is whose tools each MCP server's rule named when it was
 	// granted under a scope, and active the rules of each scope in the
 	// engine now, those that still mean that (grantssession.go).
@@ -70,12 +88,16 @@ type grants struct {
 }
 
 // GrantOffer is the grant dax offers for the pending call callID: a rule
-// only when the policy asked about it for want of one (its deferred
-// verdict names no rule and no hook: a grant never answers a rule's ask,
-// dax-coding's secret paths among them, nor a hook's), in the words of the tool's extension
+// when the policy asked about it for want of one (its deferred verdict
+// names no rule and no hook: a grant never answers a rule's ask, nor a
+// hook's), in the words of the tool's extension
 // (extension.Extension.GrantRule), or the tool's bare name for a tool no
-// extension's GrantRule speaks for. A call not pending, or one the
-// engine did not defer in the run that left it, is offered nothing.
+// extension's GrantRule speaks for. When a rule did ask, and it is one its
+// extension lets a person answer for a folder (extension.Pass,
+// dax-coding's ask for a file named like a secret), the folder's rule is
+// offered, with Words, if it is the only thing the call asks about. A call
+// not pending, or one the engine did not defer in the run that left it, is
+// offered nothing.
 func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 	if s.Kit == nil || s.Kit.Engine() == nil {
 		return GrantOffer{}
@@ -86,10 +108,18 @@ func (s *Session) GrantOffer(ctx context.Context, callID string) GrantOffer {
 		return GrantOffer{}
 	}
 	call := st.Pending[i].Call
-	if v, ok := s.Kit.Engine().Deferred(st.RunID, callID); !ok || !offerable(v) {
+	eng := s.Kit.Engine()
+	v, ok := eng.Deferred(st.RunID, callID)
+	switch {
+	case !ok:
 		return GrantOffer{}
+	case offerable(v):
+		return offerGrant(ctx, s.grantRules[call.Name], call.Name, json.RawMessage(call.Arguments), s.mcpIDs.owner, s.opts.grantsFile())
 	}
-	return offerGrant(ctx, s.grantRules[call.Name], call.Name, json.RawMessage(call.Arguments), s.mcpIDs.owner, s.opts.grantsFile())
+	info := agentturn.ToolCallInfo{RunID: st.RunID, Call: call, Args: json.RawMessage(call.Arguments)}
+	info.Tool, _ = s.Kit.LookupToolFor(ctx, call.Name)
+	rule, words := s.passFor(agentpolicy.ContextWithGrantScope(ctx, s.Kit.GrantScope(ctx)), eng, info, v)
+	return GrantOffer{Rule: rule, Words: words}
 }
 
 // offerable says whether a call deferred as v says may be offered a grant: the
@@ -166,6 +196,9 @@ func (s *Session) Grant(ctx context.Context, callID string, kind GrantKind, rule
 	eng := s.Kit.Engine()
 	switch kind {
 	case GrantSession:
+		if offer.Words != "" {
+			return s.grantPass(ctx, rule)
+		}
 		return s.grantSession(ctx, rule)
 	case GrantSaved:
 		server := s.ruleServer(rule).identity()
@@ -258,7 +291,9 @@ func (s *Session) regrant(ctx context.Context) {
 		return
 	}
 	sess := s.Kit.Session()
-	rules, servers := sessionGrantsOf(sess.Path(sess.Leaf()), s.Kit.GrantScope(ctx))
+	path, scope := sess.Path(sess.Leaf()), s.Kit.GrantScope(ctx)
+	s.resumePasses(ctx, path, scope)
+	rules, servers := sessionGrantsOf(path, scope)
 	if len(rules) == 0 {
 		return
 	}
@@ -442,11 +477,13 @@ type childAsked struct {
 
 // askedFor is a sub-agent's call asked about: its tool and arguments,
 // and the grant scope "yes, always" grants under, "" for the
-// conversation's (a sub-agent that keeps its grants names its own).
+// conversation's (a sub-agent that keeps its grants names its own). pass
+// and words are the folder's pass offered for it, "" for none (passFor).
 type askedFor struct {
-	name  string
-	args  json.RawMessage
-	scope string
+	name        string
+	args        json.RawMessage
+	scope       string
+	pass, words string
 }
 
 // sameArgs says whether a and b are the same arguments, however written;
@@ -490,13 +527,14 @@ func (c *childAsked) get(callID string) (askedFor, bool) {
 
 // QuestionOffer is the grant dax offers with a question a sub-agent's
 // call put (a background memory pass's write among them): a rule, for
-// this session alone, only when the policy asked about the call for
-// want of one, in the words of the tool's extension (GrantRule) or the
-// tool's bare name; nothing for any other question, an A2A caller's
-// sub-agent's among them. A session grant reaches the session's
-// sub-agents (childPolicy) as it does the main agent, but for a
-// sub-agent that keeps its grants (extension.WithOwnGrants), whose
-// grant is its own alone.
+// this session alone, when the policy asked about the call for want of
+// one, in the words of the tool's extension (GrantRule) or the tool's
+// bare name, or, with Words, a folder's pass (extension.Pass) when that
+// is all the call asks about; nothing for any other question, an A2A
+// caller's sub-agent's among them. A session grant, and a pass, reaches
+// the session's sub-agents and made agents (childPolicy), those made
+// later too, as it does the main agent, but for a sub-agent that keeps
+// its grants (extension.WithOwnGrants), whose grant is its own alone.
 func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) GrantOffer {
 	if s.Kit == nil || s.Kit.Engine() == nil || q.Call == nil {
 		return GrantOffer{}
@@ -506,6 +544,9 @@ func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) Grant
 	// grant is offered only of the call the person reads.
 	if !ok || a.name != q.Call.Name || !sameArgs(a.args, q.Call.Args) {
 		return GrantOffer{}
+	}
+	if a.pass != "" {
+		return GrantOffer{Rule: a.pass, Words: a.words}
 	}
 	// Kept in no file: a question's grant is the session's alone.
 	return offerGrant(ctx, s.grantRules[a.name], a.name, a.args, s.mcpIDs.owner, "")
@@ -517,8 +558,12 @@ func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) Grant
 // (extension.WithOwnGrants), that sub-agent's alone. Make it before the
 // Reply that answers q.
 func (s *Session) GrantQuestion(ctx context.Context, q agentturn.Question, rule string) error {
-	if o := s.QuestionOffer(ctx, q); o.Rule == "" || o.Rule != rule {
+	o := s.QuestionOffer(ctx, q)
+	if o.Rule == "" || o.Rule != rule {
 		return fmt.Errorf("dax offers no grant of %s for this question", rule)
+	}
+	if o.Words != "" {
+		return s.grantPass(ctx, rule)
 	}
 	a, _ := s.childAsked.get(q.Call.CallID)
 	return s.grantUnder(ctx, a.scope, rule)

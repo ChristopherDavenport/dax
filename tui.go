@@ -318,7 +318,9 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 	// the answers resume the run.
 	opts = append(opts, console.WithGrantOffer(func(ctx context.Context, p view.Permission) client.GrantOffer {
 		o := sess.GrantOffer(ctx, p.CallID)
-		return client.GrantOffer{Rule: o.Rule, Saved: o.Saved}
+		// The panel shows the rule it was offered: for a folder's pass,
+		// the words, which withGrants takes back.
+		return client.GrantOffer{Rule: o.Says(), Saved: o.Saved}
 	}))
 	// A slash at the start of the input lists the commands, and @
 	// completes the MCP servers' resources as mentions.
@@ -589,7 +591,11 @@ func withGrants(act client.Controller, ctl agent.Controls) client.Controller {
 				if c.Grant == client.GrantSaved {
 					kind = agent.GrantSaved
 				}
-				if err := g.Grant(ctx, c.CallID, kind, c.Rule); err != nil {
+				rule := c.Rule
+				if o := g.GrantOffer(ctx, c.CallID); o.Words != "" && o.Words == rule {
+					rule = o.Rule
+				}
+				if err := g.Grant(ctx, c.CallID, kind, rule); err != nil {
 					fmt.Fprintf(agent.Warnings(), "dax: approved once: %v\n", err)
 				}
 			}

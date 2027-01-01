@@ -690,6 +690,12 @@ type Session struct {
 	grants    grants
 	// grantRules are the extensions' GrantRule by tool (GrantOffer).
 	grantRules map[string]func(context.Context, string, json.RawMessage) string
+	// passers are the extensions' Pass, and matchers and aliases how the
+	// policy's rules match, which an offer of one is checked with
+	// (passes.go).
+	passers  []passer
+	matchers map[string]agentpolicy.ToolMatcher
+	aliases  map[string][]string
 	// personOnly are the tools an A2A caller is refused
 	// (personOnlyRefusal).
 	personOnly map[string]bool
@@ -1171,6 +1177,7 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	}
 	a.told.lost = s.executorLost
 	s.grantRules = a.grantRules
+	s.passers, s.matchers, s.aliases = a.passers, a.matchers, a.aliases
 	s.personOnly = a.personOnly
 
 	var kopts []agentkit.Option
@@ -1223,11 +1230,11 @@ func open(ctx context.Context, o Options, store agentsession.Store, own bool, re
 	// to it, so a tool may say what happened, and the agent watches the
 	// MCP servers' subscriptions (agenttool RFC 0002, experimental). An
 	// allow of the person's own, theirs at the prompt or a rule of their
-	// config, a grant of the session or a saved one, is consent for the
-	// call's tasks' events to start runs, and so is an allow of a rule
-	// shipped by an extension that says so (EventConsent); with the
-	// policy off nothing consents (eventframe.go).
-	consented := append([]string{policy.SourceUser, policy.SourceSession, policy.SourceSaved}, a.consenting...)
+	// config, a grant of the session (a folder let through among them) or
+	// a saved one, is consent for the call's tasks' events to start runs,
+	// and so is an allow of a rule shipped by an extension that says so
+	// (EventConsent); with the policy off nothing consents (eventframe.go).
+	consented := append([]string{policy.SourceUser, policy.SourceSession, policy.SourcePass, policy.SourceSaved}, a.consenting...)
 	s.childObserve, s.childConsent = agentkit.VerdictConsent(consented...)
 	kopts = append(kopts, agentkit.WithEvents(consented...),
 		agentkit.WithEventFrame(s.frameEvent))
@@ -3213,6 +3220,8 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		// of the person's may have ended, are in force again: read before
 		// the session's are put beside them.
 		s.ownGrantsHeld(ctx)
+		// And the folders let through for the session (passes.go).
+		s.passesHeld(ctx)
 		var v agentpolicy.Verdict
 		bctx, done := set.PinBatch(context.WithValue(ctx, childVerdict{}, &v), info)
 		defer done()
@@ -3230,11 +3239,17 @@ func (s *Session) childPolicy(name string, eng *atomic.Pointer[agentpolicy.Engin
 		// Asked for want of a rule: "yes, always" may be offered for it
 		// (QuestionOffer), granted to the conversation, or to the sub-agent
 		// alone when it keeps its grants (never to the conversation for want of
-		// a scope of its own). Never for an A2A caller's sub-agent, though an
-		// escalation asks the person, nor for a hook's ask, which no grant
+		// a scope of its own). Asked by a rule a pass answers, the pass may be
+		// offered, which is the whole session's, so not to a sub-agent that
+		// keeps its grants. Never for an A2A caller's sub-agent, though an
+		// escalation asks the person, nor for a hook's ask, which neither
 		// answers.
+		a := askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}
+		if !peer && !extension.OwnGrants(ctx) && s.Kit != nil && agentpolicy.GrantScopeFromContext(ctx) != "" {
+			a.pass, a.words = s.passFor(bctx, e, info, v)
+		}
 		set.Release(bctx)
-		if a := (askedFor{name: info.Call.Name, args: json.RawMessage(info.Call.Arguments)}); !peer && v.Rule == nil && !v.Hooked {
+		if !peer && !v.Hooked && (v.Rule == nil || a.pass != "") {
 			if extension.OwnGrants(ctx) {
 				a.scope = agentpolicy.GrantScopeFromContext(ctx)
 			}

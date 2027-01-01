@@ -131,6 +131,7 @@ func (s *Session) applySaved(ctx context.Context, eng *agentpolicy.Engine, why s
 	if err := eng.SetPolicy(ctx, p, why); err != nil {
 		return err
 	}
+	s.repass(ctx)
 	if peers := s.modes.peers; peers != nil {
 		pp, err := peerPolicy(*st)
 		if err != nil {

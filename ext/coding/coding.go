@@ -98,6 +98,7 @@ func New(maxRead int64) extension.Extension {
 		// upstream the work moved to (agentsession's env checkouts).
 		AfterToolCall: gitAfterBash,
 		GrantRule:     grantRule,
+		Pass:          pass(),
 		Lifts:         lifts,
 		Instructions:  instructions,
 		Renderers:     toolrender.Renderers,
