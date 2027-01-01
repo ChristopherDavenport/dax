@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.123 - 2027-01-01
 
 - Security: over ssh, a bash command could read `~/.bashrc` again, so a credential exported there reached it although dax keeps credentials from commands. Commands, hooks and MCP servers are no longer given `SSH_CLIENT` and `SSH2_CLIENT`; on this machine `pass_env` gives them back. With `--workspace ssh://` there is nothing to do on the remote. Where you installed the dax at the other end yourself (an `executor` command over ssh, `dax workspace`), update it too.
 - Dependencies: workspace-mcp v0.0.37 (from v0.0.36).
