@@ -25,11 +25,11 @@ require (
 	github.com/ChristopherDavenport/agentworkspace v0.0.35
 	github.com/ChristopherDavenport/agentworkspace/mcpworkspace v0.0.35
 	github.com/ChristopherDavenport/agentworkspace/tunnel v0.0.35
-	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.11
+	github.com/ChristopherDavenport/claude-cli-openresponses-provider v0.0.12
 	github.com/ChristopherDavenport/openresponses v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/anthropic v0.0.28
 	github.com/ChristopherDavenport/openresponses/providers/gemini v0.0.28
-	github.com/ChristopherDavenport/workspace-mcp v0.0.37
+	github.com/ChristopherDavenport/workspace-mcp v0.0.39
 	github.com/a2aproject/a2a-go v0.3.15
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
