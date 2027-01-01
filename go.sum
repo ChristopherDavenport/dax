@@ -16,8 +16,8 @@ cloud.google.com/go/compute/metadata v0.9.0 h1:pDUj4QMoPejqq20dK0Pg2N4yG9zIkYGdB
 cloud.google.com/go/compute/metadata v0.9.0/go.mod h1:E0bWwX5wTnLPedCKqk3pJmVgCBSM6qQI1yTBdEb3C10=
 github.com/ChristopherDavenport/a2a-mcp v0.0.8 h1:Fb0aJepN9naVl8YBXRhTW0pMBCkV5kcxpTrTlDXzyj4=
 github.com/ChristopherDavenport/a2a-mcp v0.0.8/go.mod h1:KILht9cTOMVGSDHI3b/APPSRprirTdcUcUXHOok71i8=
-github.com/ChristopherDavenport/agentconsole v0.0.48 h1:dxBAqqz9Lwwf+qD5BbMmG5tXJELjyaoRIo0yFHjlXyA=
-github.com/ChristopherDavenport/agentconsole v0.0.48/go.mod h1:k9osI/V/ll9gVikD/vFkQkbHLRqisOqL3vNA6HWns9E=
+github.com/ChristopherDavenport/agentconsole v0.0.49 h1:bbd8V91NYal+hVOtjSuSvZhG+bq8A9/SS8y6+/ZBYC8=
+github.com/ChristopherDavenport/agentconsole v0.0.49/go.mod h1:k9osI/V/ll9gVikD/vFkQkbHLRqisOqL3vNA6HWns9E=
 github.com/ChristopherDavenport/agentecosystem v0.0.13 h1:uV8ZKg9ESVXZdaLNm1irQ5izYFKEOHii69fbNuyKjVY=
 github.com/ChristopherDavenport/agentecosystem v0.0.13/go.mod h1:gzSzByxYrx/g168QL4roqH5kVGlzm7/9zJthxi2NkQQ=
 github.com/ChristopherDavenport/agentecosystem/workspacemd v0.0.13 h1:rVjszwigfXRPTplXuDfG+HIzom3A3OaMx8UQ8BMh1JM=

@@ -1427,7 +1427,9 @@ person's under `--trust-skills`): the pass runs on `extension.WithOwnGrants`, so
 answers the passes' writes alone, never the main agent's (whose
 `memory_save` still asks) nor another sub-agent's. An A2A caller's
 sub-agent's question, which an escalation may put to the person, is
-offered no grant. A sub-agent's
+offered no grant. The terminal client's `client.Reply` names its
+question by ID alone, so dax keeps what each was shown and grants only
+that, while it is still what the session offers (`questionOffers`). A sub-agent's
 "always" without that mark is the conversation's session grant, which
 reaches every sub-agent through `sessionGrantFor`. `extension.Renderers` merges the extensions' renderers for the
 terminal client; two that draw one tool are an error, and a renderer

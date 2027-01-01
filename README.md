@@ -2703,10 +2703,11 @@ whose name holds the word, so that one yes settles a folder named so:
 folders`, or `reading files in secrets/ and the folders under it`. Where no
 folder's name does, it is the file's own: `reading files named "secret" in
 app/cfg/ and the folders under it`. It is `a` in the REPL and the terminal
-client, and an option of an ACP editor's question. It then covers what is
-read under that folder, and under the folders in it, by `read`, `grep`,
-`glob`, `ls` and the bash lines that run as reads, when the name is all
-that asks:
+client (`f` there on the question a sub-agent's or made agent's own call
+puts), and an option of an ACP editor's question; `dax attach` offers none.
+It then covers what is read under that folder, and under the folders in it,
+by `read`, `grep`, `glob`, `ls` and the bash lines that run as reads, when
+the name is all that asks:
 
 - never a write, and never a file another name above asks about (`.env`,
   a key, `credentials*`);
@@ -2724,9 +2725,6 @@ that asks:
 - for the session, a resume of it included, never kept for the project;
 - for the main agent and every agent it makes, also ones made later, and
   not for a caller from outside.
-
-The terminal client does not yet offer it on the question a sub-agent's
-or made agent's own call puts; the REPL and ACP do.
 
 Name the path to open one, in your own config:
 `"allow": ["read(.env)"]` (or `Read(config/*.pem)`) allows it for every
@@ -3288,6 +3286,7 @@ drawn as the client draws any call, its name and arguments.
 | `a` / `A` | approve the permission asked and grant the rule dax offers beside it for the session / keep it for the project, which asks you to confirm with Enter (see [Yes, always](#yes-always)) |
 | `y` / `n` / `s` | approve / refuse the permission asked and let the run go on / refuse it and stop the run; `n` and `s` then take an optional reason and Enter. A refusal is told to the model in the REPL's words, not to get the same result another way and to say so if it is still needed, with your reason after. A panel takes no answer for half a second after it opens, so a `y` typed in the middle of a line is not an approval |
 | `y` / `a` / `n` | on a question: allow, allow with a note, refuse with an optional reason; the note or the reason is typed, then Enter |
+| `f` | on a question about a sub-agent's or made agent's call, where dax offers a grant: allow the call and grant what is shown for the rest of the session (see [Yes, always](#yes-always)); an ordinary rule, for a sub-agent that keeps its own grants, holds for that sub-agent alone. Where it can no longer be granted, the call alone is allowed and the panel says so. `dax attach` offers none |
 | PgUp, PgDn, Ctrl-Up/Down, Ctrl-Home/End, mouse wheel | scroll the conversation |
 | Ctrl-R / Ctrl-O | show reasoning / tool arguments and output in full: the selected row's, or with no row selected every row's; `show_reasoning` (`--show-reasoning`) starts with every reasoning row shown |
 | Ctrl-T | the tree of the session's branches; Enter views one, `c` continues from it |

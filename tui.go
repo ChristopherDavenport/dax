@@ -24,6 +24,7 @@ import (
 	"github.com/ChristopherDavenport/agentconsole/client"
 	"github.com/ChristopherDavenport/agentconsole/console"
 	"github.com/ChristopherDavenport/agentconsole/view"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -318,14 +319,18 @@ func (f *tuiFront) session(ctx context.Context, sess *agent.Session, hh *herdrHo
 	// the answers resume the run.
 	opts = append(opts, console.WithGrantOffer(func(ctx context.Context, p view.Permission) client.GrantOffer {
 		o := sess.GrantOffer(ctx, p.CallID)
-		// The panel shows the rule it was offered: for a folder's pass,
-		// the words, which withGrants takes back.
-		return client.GrantOffer{Rule: o.Says(), Saved: o.Saved}
+		// A folder's pass is read as its sentence; its rule is what comes
+		// back.
+		return client.GrantOffer{Rule: o.Rule, Label: o.Words, Saved: o.Saved}
 	}))
+	// The same for the question a sub-agent's or made agent's call puts:
+	// f beside y, for the session alone.
+	asked := &questionOffers{g: sess}
+	opts = append(opts, console.WithQuestionOffer(asked.offer))
 	// A slash at the start of the input lists the commands, and @
 	// completes the MCP servers' resources as mentions.
 	opts = append(opts, console.WithCompletion(firstCompletion(commandCompletion(sess), mentionCompletion(sess))))
-	act := withModes(withGrants(answeredBy(client.Direct(sess, client.WithAnswers(daxAnswer)), agent.AtTerminal), sess), sess, redraw)
+	act := withModes(withGrants(asked.granting(answeredBy(client.Direct(sess, client.WithAnswers(daxAnswer)), agent.AtTerminal)), sess), sess, redraw)
 	// A command that opens a session (/new, /resume) ends this client,
 	// and Run enters it again over the new one.
 	cctx, leave := context.WithCancel(ctx)
@@ -591,17 +596,103 @@ func withGrants(act client.Controller, ctl agent.Controls) client.Controller {
 				if c.Grant == client.GrantSaved {
 					kind = agent.GrantSaved
 				}
-				rule := c.Rule
-				if o := g.GrantOffer(ctx, c.CallID); o.Words != "" && o.Words == rule {
-					rule = o.Rule
-				}
-				if err := g.Grant(ctx, c.CallID, kind, rule); err != nil {
+				if err := g.Grant(ctx, c.CallID, kind, c.Rule); err != nil {
 					fmt.Fprintf(agent.Warnings(), "dax: approved once: %v\n", err)
 				}
 			}
 		}
 		return act(ctx, in)
 	}
+}
+
+// questionOffers are the grants the panel shows with questions about a
+// call, and their making. A client.Reply names its question by ID alone,
+// so what each was shown is kept.
+type questionOffers struct {
+	g     questionGranter
+	mu    sync.Mutex
+	shown map[string]shownOffer // by question ID
+}
+
+// maxShown bounds what is kept of questions that went away without the
+// person's answer, which nothing here is told of. Past it all is forgotten,
+// and a grant asked for a forgotten one is not made.
+const maxShown = 256
+
+// shownOffer is a question and the offer the panel showed with it.
+type shownOffer struct {
+	q     agentturn.Question
+	offer agent.GrantOffer
+}
+
+// offer is console.WithQuestionOffer's: the session's offer for q, a
+// folder's pass read as its sentence.
+func (o *questionOffers) offer(ctx context.Context, q agentturn.Question) client.GrantOffer {
+	offer := o.g.QuestionOffer(ctx, q)
+	if offer.Rule == "" {
+		return client.GrantOffer{}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.shown == nil || len(o.shown) >= maxShown {
+		o.shown = map[string]shownOffer{}
+	}
+	o.shown[q.ID] = shownOffer{q: q, offer: offer}
+	return client.GrantOffer{Rule: offer.Rule, Label: offer.Words}
+}
+
+// granting is act with the grant a Reply asks for made first, and the
+// Reply handed on without it, since client.Direct makes none and says so
+// of one it is given. The question is answered either way; where nothing
+// more than its call could be granted, the error says so, which the panel
+// shows, and is client.ErrNoGrant, so the question is not asked again.
+func (o *questionOffers) granting(act client.Controller) client.Controller {
+	return func(ctx context.Context, in client.Intent) error {
+		r, ok := in.(client.Reply)
+		if !ok {
+			return act(ctx, in)
+		}
+		var missed error
+		if r.Grant != client.GrantOnce && r.Answer.Action == agenttool.ActionAccept {
+			missed = o.grant(ctx, r)
+		}
+		r.Grant, r.Rule = client.GrantOnce, ""
+		// A refused answer is returned alone: beside client.ErrNoGrant
+		// the panel would take the question for answered.
+		if err := act(ctx, r); err != nil {
+			return err
+		}
+		o.mu.Lock()
+		delete(o.shown, r.ID)
+		o.mu.Unlock()
+		if missed != nil {
+			return ungranted{missed}
+		}
+		return nil
+	}
+}
+
+// ungranted is why a grant was not made with an answer that was given:
+// client.ErrNoGrant in dax's words.
+type ungranted struct{ why error }
+
+func (u ungranted) Error() string {
+	return "allowed this once, and nothing more was granted: " + u.why.Error()
+}
+
+func (u ungranted) Unwrap() []error { return []error{client.ErrNoGrant, u.why} }
+
+// grant makes the grant r asks for: what its question was shown, and only
+// while the session still offers exactly that.
+func (o *questionOffers) grant(ctx context.Context, r client.Reply) error {
+	o.mu.Lock()
+	was, ok := o.shown[r.ID]
+	o.mu.Unlock()
+	// A question's grant is the session's alone.
+	if !ok || r.Grant != client.GrantSession || r.Rule != was.offer.Rule || o.g.QuestionOffer(ctx, was.q) != was.offer {
+		return errors.New("what was offered is no longer on offer")
+	}
+	return o.g.GrantQuestion(ctx, was.q, was.offer.Rule)
 }
 
 // withModes is act with Shift-Tab's intent (client.NextMode, which
