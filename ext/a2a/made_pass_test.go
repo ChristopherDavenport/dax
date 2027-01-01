@@ -104,3 +104,69 @@ func TestAFolderPassOnAMadeAgentsQuestion(t *testing.T) {
 		t.Errorf("a caller's read of the folder passed: %d pending, want it asked", len(end.Pending))
 	}
 }
+
+// One yes in a folder whose name has the word, a worktree's say, settles it:
+// reads in three folders under it, by two made agents. A folder secrets are
+// kept in below it asks on, as a .env does.
+func TestOneYesSettlesAFolderNamedSo(t *testing.T) {
+	t.Parallel()
+	s, _, o := watched(t, &told{}, nil)
+	const tree = ".worktrees/wsmcp-secrets"
+	for name, body := range map[string]string{
+		"a/x.yaml": "alpha", "b/c/y.json": "bravo", "d-secrets/e/z.txt": "charlie",
+		"secrets/tok": "kilo", "a/.env": "K=lima",
+	} {
+		path := filepath.Join(o.Dir, filepath.FromSlash(tree+"/"+name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(name string) string { return `read {"path":"` + tree + "/" + name + `"}` }
+	asked, _ := asks(t, s)
+	beginMain(t, s, daxa2a.CreateTool, makes("scout", "S", ""))
+	beginMain(t, s, daxa2a.CreateTool, makes("other", "O", ""))
+	first := beginMain(t, s, daxa2a.AgentSendTool, agentCall("scout", read("a/x.yaml"), ""))
+	q := next(t, asked, "question")
+	offer := s.QuestionOffer(t.Context(), q)
+	if want := "reading files in " + tree + "/ and the folders under it, except secrets/ folders"; offer.Words != want {
+		t.Fatalf("offered %+v, want %q", offer, want)
+	}
+	if err := s.GrantQuestion(t.Context(), q, offer.Rule); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reply(t.Context(), q.ID, agenttool.Answer{Action: agenttool.ActionAccept}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Agent().WaitForTasks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if out := lateOf(s, first); !strings.Contains(out, "alpha") {
+		t.Errorf("the call allowed = %q", out)
+	}
+	for _, c := range []struct{ agent, name, body string }{
+		{"scout", "b/c/y.json", "bravo"},
+		{"other", "d-secrets/e/z.txt", "charlie"},
+		{"other", "a/x.yaml", "alpha"},
+	} {
+		_, out := tellMain(t, s, daxa2a.AgentSendTool, agentCall(c.agent, read(c.name), ""))
+		if !strings.Contains(out, c.body) || len(asked) != 0 {
+			t.Errorf("%s reading %s: %q, %d questions; want it unasked", c.agent, c.name, out, len(asked))
+		}
+	}
+	for _, c := range []struct{ name, body string }{{"secrets/tok", "kilo"}, {"a/.env", "lima"}} {
+		call := beginMain(t, s, daxa2a.AgentSendTool, agentCall("other", read(c.name), ""))
+		q := next(t, asked, "question for "+c.name)
+		if err := s.Reply(t.Context(), q.ID, agenttool.Answer{Action: agenttool.ActionDecline}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Agent().WaitForTasks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if out := lateOf(s, call); strings.Contains(out, c.body) {
+			t.Errorf("%s was read: %q", c.name, out)
+		}
+	}
+}

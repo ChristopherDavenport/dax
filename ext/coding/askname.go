@@ -1,9 +1,10 @@
 package coding
 
 // This file is how dax-coding's ask for a file named like a secret is
-// matched: *secret* of secretPaths is held against the file's own name and
-// not, as a glob would, against every folder above it (LooksSecret, which
-// says what a box's copy leaves out, is the wider one and stays so).
+// matched: by the file's own name and what each folder above it does
+// (secretFolder; for a write, only the folders secrets are kept in), and not as a glob over the whole path, *secret*, would
+// (LooksSecret, which says what a box's copy leaves out, is that wider one
+// and stays so).
 
 import (
 	"context"
@@ -26,11 +27,38 @@ import (
 // acceptEdits, Edit(named:secret) (asksByName).
 const namedSpec = "named:secret"
 
-// secretFolder says whether a folder of this name, in lower case, is one
-// secrets are kept in: everything below it asks, source and documents
-// aside. It alone decides what a folder's name does.
-func secretFolder(name string) bool {
-	return name == "secret" || name == "secrets" || name == ".secret" || name == ".secrets"
+// folderAsks is what a folder's name does to what is in it and under it,
+// source and documents aside.
+type folderAsks int
+
+const (
+	// asksNone: the folder's name does nothing.
+	asksNone folderAsks = iota
+	// asksFiles: every file under it asks to be read, and no folder for
+	// being there.
+	asksFiles
+	// asksAll: every file and folder under it asks, and the folder itself.
+	asksAll
+)
+
+// secretFolder is what a folder of this name, in lower case, does: one
+// secrets are kept in asks for all of it, and one whose name merely holds
+// the word (k8s-secrets, secrets.bak) for its files. It alone decides what a
+// folder's name does.
+func secretFolder(name string) folderAsks {
+	switch {
+	case name == "secret" || name == "secrets" || name == ".secret" || name == ".secrets":
+		return asksAll
+	case strings.Contains(name, "secret"):
+		return asksFiles
+	}
+	return asksNone
+}
+
+// namedFolder says whether any of names, a path's in lower case, is a folder
+// whose name does something.
+func namedFolder(names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return secretFolder(n) != asksNone })
 }
 
 // textExts are the extensions of source code and documents, which do not
@@ -49,12 +77,13 @@ var textExts = map[string]bool{
 const outsidePrefix = "$(...) "
 
 // asksByName says whether the file at p, a claim's path, asks for its name
-// or for a folder above it. It asks when a folder on the way, or p itself,
-// is a secretFolder, or p's last name holds "secret"; in any case,
-// and not for a file with one of textExts. isDir says whether p is a
-// folder, which asks only when it is, or is under, a secretFolder; a
-// path it cannot tell of is a file.
-func asksByName(p string, isDir func(string) bool) bool {
+// or for a folder above it (secretFolder): it asks when its own name holds
+// "secret", or it stands under a folder that asks; in any case, and not for
+// a file with one of textExts. A folder whose name merely holds the word
+// counts for a read alone (reads), not for a write. isDir says whether p is a folder, which asks
+// only when it is, or is under, a folder that asks for all of it; a path it
+// cannot tell of is a file.
+func asksByName(p string, reads bool, isDir func(string) bool) bool {
 	name, ok := strings.CutPrefix(p, tool.RefPrefix)
 	if !ok {
 		name, ok = strings.CutPrefix(p, outsidePrefix)
@@ -64,8 +93,9 @@ func asksByName(p string, isDir func(string) bool) bool {
 	}
 	names := strings.Split(strings.ToLower(strings.TrimRight(name, "/")), "/")
 	last := names[len(names)-1]
-	kept := slices.ContainsFunc(names, secretFolder)
-	if !kept && !strings.Contains(last, "secret") {
+	kept := slices.ContainsFunc(names, func(n string) bool { return secretFolder(n) == asksAll })
+	under := reads && namedFolder(names[:len(names)-1])
+	if !kept && !under && !strings.Contains(last, "secret") {
 		return false
 	}
 	if textExts[strings.TrimPrefix(pathpkg.Ext(last), ".")] {
@@ -134,7 +164,7 @@ func matchers(env extension.ToolEnv) map[string]agentpolicy.ToolMatcher {
 				p, ok := pathArg(args)
 				// Nothing here says what is a folder in another workspace, so a
 				// path of one is taken as a file, which asks.
-				return ok && asksByName(p, func(p string) bool { return !elsewhere(args) && isDir(p) })
+				return ok && asksByName(p, slices.Contains(lifts, name), func(p string) bool { return !elsewhere(args) && isDir(p) })
 			}
 			if dir, ok := strings.CutPrefix(spec, passSpec); ok {
 				p, ok := pathArg(args)
@@ -152,19 +182,39 @@ func matchers(env extension.ToolEnv) map[string]agentpolicy.ToolMatcher {
 const passSpec = "secret-names-in:"
 
 // passes says whether the claim's path p is dir or under it and asks for
-// its name. What asks for a folder below dir that secrets are kept in goes
-// on asking: a pass lets that through only where dir is that folder or lies
-// in it. A path in a read root or outside the workspace, and one not
-// written as the workspace writes it, is passed by none.
+// its name. A folder secrets are kept in below dir goes on asking: a pass
+// lets that through only where dir is that folder or lies in it. A folder
+// below dir whose name merely holds the word goes on asking too, unless
+// dir's path has such a name itself. A path in a read root or outside the
+// workspace, and one not written as the workspace writes it, is passed by
+// none.
 func passes(dir, p string, isDir func(string) bool) bool {
-	if !inWorkspace(dir) || !inWorkspace(p) || p != dir && !strings.HasPrefix(p, dir+"/") || !asksByName(p, isDir) {
+	if !inWorkspace(dir) || !inWorkspace(p) || p != dir && !strings.HasPrefix(p, dir+"/") || !asksByName(p, true, isDir) {
 		return false
 	}
 	below := strings.Split(strings.ToLower(strings.TrimPrefix(p, dir)), "/")
 	if !isDir(p) {
 		below = below[:len(below)-1]
 	}
-	return !slices.ContainsFunc(below, secretFolder)
+	named := namedFolder(strings.Split(strings.ToLower(dir), "/"))
+	return !slices.ContainsFunc(below, func(n string) bool {
+		does := secretFolder(n)
+		return does == asksAll || does == asksFiles && !named
+	})
+}
+
+// askingFolder is the folder a pass is offered for, of a file in dir or of
+// the folder dir: the nearest at or above dir whose name holds the word, so
+// that one yes settles what that name asks about, and dir where none does.
+// The names decide it, so an agent's choice of path cannot widen it.
+func askingFolder(dir string) string {
+	names := strings.Split(dir, "/")
+	for i := len(names) - 1; i >= 0; i-- {
+		if secretFolder(strings.ToLower(names[i])) != asksNone {
+			return strings.Join(names[:i+1], "/")
+		}
+	}
+	return dir
 }
 
 // inWorkspace says whether p is a path below the workspace's root, as a
@@ -186,8 +236,8 @@ func pass() *extension.Pass {
 }
 
 // passRule offers, for a read of a file that asks for its name, the pass
-// of the folder it is in, or of itself for a folder: none for the
-// workspace's root, for a path outside it, for one that asks for more, or
+// of the folder that asks (askingFolder), else of the folder it is in, or
+// of itself for a folder: none for the workspace's root, for a path outside it, for one that asks for more, or
 // for one where nothing stands, which would let the model choose how far
 // up the folder offered is.
 func passRule(env extension.ToolEnv) func(ctx context.Context, name string, args json.RawMessage) string {
@@ -209,6 +259,7 @@ func passRule(env extension.ToolEnv) func(ctx context.Context, name string, args
 		if !fi.IsDir() {
 			dir = pathpkg.Dir(p)
 		}
+		dir = askingFolder(dir)
 		// A folder's name is shown to the person, who decides by it.
 		if strings.ContainsFunc(dir, func(r rune) bool { return !unicode.IsPrint(r) }) || !match(passSpec+dir, args) {
 			return ""
@@ -233,8 +284,12 @@ func passWords(rule string) string {
 	if !ok || !inWorkspace(dir) {
 		return ""
 	}
-	if slices.ContainsFunc(strings.Split(strings.ToLower(dir), "/"), secretFolder) {
+	names := strings.Split(strings.ToLower(dir), "/")
+	switch {
+	case slices.ContainsFunc(names, func(n string) bool { return secretFolder(n) == asksAll }):
 		return "reading files in " + dir + "/ and the folders under it"
+	case namedFolder(names):
+		return "reading files in " + dir + "/ and the folders under it, except secrets/ folders"
 	}
 	return `reading files named "secret" in ` + dir + "/ and the folders under it"
 }

@@ -9,8 +9,9 @@ import (
 	"github.com/ChristopherDavenport/dax/tool"
 )
 
-// The folder a pass is offered for: the file's, or the folder itself, for a
-// tool that reads, and none for the root, for outside the workspace, for a
+// The folder a pass is offered for: the nearest at or above the file whose
+// name holds the word, else the file's, or the folder itself, for a tool
+// that reads, and none for the root, for outside the workspace, for a
 // path another secret pattern asks about or for one where nothing stands.
 func TestThePassOfferedForARead(t *testing.T) {
 	t.Parallel()
@@ -23,6 +24,12 @@ func TestThePassOfferedForARead(t *testing.T) {
 		{"glob", "secrets", "secrets"},
 		{"read", "secrets/db.txt", "secrets"},
 		{"read", "run/secrets/token", "run/secrets"},
+		{"read", "wsmcp-secrets/x.txt", "wsmcp-secrets"},
+		{"read", "wsmcp-secrets/deep/values.env", "wsmcp-secrets"},
+		{"read", "wsmcp-secrets/deep/holds-secrets/a.json", "wsmcp-secrets/deep/holds-secrets"},
+		{"read", ".secrets-prod/token", ".secrets-prod"},
+		{"ls", "secrets/sub.d", "secrets"},
+		{"ls", "wsmcp-secrets", ""}, // the folder does not ask
 		{"read", "secrets/id_rsa", ""},
 		{"read", "wsmcp-secrets/.env", ""},
 		{"read", "credentials.md", ""},
@@ -72,10 +79,13 @@ func TestNoPassForAFileOfAnotherWorkspace(t *testing.T) {
 func TestThePassInWords(t *testing.T) {
 	t.Parallel()
 	for rule, want := range map[string]string{
-		"Read(" + passSpec + "app/cfg)":          `reading files named "secret" in app/cfg/ and the folders under it`,
-		"read(" + passSpec + "app/cfg)":          `reading files named "secret" in app/cfg/ and the folders under it`,
-		"Read(" + passSpec + "run/Secrets)":      "reading files in run/Secrets/ and the folders under it",
-		"Read(" + passSpec + "run/secrets/deep)": "reading files in run/secrets/deep/ and the folders under it",
+		"Read(" + passSpec + "app/cfg)":           `reading files named "secret" in app/cfg/ and the folders under it`,
+		"read(" + passSpec + "app/cfg)":           `reading files named "secret" in app/cfg/ and the folders under it`,
+		"Read(" + passSpec + "run/Secrets)":       "reading files in run/Secrets/ and the folders under it",
+		"Read(" + passSpec + "run/secrets/deep)":  "reading files in run/secrets/deep/ and the folders under it",
+		"Read(" + passSpec + "k8s-secrets)":       "reading files in k8s-secrets/ and the folders under it, except secrets/ folders",
+		"Read(" + passSpec + "k8s-secrets/prod)":  "reading files in k8s-secrets/prod/ and the folders under it, except secrets/ folders",
+		"Read(" + passSpec + "x-secrets/secrets)": "reading files in x-secrets/secrets/ and the folders under it",
 		// No pass of dax-coding's.
 		"Read(app/*)":                    "",
 		"bash(rm:*)":                     "",
@@ -117,6 +127,21 @@ func TestWhatThePassRuleMatches(t *testing.T) {
 		{"a/.secrets", "a/.secrets/my-secret", true},
 		{"a/.secrets", "a/.secrets", true},
 		{"run/secrets", "run/secrets/token", true},
+		// A folder that merely holds the word covers those under it that
+		// do too, and no folder secrets are kept in.
+		{"wsmcp-secrets", "wsmcp-secrets/x.txt", true},
+		{"wsmcp-secrets/deep", "wsmcp-secrets/deep/values.env", true},
+		{"wsmcp-secrets", "wsmcp-secrets/deep/values.env", true},
+		{"wsmcp-secrets", "wsmcp-secrets/deep/holds-secrets/a.json", true},
+		{"wsmcp-secrets", "wsmcp-secrets/secrets/tok", false},
+		{"wsmcp-secrets", "wsmcp-secrets/deep/.secret/tok", false},
+		{"wsmcp-secrets/secrets", "wsmcp-secrets/secrets/tok", true},
+		{"wsmcp-secrets/deep", "wsmcp-secrets/deep/holds-secrets/a.json", true},
+		// A folder secrets are kept in covers those below it too.
+		{"a/secrets", "a/secrets/k8s-secrets/x.yaml", true},
+		// A folder with no such name covers none of them.
+		{"cfg", "cfg/k8s-secrets/x.yaml", false},
+		{"wsmcp-secrets/deep/holds-secrets", "wsmcp-secrets/deep/holds-secrets/a.json", true},
 		{"cfg", "my-secret.txt", false},
 		{".", "my-secret.txt", false},
 		{"", "my-secret.txt", false},

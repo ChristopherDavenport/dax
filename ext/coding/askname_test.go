@@ -25,6 +25,7 @@ func askTree(t *testing.T) string {
 		"my-secret.txt", "secret.md", "Secret.GO", "credentials.md", "Client_Secret", "my-secret.json", "my-secret.sh", "secret.md.bak",
 		"cfg/secrets.yaml", "cfg/secret.go", "run/secrets/token", "harmless.txt",
 		"a/.secrets/my-secret", "cfg/.secret", "cfg/sub/deep-secret",
+		"k8s-secrets.bak/prod.yaml", "k8s-secrets.bak/main.go", ".secrets-prod/token", "wsmcp-secrets/deep/values.env",
 	} {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -49,14 +50,20 @@ func askTree(t *testing.T) string {
 
 // askedNames is what each path asks when read: by its name, by a folder
 // above it, by where a link leads, or by another of the secret patterns.
+// Source and documents ask for neither name, save where another pattern
+// does.
 var askedNames = []struct {
 	path string
 	asks bool
 }{
 	{"wsmcp-secrets/README.md", false},
-	{"wsmcp-secrets/x.txt", false},
-	{"wsmcp-secrets/notes", false},
-	{"wsmcp-secrets/deep/holds-secrets/a.json", false},
+	{"wsmcp-secrets/x.txt", true},
+	{"wsmcp-secrets/notes", true},
+	{"wsmcp-secrets/deep/holds-secrets/a.json", true},
+	{"wsmcp-secrets/deep/values.env", true},
+	{"k8s-secrets.bak/prod.yaml", true},
+	{"k8s-secrets.bak/main.go", false},
+	{".secrets-prod/token", true},
 	{"wsmcp-secrets/.env", true},
 	{"secrets/db.txt", true},
 	{"secrets/secrets.go", false},
@@ -93,6 +100,9 @@ var askedFolders = []struct {
 	{".worktrees/wsmcp-secrets", false},
 	{"wsmcp-secrets/deep/holds-secrets", false},
 	{"docs-secrets", false},
+	{"k8s-secrets.bak", false},
+	{".secrets-prod", false},
+	{"wsmcp-secrets/deep", false},
 	{"secrets", true},
 	{"secrets/sub.d", true},
 	{"secrets/vendor.js", true},
@@ -101,9 +111,9 @@ var askedFolders = []struct {
 	{"into-secrets", true},
 }
 
-// The policy asks about a file named like a secret, whichever tool reads
-// it, and not about one that only stands in a folder with the word in its
-// name, or is source or a document.
+// The policy asks about a file named like a secret, or standing under a
+// folder that is, whichever tool reads it, and not about source or a
+// document, nor about a folder whose name merely holds the word.
 func TestWhatAsksForItsName(t *testing.T) {
 	t.Parallel()
 	dir := askTree(t)
@@ -148,22 +158,24 @@ func TestWhatAsksForItsName(t *testing.T) {
 		line string
 		asks bool
 	}{
-		{"cat wsmcp-secrets/x.txt", false},
-		{"cat < wsmcp-secrets/x.txt", false},
+		{"cat wsmcp-secrets/x.txt", true},
+		{"cat < wsmcp-secrets/x.txt", true},
+		{"cat wsmcp-secrets/README.md", false},
 		{"cat < my-secret.txt", true},
 		{"cat < secrets/db.txt", true},
 		// git -C is outside the safe subset: it asks by default, and no
 		// read is claimed of it for a rule about a file to name.
 		{"git -C wsmcp-secrets show HEAD -- x.txt", false},
 		{"git -C secrets show HEAD -- db.txt", false},
-		{"git show HEAD -- wsmcp-secrets/x.txt", false},
+		{"git show HEAD -- wsmcp-secrets/x.txt", true},
+		{"git log -p -- wsmcp-secrets", false},
 		{"git show HEAD -- my-secret.txt", true},
 		{"git log -p -- wsmcp-secrets/README.md", false},
 		{"git diff -- wsmcp-secrets/.env", true},
-		{"cd wsmcp-secrets && cat x.txt", false},
+		{"cd wsmcp-secrets && cat x.txt", true},
 		{"cd secrets && cat db.txt", true},
 		{"head -n 1 wsmcp-secrets/README.md", false},
-		{"grep -n x wsmcp-secrets/x.txt", false},
+		{"grep -n x wsmcp-secrets/x.txt", true},
 		{"grep -n x my-secret.txt", true},
 	} {
 		t.Run(c.line, func(t *testing.T) {
@@ -189,8 +201,10 @@ func TestWhatAsksForItsName(t *testing.T) {
 	}
 }
 
-// acceptEdits asks about the same names on a write.
-func TestAcceptEditsAsksForTheSameNames(t *testing.T) {
+// acceptEdits asks on a write for a file's own name and for the folders
+// secrets are kept in: a folder whose name merely holds the word is asked
+// about for reads alone.
+func TestWhatAcceptEditsAsksForAName(t *testing.T) {
 	t.Parallel()
 	dir := askTree(t)
 	s := defaults
@@ -202,6 +216,7 @@ func TestAcceptEditsAsksForTheSameNames(t *testing.T) {
 	}{
 		{"wsmcp-secrets/x.txt", false},
 		{"wsmcp-secrets/new.txt", false},
+		{"wsmcp-secrets/new-secret.txt", true},
 		{"wsmcp-secrets/.env", true},
 		{"secrets/new.txt", true},
 		{"secrets/new.go", false},

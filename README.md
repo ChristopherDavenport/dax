@@ -2677,12 +2677,14 @@ of it.
 
 *Named like a secret* (the verdict says `named:secret`) is:
 
-- a file whose own name holds `secret`. A folder above it that merely has
-  the word (`wsmcp-secrets/README.md`) does not ask, and neither does
-  listing or searching such a folder;
+- a file whose own name holds `secret`;
 - anything in or under a folder called exactly `secret`, `secrets`,
   `.secret` or `.secrets`, and that folder itself;
-- neither of the two for source code and documents, by their extension:
+- reading a file in or under a folder whose name only holds the word
+  (`k8s-secrets/`, `secrets.bak/`). Listing or searching such a folder does
+  not ask, and `acceptEdits` does not ask about a write for such a folder's
+  sake;
+- none of the three for source code and documents, by their extension:
   `go mod sum rs py js jsx ts tsx java kt scala c h cc cpp hpp cs rb php
   swift md rst adoc html css`. Values are kept in `txt`, `json`, `yaml`,
   `toml`, `ini`, `conf`, `env`, `xml`, `sh`, `sql`, `csv`, `log` and files
@@ -2695,18 +2697,25 @@ search of a whole folder (`grep` on `cfg`) is not caught, as before: what
 it reads is not named.
 
 *Yes, for a folder.* When the name is all a read asks about, dax offers,
-beside once, the folder it is in: `reading files named "secret" in
-app/cfg/ and the folders under it`, or `reading files in secrets/ and the
-folders under it`. It is `a` in the REPL and the terminal client, and an
-option of an ACP editor's question. It then covers what is read under that
-folder, and under the folders in it, by `read`, `grep`, `glob`, `ls` and
-the bash lines that run as reads, when the name is all that asks:
+beside once, a folder. It is the nearest one, at or above what is read,
+whose name holds the word, so that one yes settles a folder named so:
+`reading files in k8s-secrets/ and the folders under it, except secrets/
+folders`, or `reading files in secrets/ and the folders under it`. Where no
+folder's name does, it is the file's own: `reading files named "secret" in
+app/cfg/ and the folders under it`. It is `a` in the REPL and the terminal
+client, and an option of an ACP editor's question. It then covers what is
+read under that folder, and under the folders in it, by `read`, `grep`,
+`glob`, `ls` and the bash lines that run as reads, when the name is all
+that asks:
 
 - never a write, and never a file another name above asks about (`.env`,
   a key, `credentials*`);
-- what a folder called `secret`, `secrets`, `.secret` or `.secrets` asks
-  about only when the folder offered is that one or lies in it: passing
-  `app/` leaves `app/secrets/` asking;
+- what a folder's name asks about only when the folder offered is that one
+  or lies in it: passing `app/` leaves `app/secrets/` and
+  `app/k8s-secrets/` asking. The folders under it that merely hold the word
+  are covered then, but no folder called `secret`, `secrets`, `.secret` or
+  `.secrets` below it: passing `k8s-secrets/` leaves `k8s-secrets/secrets/`
+  asking;
 - offered only for a file or folder that is there, and of the session's
   workspace: a file an agent of a made workspace sends asks on;
 - not offered for the working directory itself or for a path outside it,
@@ -2828,7 +2837,7 @@ client, which moves to the next of `default`, `acceptEdits`, `plan` and
 | mode | what it does |
 |---|---|
 | `default` | the rules as they are: what no rule allows asks |
-| `acceptEdits` | `write` and `edit` run without asking, but for a path that changes what runs or is trusted (`.git`, `.dax`, `.github`, `.circleci`, `.husky`, `.vscode`, `.idea`, `.gitlab-ci.yml`, `.pre-commit-config.yaml`, at any depth) or looks like a secret (the paths a read asks about, `.env*` among them); commands and other tools still ask |
+| `acceptEdits` | `write` and `edit` run without asking, but for a path that changes what runs or is trusted (`.git`, `.dax`, `.github`, `.circleci`, `.husky`, `.vscode`, `.idea`, `.gitlab-ci.yml`, `.pre-commit-config.yaml`, at any depth) or looks like a secret (the paths a read asks about, `.env*` among them, but for a folder whose name only holds the word `secret`, which is asked about for reads alone); commands and other tools still ask |
 | `plan` | for reading and planning: what would ask is refused without asking, in plan's words, as in `dontAsk`, and `write` and `edit` are denied even where your own rules allow them, so only reads and the read-only commands run. The one call that asks is `exit_plan_mode`, with which the model puts its plan to you: the plan is shown whole (in the terminal client above the permission panel, in the REPL before the question). Approve it and the session moves to `acceptEdits` from the model's next turn and to `act_model` when you set one (with `plan_model` set and no `act_model`, back to the model you had before plan mode, unless you chose another in it), the switch recorded as `plan approved`, and the model carries the plan out; refuse it with a reason and it stays in plan mode and is told why. `plan_model` is the model plan mode moves to; leave plan mode another way (Shift-Tab, `/mode`) and the model you had before it comes back, unless you chose another meanwhile. `exit_plan_mode` is refused bare in every other mode, and an A2A caller is refused it in any |
 | `dontAsk` | what would ask is refused without asking, and the model is told not to work around it: only what a rule allows runs. The rules are `default`'s, so a carve-out lifts no more than it does there, and in a clone box [the box's tools still run](docs/sandbox.md#fewer-questions-in-a-box). It is what `-p` does with every question once its input ends |
 | `bypassPermissions` | nothing asks: what no deny rule refuses runs. The asks become allows and the fallback is set aside, so under `"fallback": "deny"` (yours or a project's) a call no rule names runs too, as it did under `--no-policy` before modes |
