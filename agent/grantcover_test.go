@@ -203,4 +203,38 @@ func TestWhatIsOfferedBesideACall(t *testing.T) {
 			}
 		}
 	})
+
+	// The second call of an ID takes the first's place: what it would be
+	// offered is not offered with the first's question.
+	t.Run("two sub-agents' calls of one ID", func(t *testing.T) {
+		s, _ := held(t, confirmPolicy(t))
+		s.grantRules["bash"] = func(_ context.Context, _ string, args json.RawMessage) string {
+			var a struct{ Command string }
+			if json.Unmarshal(args, &a) != nil || a.Command == "" {
+				return "bash"
+			}
+			return "bash(" + a.Command + ")"
+		}
+		question := func(args string) agentturn.Question {
+			return agentturn.Question{Call: &agentturn.AskedCall{CallID: "child", Name: "bash", Args: json.RawMessage(args)}}
+		}
+		first, second := `{"command":"ls"}`, `{"command":"rm x"}`
+		s.childAsked.add("child", askedFor{name: "bash", args: json.RawMessage(first)})
+		s.childAsked.add("child", askedFor{name: "bash", args: json.RawMessage(second)})
+		if got := s.QuestionOffer(ctx, question(first)); got != (GrantOffer{}) {
+			t.Errorf("the first's question is offered %+v", got)
+		}
+		if err := s.GrantQuestion(ctx, question(first), "bash(rm x)"); err == nil {
+			t.Error("the second's rule was granted on the first's question")
+		}
+		// However its arguments are written.
+		if got, want := s.QuestionOffer(ctx, question(`{ "command": "rm x" }`)), (GrantOffer{Rule: "bash(rm x)"}); got != want {
+			t.Errorf("the second's question is offered %+v, want %+v", got, want)
+		}
+		// A call with no arguments at all is asked about with an empty object.
+		s.childAsked.add("child", askedFor{name: "bash"})
+		if got, want := s.QuestionOffer(ctx, question(`{}`)), (GrantOffer{Rule: "bash"}); got != want {
+			t.Errorf("no arguments: offered %+v, want %+v", got, want)
+		}
+	})
 }
