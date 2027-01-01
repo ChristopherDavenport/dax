@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	fronta2a "github.com/ChristopherDavenport/agentturn/front/a2a"
 	"github.com/ChristopherDavenport/openresponses"
@@ -747,6 +748,70 @@ func TestAnAgentsTaskOutlivesTheSessionAndIsFoundAgain(t *testing.T) {
 	}
 }
 
+// A task of an agent that cannot be reached as the session resumes is not
+// lost: the record keeps it open, and the resume that reaches the agent finds
+// it and takes its answer.
+func TestATaskOfAnAgentOutOfReachIsNotLost(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	up := frontAgent(t, gated{release})
+	a := agentsSession{
+		model: turnEnding{Streamer: &chaining{calls: [][2]string{
+			{daxa2a.AgentSendTool, `{"agent":"painter","input":"paint"}`},
+		}}},
+		remotes: []daxa2a.Remote{{Name: "painter", URL: up.URL}}, rules: allowed("painter"),
+		store: agentsession.NewMemoryStore(), dir: t.TempDir(), udir: t.TempDir(),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	s := a.open(t)
+	if _, err := agent.Drive(ctx, s, agent.Rules{}, openresponses.UserText("go")); err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	away := a
+	away.remotes = []daxa2a.Remote{{Name: "painter", URL: unanswered(t)}}
+	r, err := agent.Resume(ctx, away.options(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing is waited for: this session has no way to the agent.
+	if err := r.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+	back, err := agent.Resume(ctx, a.options(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close()
+	if err := back.Agent().WaitForTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driven(t, ctx, back, agent.Rules{}, openresponses.UserText("and now?")); err != nil {
+		t.Fatal(err)
+	}
+	var late []string
+	for _, it := range back.Agent().State().Transcript {
+		if o, ok := it.(*openresponses.FunctionCallOutput); ok {
+			if _, is := openresponses.ItemLate(o); is {
+				late = append(late, o.Output.Text)
+			}
+		}
+	}
+	if len(late) != 1 || !strings.Contains(late[0], "  | done: paint") {
+		t.Errorf("late results %q, want the agent's answer alone", late)
+	}
+}
+
 // An interrupt cancels at the agent the task the interrupted run handed
 // back, and leaves an earlier run's task going.
 //
@@ -847,5 +912,31 @@ func TestAnAgentsTaskIsCancelledByTaskCancel(t *testing.T) {
 	// The cancelled task's late result may be among them.
 	if got := outputs(end); !slices.ContainsFunc(got, func(o string) bool { return strings.Contains(o, handedBack) }) {
 		t.Errorf("outputs %q, want the message sent", got)
+	}
+}
+
+// dax's own agent tools claim what a2a-mcp's do: agent_create and agent_close
+// run alone in their place in a batch, so a message in the batch that made an
+// agent finds it, and a look at the agents, cut off, may be run again.
+func TestTheAgentToolsClaimWhatTheServersDo(t *testing.T) {
+	t.Parallel()
+	s := agentsSession{model: &chaining{}}.open(t)
+	for name, want := range map[string]struct{ barrier, again bool }{
+		daxa2a.CreateTool:    {barrier: true},
+		daxa2a.CloseTool:     {barrier: true},
+		daxa2a.AgentsTool:    {again: true},
+		daxa2a.AgentReadTool: {again: true},
+		daxa2a.AgentSendTool: {},
+	} {
+		tl, ok := s.Kit.LookupTool(name)
+		if !ok {
+			t.Fatalf("no tool %s", name)
+		}
+		if got := agenttool.IsBarrier(tl); got != want.barrier {
+			t.Errorf("%s is a barrier: %v, want %v", name, got, want.barrier)
+		}
+		if got := agenttool.ReplayOf(t.Context(), tl, json.RawMessage(`{"agent":"scout"}`)) == agenttool.ReplaySafe; got != want.again {
+			t.Errorf("%s may run again: %v, want %v", name, got, want.again)
+		}
 	}
 }

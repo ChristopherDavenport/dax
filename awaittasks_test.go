@@ -158,3 +158,39 @@ func TestAFailedWaitIsNoAbort(t *testing.T) {
 		t.Error("the run's own end was changed")
 	}
 }
+
+// The wait for the tasks also returns the error of a report that failed, one
+// of an input accepted while a call waits on a person: awaitTasks gives it to
+// its caller, at once.
+func TestAwaitTasksReturnsAFailedReport(t *testing.T) {
+	t.Parallel()
+	model := &flow{steps: []flowStep{{name: "ask", args: `{}`}}}
+	a := agentturn.New(agentturn.Config{Model: model, Tasks: true,
+		Tools: []agenttool.Tool{agenttool.New("ask", "d", func(context.Context, agenttool.NoArgs) (agenttool.Result, error) {
+			return agenttool.Text("ran"), nil
+		})},
+		BeforeToolCall: func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "asks"}, nil
+		},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	end, err := a.Prompt(ctx, openresponses.UserText("go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("the record is broken")
+	a.Subscribe(func(_ context.Context, ev agentturn.Event) error {
+		if _, ok := ev.(*agentturn.Queued); ok {
+			return broken
+		}
+		return nil
+	})
+	a.Steer(openresponses.UserText("a process exited"))
+	if _, err := awaitTasks(ctx, bareControl{a, a}, end, nil); !errors.Is(err, broken) {
+		t.Errorf("awaitTasks = %v, want the report's error", err)
+	}
+	if ctx.Err() != nil {
+		t.Error("awaitTasks waited until the timeout")
+	}
+}

@@ -5,6 +5,18 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: a task left running at an agent that could not be reached as a session resumed, or a made agent's command whose workspace could not be, was recorded as lost. It is left open now, said once, and a later resume looks for it again.
+- Fixed: a background task's result, a message or an event that arrived while an approval waited was lost when dax stopped before you answered. It is in the record from when it arrives. Where a task ended and its result was lost all the same, a resume tells the model once that it did not reach the conversation.
+- Changed: a resumed session that cannot ask for a task it left running, its workspace or server not answering, lists it as working and asks again for five minutes before it calls it lost; before, one failure ended it. `-p` waits for it as for any task, so up to five minutes; `--timeout` and an interrupt end the wait. An MCP server that does not start with the session is not asked: its tasks are recorded as lost at once, as before.
+- Fixed: an agent's task no longer waits for ever where the question it had put to you was withdrawn by an older answer that arrived late.
+- Fixed: `agent_create` and `agent_close` run alone in their place among a batch of calls, so a message to a new agent in the batch that made it cannot run before it exists, and an `agents` or `agent_read` call cut off by a stop is run again rather than left with its outcome unknown.
+- Fixed: a call you or a rule refused, whose answer dax had not yet written when it stopped, was told to the model on a resume as one that may or may not have run. It reads that the call was refused and did not run, with the reason.
+- Changed: a message to an agent whose answer follows also tells the model not to wait for it with `agent_read`, so it no longer reads the same answer twice.
+- Fixed: with the `claude-cli` provider, after a compaction the model could take the provider's private directory for its working directory and run its commands there.
+- Dependencies: agentturn v0.0.72 (from v0.0.70), agenttool v0.0.55 (from v0.0.53), a2a-mcp v0.0.8 (from v0.0.6) and claude-cli-openresponses-provider v0.0.11 (from v0.0.10).
+
 ## v0.0.121 - 2026-12-29
 
 - Security: a `secret_env` value of several lines, such as a key file, passed the redaction whole. Each line of 8 bytes or more is redacted by itself now. A shorter line is not, as it would be found inside the server's own messages, and a value with no line that long is refused at the start; the white space around a line does not count. A PEM block's `BEGIN` and `END` lines are not redacted: they are no secret, every server that reads a key prints them, and a value of only such lines is refused. The same holds for a box unit's secrets.
