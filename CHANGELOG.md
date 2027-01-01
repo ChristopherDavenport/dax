@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.124 - 2027-01-01
 
 - Changed: the terminal client offers a grant on the question a sub-agent's or made agent's call puts, as the REPL and ACP did: `f` allows the call and grants what is shown, a rule or a folder, for the rest of the session. A folder holds for every agent of the session; an ordinary rule, for a sub-agent that keeps its own grants, holds for that sub-agent alone.
 - Added: yes, for a folder. Where a file's name is all a read asks about, dax offers beside once to let that folder through for the session: `reading files named "secret" in app/cfg/ and the folders under it`, as `a` in the REPL and the terminal client (`f` there on a sub-agent's or made agent's question), and as an option in an ACP editor. The folder offered is the nearest one, at or above what is read, whose name has the word, else the file's own. It covers reads under it that ask for the file's own name (and, for a folder named so, for the names of folders like it), for the main agent and every agent it makes, and never a write, a `.env` or a key there, a `secrets/` folder below the one passed, a file sent from a made workspace, a rule of yours or the project's, or a caller from outside. It is not kept for the project, and `dax attach` offers none.
