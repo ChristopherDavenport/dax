@@ -521,7 +521,7 @@ func (a *acpSession) question(ctx context.Context, q agentturn.Question) {
 	}
 	offer := a.sess.QuestionOffer(ctx, q)
 	tc := acp.SessionUpdate{ToolCallID: q.Call.CallID, Title: view.Clean(q.Elicitation.Message + acpAnswers(q.Call.Name, string(q.Call.Args))), Kind: toolKind(q.Call.Name), Status: acp.StatusPending, RawInput: a.sess.Unstamped(q.Call.Name, q.Call.Args)}
-	choice, err := a.ask(ctx, tc, offer.Rule)
+	choice, err := a.ask(ctx, tc, offer.Says())
 	switch {
 	case err != nil || choice == acp.RejectOnce:
 		_ = a.sess.Reply(rctx, q.ID, agenttool.Answer{Action: agenttool.ActionDecline})
@@ -738,7 +738,7 @@ func (a *acpSession) answer(ctx context.Context, perms []agent.Permission) ([]ag
 	for _, p := range perms {
 		offer := a.sess.GrantOffer(ctx, p.Call.CallID)
 		tc := acp.SessionUpdate{ToolCallID: p.Call.CallID, Title: view.Clean(p.Call.Name + ": " + p.Reason + acpAnswers(p.Call.Name, p.Call.Arguments)), Kind: toolKind(p.Call.Name), Status: acp.StatusPending, RawInput: rawJSON(p.Call.Arguments)}
-		choice, err := a.ask(ctx, tc, offer.Rule)
+		choice, err := a.ask(ctx, tc, offer.Says())
 		if err != nil {
 			return nil, err
 		}

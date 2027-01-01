@@ -70,7 +70,9 @@ func sessionMatchers(t testing.TB, dir string, opts ...workspace.LocalOption) ma
 	for _, tl := range tools {
 		own = append(own, tl.Name())
 	}
-	ms, err := factspolicy.Matchers(tools, own, nil, rules.Matchers())
+	all := rules.Matchers()
+	maps.Copy(all, matchers(extension.ToolEnv{Workspace: ws, Files: files}))
+	ms, err := factspolicy.Matchers(tools, own, nil, all)
 	if err != nil {
 		t.Fatal(err)
 	}

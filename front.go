@@ -733,7 +733,7 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 						if err := g.GrantQuestion(ctx, a.asked, a.offer.Rule); err != nil {
 							fmt.Fprintln(os.Stderr, "error:", err)
 						} else {
-							fmt.Fprintf(w, "  [%s allowed for this session]\n", view.Clean(a.offer.Rule))
+							fmt.Fprintf(w, "  [%s allowed for this session]\n", view.Clean(a.offer.Says()))
 							line = "y " + gnote
 						}
 					}
@@ -746,7 +746,7 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 						} else if kind == agent.GrantSaved {
 							fmt.Fprintf(w, "  [%s kept for this project]\n", view.Clean(a.offer.Rule))
 						} else {
-							fmt.Fprintf(w, "  [%s allowed for this session]\n", view.Clean(a.offer.Rule))
+							fmt.Fprintf(w, "  [%s allowed for this session]\n", view.Clean(a.offer.Says()))
 						}
 					}
 				}
@@ -870,9 +870,9 @@ func questionOffer(c *openresponses.FunctionCall, reason string, o agent.GrantOf
 	keys := "[y/N] "
 	switch {
 	case o.Rule != "" && o.Saved:
-		keys = "[y/a/A/N] (a: allow " + o.Rule + " for this session, A: always in this project) "
+		keys = "[y/a/A/N] (a: allow " + o.Says() + " for this session, A: always in this project) "
 	case o.Rule != "":
-		keys = "[y/a/N] (a: allow " + o.Rule + " for this session) "
+		keys = "[y/a/N] (a: allow " + o.Says() + " for this session) "
 	}
 	args := c.Arguments
 	// An answer on its way to an MCP server reads as one.

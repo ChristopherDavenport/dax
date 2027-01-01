@@ -2668,12 +2668,65 @@ expansion after a `--`, so a file called `-n` is a name.
 *Secret-looking files ask* (any case, and under any name: a link to one is
 decided under its target as well): reading `.env*`, `*.pem`, `*.key`, `id_*`,
 `*.p12`, `*.pfx`, `.npmrc`, `.netrc`, `.pgpass`, `.git-credentials`,
-`credentials*`, `*secret*`, `.aws/**`, `.ssh/**`, `.kube/config` or
-`.docker/config.json` (at the root or in any directory) asks, whether by
-`read`, `grep`, `glob` or `ls`, by `cat`, `head`, `tail`, `wc`, `grep` and
-`git show`, `log`, `diff` or `blame` of the path, or by `< .env` or
-`source .env`: the line is decided as a read of it. Name the path to open
-one, in your own config:
+`credentials*`, `.aws/**`, `.ssh/**`, `.kube/config` or
+`.docker/config.json` (at the root or in any directory) asks, and so does a
+file named like a secret, whether by `read`, `grep`, `glob` or `ls`, by
+`cat`, `head`, `tail`, `wc`, `grep` and `git show`, `log`, `diff` or `blame`
+of the path, or by `< .env` or `source .env`: the line is decided as a read
+of it.
+
+*Named like a secret* (the verdict says `named:secret`) is:
+
+- a file whose own name holds `secret`;
+- anything in or under a folder called exactly `secret`, `secrets`,
+  `.secret` or `.secrets`, and that folder itself;
+- reading a file in or under a folder whose name only holds the word
+  (`k8s-secrets/`, `secrets.bak/`). Listing or searching such a folder does
+  not ask, and `acceptEdits` does not ask about a write for such a folder's
+  sake;
+- none of the three for source code and documents, by their extension:
+  `go mod sum rs py js jsx ts tsx java kt scala c h cc cpp hpp cs rb php
+  swift md rst adoc html css`. Values are kept in `txt`, `json`, `yaml`,
+  `toml`, `ini`, `conf`, `env`, `xml`, `sh`, `sql`, `csv`, `log` and files
+  with no extension, which ask.
+
+The other names above still ask for such a file or folder (`secrets/id_rsa`,
+`wsmcp-secrets/.env`, `credentials.md`). What a box's copy of your project
+leaves out is wider, and holds any path with `secret` anywhere in it. A
+search of a whole folder (`grep` on `cfg`) is not caught, as before: what
+it reads is not named.
+
+*Yes, for a folder.* When the name is all a read asks about, dax offers,
+beside once, a folder. It is the nearest one, at or above what is read,
+whose name holds the word, so that one yes settles a folder named so:
+`reading files in k8s-secrets/ and the folders under it, except secrets/
+folders`, or `reading files in secrets/ and the folders under it`. Where no
+folder's name does, it is the file's own: `reading files named "secret" in
+app/cfg/ and the folders under it`. It is `a` in the REPL and the terminal
+client (`f` there on the question a sub-agent's or made agent's own call
+puts), and an option of an ACP editor's question; `dax attach` offers none.
+It then covers what is read under that folder, and under the folders in it,
+by `read`, `grep`, `glob`, `ls` and the bash lines that run as reads, when
+the name is all that asks:
+
+- never a write, and never a file another name above asks about (`.env`,
+  a key, `credentials*`);
+- what a folder's name asks about only when the folder offered is that one
+  or lies in it: passing `app/` leaves `app/secrets/` and
+  `app/k8s-secrets/` asking. The folders under it that merely hold the word
+  are covered then, but no folder called `secret`, `secrets`, `.secret` or
+  `.secrets` below it: passing `k8s-secrets/` leaves `k8s-secrets/secrets/`
+  asking;
+- offered only for a file or folder that is there, and of the session's
+  workspace: a file an agent of a made workspace sends asks on;
+- not offered for the working directory itself or for a path outside it,
+  nor where a rule of yours, the project's or an extension's asks about
+  the call too, and such a rule goes on asking under the folder;
+- for the session, a resume of it included, never kept for the project;
+- for the main agent and every agent it makes, also ones made later, and
+  not for a caller from outside.
+
+Name the path to open one, in your own config:
 `"allow": ["read(.env)"]` (or `Read(config/*.pem)`) allows it for every
 tool, `cat .env` included, and only that. A bare `"allow": ["read"]` does
 not open them: an ask beats an allow. This is a guard on naming a file, not
@@ -2782,7 +2835,7 @@ client, which moves to the next of `default`, `acceptEdits`, `plan` and
 | mode | what it does |
 |---|---|
 | `default` | the rules as they are: what no rule allows asks |
-| `acceptEdits` | `write` and `edit` run without asking, but for a path that changes what runs or is trusted (`.git`, `.dax`, `.github`, `.circleci`, `.husky`, `.vscode`, `.idea`, `.gitlab-ci.yml`, `.pre-commit-config.yaml`, at any depth) or looks like a secret (the paths a read asks about, `.env*` among them); commands and other tools still ask |
+| `acceptEdits` | `write` and `edit` run without asking, but for a path that changes what runs or is trusted (`.git`, `.dax`, `.github`, `.circleci`, `.husky`, `.vscode`, `.idea`, `.gitlab-ci.yml`, `.pre-commit-config.yaml`, at any depth) or looks like a secret (the paths a read asks about, `.env*` among them, but for a folder whose name only holds the word `secret`, which is asked about for reads alone); commands and other tools still ask |
 | `plan` | for reading and planning: what would ask is refused without asking, in plan's words, as in `dontAsk`, and `write` and `edit` are denied even where your own rules allow them, so only reads and the read-only commands run. The one call that asks is `exit_plan_mode`, with which the model puts its plan to you: the plan is shown whole (in the terminal client above the permission panel, in the REPL before the question). Approve it and the session moves to `acceptEdits` from the model's next turn and to `act_model` when you set one (with `plan_model` set and no `act_model`, back to the model you had before plan mode, unless you chose another in it), the switch recorded as `plan approved`, and the model carries the plan out; refuse it with a reason and it stays in plan mode and is told why. `plan_model` is the model plan mode moves to; leave plan mode another way (Shift-Tab, `/mode`) and the model you had before it comes back, unless you chose another meanwhile. `exit_plan_mode` is refused bare in every other mode, and an A2A caller is refused it in any |
 | `dontAsk` | what would ask is refused without asking, and the model is told not to work around it: only what a rule allows runs. The rules are `default`'s, so a carve-out lifts no more than it does there, and in a clone box [the box's tools still run](docs/sandbox.md#fewer-questions-in-a-box). It is what `-p` does with every question once its input ends |
 | `bypassPermissions` | nothing asks: what no deny rule refuses runs. The asks become allows and the fallback is set aside, so under `"fallback": "deny"` (yours or a project's) a call no rule names runs too, as it did under `--no-policy` before modes |
@@ -2831,7 +2884,9 @@ your config if you want it. The tool's name for an MCP server's tool, and nothin
 run). A grant ranks below every other source, so it answers only what
 asks for want of a rule: never a rule's ask (dax-coding's secret paths,
 your config's, the project's) nor a hook's, never a deny, and dax offers none for a
-call such a rule or a hook asked about. A session's grant is agentpolicy's grant
+call such a rule or a hook asked about. The one exception is the folder
+offered for files asked about for their names alone (see
+[Yes, for a folder](#policy)). A session's grant is agentpolicy's grant
 set under the conversation's scope, on the record with that scope; it
 holds across a mode switch, reaches the session's sub-agents (a
 sub-agent's call it covers runs unasked, its verdict naming the grant;
@@ -3231,6 +3286,7 @@ drawn as the client draws any call, its name and arguments.
 | `a` / `A` | approve the permission asked and grant the rule dax offers beside it for the session / keep it for the project, which asks you to confirm with Enter (see [Yes, always](#yes-always)) |
 | `y` / `n` / `s` | approve / refuse the permission asked and let the run go on / refuse it and stop the run; `n` and `s` then take an optional reason and Enter. A refusal is told to the model in the REPL's words, not to get the same result another way and to say so if it is still needed, with your reason after. A panel takes no answer for half a second after it opens, so a `y` typed in the middle of a line is not an approval |
 | `y` / `a` / `n` | on a question: allow, allow with a note, refuse with an optional reason; the note or the reason is typed, then Enter |
+| `f` | on a question about a sub-agent's or made agent's call, where dax offers a grant: allow the call and grant what is shown for the rest of the session (see [Yes, always](#yes-always)); an ordinary rule, for a sub-agent that keeps its own grants, holds for that sub-agent alone. Where it can no longer be granted, the call alone is allowed and the panel says so. `dax attach` offers none |
 | PgUp, PgDn, Ctrl-Up/Down, Ctrl-Home/End, mouse wheel | scroll the conversation |
 | Ctrl-R / Ctrl-O | show reasoning / tool arguments and output in full: the selected row's, or with no row selected every row's; `show_reasoning` (`--show-reasoning`) starts with every reasoning row shown |
 | Ctrl-T | the tree of the session's branches; Enter views one, `c` continues from it |

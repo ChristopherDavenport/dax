@@ -59,14 +59,40 @@ const allowRules = "read glob grep ls " +
 // grep, glob and ls, and cat, head, tail, wc, grep and git show of a
 // path are decided as a read of it. A pattern here has a form for the
 // workspace root and one for any directory below it, since a rule's *
-// runs across slashes but does not match nothing before a dot.
+// runs across slashes but does not match nothing before a dot. The one
+// exception is anyName, which the policy holds to less than LooksSecret
+// does (asksByName).
 var secretPaths = []string{
 	".env*", ".npmrc", ".netrc", ".pgpass", ".git-credentials", "id_*", "credentials*", "*.pem", "*.key", "*.p12", "*.pfx",
-	"*secret*", ".kube/config", ".docker/config.json", ".aws/**", ".ssh/**", ".aws", ".ssh",
+	anyName, ".kube/config", ".docker/config.json", ".aws/**", ".ssh/**", ".aws", ".ssh",
+}
+
+// anyName is any name with the word in it.
+const anyName = "*secret*"
+
+// askSpecs are the specifiers of the asks for secret-looking paths.
+func askSpecs() []string {
+	var out []string
+	for _, s := range secretPaths {
+		if s == anyName {
+			out = append(out, namedSpec)
+			continue
+		}
+		// ci: marks a pattern matched without regard to case: .ENV and
+		// ID_RSA are the same names on a case-folding file system and
+		// plausible ones on any other.
+		out = append(out, "ci:"+s)
+		if !strings.HasPrefix(s, "*") {
+			out = append(out, "ci:*/"+s)
+		}
+	}
+	return out
 }
 
 // LooksSecret reports whether path, slash-separated and relative, has a name that
-// secretPaths holds, its own or a directory's above it, in any case.
+// secretPaths holds, its own or a directory's above it, in any case. It says
+// what a box's copy leaves out, and is wider than what the policy asks about:
+// any name holding "secret" counts here, a folder's and a source file's too.
 func LooksSecret(path string) bool {
 	names := strings.Split(strings.ToLower(path), "/")
 	for i, name := range names {
@@ -88,17 +114,11 @@ func LooksSecret(path string) bool {
 // tools are in Lifts and policy.Build gives each such rule a carve-out
 // from this list.
 func askRules() string {
-	var b strings.Builder
-	for _, s := range secretPaths {
-		// ci: marks a pattern matched without regard to case: .ENV and
-		// ID_RSA are the same names on a case-folding file system and
-		// plausible ones on any other.
-		b.WriteString("Read(ci:" + s + ") ")
-		if !strings.HasPrefix(s, "*") {
-			b.WriteString("Read(ci:*/" + s + ") ")
-		}
+	var out []string
+	for _, spec := range askSpecs() {
+		out = append(out, "Read("+spec+")")
 	}
-	return strings.TrimSpace(b.String())
+	return strings.Join(out, " ")
 }
 
 // protectedPaths are what a write or an edit asks about in acceptEdits
@@ -116,11 +136,8 @@ var protectedPaths = []string{
 // and the rest still ask. Edit names edit and write.
 func acceptEditsRules() policy.Rules {
 	var ask []string
-	for _, s := range secretPaths {
-		ask = append(ask, "Edit(ci:"+s+")")
-		if !strings.HasPrefix(s, "*") {
-			ask = append(ask, "Edit(ci:*/"+s+")")
-		}
+	for _, spec := range askSpecs() {
+		ask = append(ask, "Edit("+spec+")")
 	}
 	for _, n := range protectedPaths {
 		ask = append(ask, "Edit(ci:"+n+")", "Edit(ci:"+n+"/**)", "Edit(ci:*/"+n+")", "Edit(ci:*/"+n+"/**)")

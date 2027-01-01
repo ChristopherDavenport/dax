@@ -64,6 +64,8 @@ type assembly struct {
 	// always" grants for a call of it. An extension's tool with none is
 	// offered its bare name.
 	grantRules map[string]func(context.Context, string, json.RawMessage) string
+	// passers are the extensions' Pass (passes.go).
+	passers []passer
 	// personOnly are the extensions' PersonOnly tools, which an A2A
 	// caller is refused (Session.personOnlyRefusal).
 	personOnly map[string]bool
@@ -355,6 +357,13 @@ func buildFrom(ctx context.Context, exts []extension.Extension, env extension.To
 				return nil, fmt.Errorf("extension %s: keeps %q to the person, which is not one of its tools", e.Name, n)
 			}
 			a.personOnly[n] = true
+		}
+		if e.Pass != nil {
+			p, err := passerFor(e, env, ruleNames)
+			if err != nil {
+				return nil, err
+			}
+			a.passers = append(a.passers, p)
 		}
 		if p := e.Policy; len(p.Allow)+len(p.Ask)+len(p.Deny)+len(e.Lifts)+len(e.ModeRules) > 0 {
 			slices.Sort(ruleNames)

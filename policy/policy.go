@@ -36,6 +36,10 @@ const (
 	// SourceSaved is the rules a person kept for the project ("A", yes
 	// always): allow rules from the user's grants file, at RankGrant.
 	SourceSaved = "dax:saved"
+	// SourcePass is what a person let through for a folder for the
+	// session (extension.Extension.Pass), activated by GrantSet as
+	// PassSet makes it.
+	SourcePass = "dax:session-pass"
 )
 
 // RankGrant is the rank of a person's grants, the session's and the
@@ -290,6 +294,30 @@ func Build(s Settings) (agentpolicy.Policy, error) {
 		p.Default = agentpolicy.Ask()
 	}
 	return shape(mode, p), nil
+}
+
+// PassSet is the grant set of a person's passes, allow, to be activated
+// with GrantSet under the conversation's grant scope. A grant's allow
+// rule shadows an ask of another source only from a set ranked no lower
+// than it, and the asks a pass answers are an extension's, so the set is
+// ranked as the extensions are; every other ask of p that ranking would
+// shadow, the project's and the other extensions', is in the set too, and
+// so goes on asking. answered says which asks of p the passes answer. p
+// is the policy in force: make the set anew whenever it changes. The
+// user's own asks rank above it and are left where they are, and p's
+// carve-outs are not repeated, so no ask is lifted by the set. A copied ask
+// has the set's rank and source, so it is stricter than its original (a
+// carve-out of the project's no longer cancels it), and its verdict names
+// the pass.
+func PassSet(p agentpolicy.Policy, allow []agentpolicy.Rule, answered func(agentpolicy.Rule) bool) agentpolicy.RuleSet {
+	set := agentpolicy.RuleSet{Source: agentpolicy.Source{Name: SourcePass, Trusted: true, Rank: rankExtension}, Allow: allow}
+	for _, r := range p.Ask {
+		if _, carve := r.CarveOut(); carve || r.Source.Rank > rankExtension || answered(r) {
+			continue
+		}
+		set.Ask = append(set.Ask, r)
+	}
+	return set
 }
 
 // NoWorkAround is what the model is told with a refusal, a person's or
