@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.122 - 2027-01-01
 
 - Fixed: a task left running at an agent that could not be reached as a session resumed, or a made agent's command whose workspace could not be, was recorded as lost. It is left open now, said once, and a later resume looks for it again.
 - Fixed: a background task's result, a message or an event that arrived while an approval waited was lost when dax stopped before you answered. It is in the record from when it arrives. Where a task ended and its result was lost all the same, a resume tells the model once that it did not reach the conversation.
