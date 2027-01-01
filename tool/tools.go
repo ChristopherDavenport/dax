@@ -183,6 +183,13 @@ func ImageURL(mt string, data []byte) string { return tools.ImageURL(mt, data) }
 // LS returns a tool that lists directories.
 func LS(ws *Files) agenttool.Tool { return tools.LS(ws) }
 
+// WorkspaceArg is the member dax adds to the arguments of a claim it makes
+// itself of a file of a made workspace, naming the workspace (a file sent,
+// dax-a2a's). The path is that workspace's and not the session's, so what is
+// read of the session's files, or said of them, does not hold for it. A rule
+// reads the path as ever. Arguments that carry it are only held stricter.
+const WorkspaceArg = "dax:workspace"
+
 // PathCalls is what a read of name, a path as a file tool takes it,
 // would touch.
 func PathCalls(f *Files, name string) ([]agenttool.FactCall, error) {

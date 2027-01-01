@@ -7,6 +7,7 @@ versions may break flags and the config file.
 
 ## Unreleased
 
+- Changed: dax asks less often about files with `secret` in their path. The word is held against the file's own name, so a folder that merely has it (`wsmcp-secrets/`) no longer makes every read, search and list in it ask; a folder called exactly `secret`, `secrets`, `.secret` or `.secrets` still does, for everything under it. Source code and documents (`go`, `py`, `ts`, `md` and the rest of the list in the README) no longer ask for the word, in those folders too. The other secret-looking names (`.env*`, `*.pem`, `id_*`, `credentials*` and the rest) ask as before, and what a box's copy leaves out has not changed. `acceptEdits` asks about the same names.
 - Fixed: where two agents' calls had one call ID, the question about the first could offer, and with your yes grant, the rule made for the second's arguments. A question now offers a grant only for the call it shows.
 
 ## v0.0.123 - 2027-01-01

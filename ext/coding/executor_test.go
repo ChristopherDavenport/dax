@@ -50,7 +50,9 @@ func boundMatchers(t testing.TB, dir string) map[string]agentpolicy.ToolMatcher 
 		tools = append(tools, b.Adapter)
 		own = append(own, b.Name())
 	}
-	ms, err := factspolicy.Matchers(tools, own, nil, rules.Matchers())
+	all := rules.Matchers()
+	maps.Copy(all, matchers(extension.ToolEnv{Workspace: ws, Files: files}))
+	ms, err := factspolicy.Matchers(tools, own, nil, all)
 	if err != nil {
 		t.Fatal(err)
 	}

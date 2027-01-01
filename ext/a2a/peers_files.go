@@ -118,9 +118,34 @@ func (c *peerSet) senderFiles(ctx context.Context, named toolList) (*tool.Files,
 				return nil, nil, fmt.Errorf("files: %s is reached through a link; name the file it leads to", name)
 			}
 		}
+		if made != "" {
+			if err := ofWorkspace(reads, made); err != nil {
+				return nil, nil, fmt.Errorf("files: %s: %w", name, err)
+			}
+		}
 		out = append(out, filePath{p, name, reads})
 	}
 	return files, out, nil
+}
+
+// ofWorkspace marks reads, the claims of a file of the made workspace made, as
+// of that workspace (tool.WorkspaceArg).
+func ofWorkspace(reads []agenttool.FactCall, made string) error {
+	of, err := json.Marshal(made)
+	if err != nil {
+		return err
+	}
+	for i := range reads {
+		var a map[string]json.RawMessage
+		if err := json.Unmarshal(reads[i].Args, &a); err != nil {
+			return err
+		}
+		a[tool.WorkspaceArg] = of
+		if reads[i].Args, err = json.Marshal(a); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sentFile is a file as a2a-mcp's agent_send takes it.

@@ -2668,12 +2668,31 @@ expansion after a `--`, so a file called `-n` is a name.
 *Secret-looking files ask* (any case, and under any name: a link to one is
 decided under its target as well): reading `.env*`, `*.pem`, `*.key`, `id_*`,
 `*.p12`, `*.pfx`, `.npmrc`, `.netrc`, `.pgpass`, `.git-credentials`,
-`credentials*`, `*secret*`, `.aws/**`, `.ssh/**`, `.kube/config` or
-`.docker/config.json` (at the root or in any directory) asks, whether by
-`read`, `grep`, `glob` or `ls`, by `cat`, `head`, `tail`, `wc`, `grep` and
-`git show`, `log`, `diff` or `blame` of the path, or by `< .env` or
-`source .env`: the line is decided as a read of it. Name the path to open
-one, in your own config:
+`credentials*`, `.aws/**`, `.ssh/**`, `.kube/config` or
+`.docker/config.json` (at the root or in any directory) asks, and so does a
+file named like a secret, whether by `read`, `grep`, `glob` or `ls`, by
+`cat`, `head`, `tail`, `wc`, `grep` and `git show`, `log`, `diff` or `blame`
+of the path, or by `< .env` or `source .env`: the line is decided as a read
+of it.
+
+*Named like a secret* (the verdict says `named:secret`) is:
+
+- a file whose own name holds `secret`. A folder above it that merely has
+  the word (`wsmcp-secrets/README.md`) does not ask, and neither does
+  listing or searching such a folder;
+- anything in or under a folder called exactly `secret`, `secrets`,
+  `.secret` or `.secrets`, and that folder itself;
+- neither of the two for source code and documents, by their extension:
+  `go mod sum rs py js jsx ts tsx java kt scala c h cc cpp hpp cs rb php
+  swift md rst adoc html css`. Values are kept in `txt`, `json`, `yaml`,
+  `toml`, `ini`, `conf`, `env`, `xml`, `sh`, `sql`, `csv`, `log` and files
+  with no extension, which ask.
+
+The other names above still ask for such a file or folder (`secrets/id_rsa`,
+`wsmcp-secrets/.env`, `credentials.md`). What a box's copy of your project
+leaves out is wider, and holds any path with `secret` anywhere in it.
+
+Name the path to open one, in your own config:
 `"allow": ["read(.env)"]` (or `Read(config/*.pem)`) allows it for every
 tool, `cat .env` included, and only that. A bare `"allow": ["read"]` does
 not open them: an ask beats an allow. This is a guard on naming a file, not
