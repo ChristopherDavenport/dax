@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -448,6 +449,20 @@ type askedFor struct {
 	scope string
 }
 
+// sameArgs says whether a and b are the same arguments, however written;
+// none at all is an empty object.
+func sameArgs(a, b json.RawMessage) bool {
+	parse := func(raw json.RawMessage) (v any, ok bool) {
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		return v, json.Unmarshal(raw, &v) == nil
+	}
+	x, ok := parse(a)
+	y, too := parse(b)
+	return ok && too && reflect.DeepEqual(x, y)
+}
+
 const maxChildAsked = 256
 
 func (c *childAsked) add(callID string, a askedFor) {
@@ -487,7 +502,9 @@ func (s *Session) QuestionOffer(ctx context.Context, q agentturn.Question) Grant
 		return GrantOffer{}
 	}
 	a, ok := s.childAsked.get(q.Call.CallID)
-	if !ok || a.name != q.Call.Name {
+	// Two agents' calls may have one ID, and the last is the one kept: a
+	// grant is offered only of the call the person reads.
+	if !ok || a.name != q.Call.Name || !sameArgs(a.args, q.Call.Args) {
 		return GrantOffer{}
 	}
 	// Kept in no file: a question's grant is the session's alone.
