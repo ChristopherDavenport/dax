@@ -633,8 +633,16 @@ func (f *replFront) run(ctx context.Context, t agentturn.Control, ctl agent.Cont
 				// abort): it no longer waits on a line.
 				if i := slices.IndexFunc(asks, func(w waiting) bool { return w.question == e.ID }); i >= 0 {
 					asks = slices.Delete(asks, i, i+1)
-					if i == 0 && len(asks) > 0 {
+					if i > 0 {
+						continue
+					}
+					// It is on the screen, unanswered: say it is over, or
+					// what is printed next reads as part of it.
+					fmt.Fprintln(w, "\n[that question is no longer asked]")
+					if len(asks) > 0 {
 						next()
+					} else {
+						prompt()
 					}
 				}
 			}

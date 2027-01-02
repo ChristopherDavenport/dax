@@ -31,8 +31,11 @@ type editor struct {
 	wait   map[string]chan rpcMsg
 	update []acp.SessionUpdate
 	asked  []acp.RequestPermissionRequest
-	permit func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
-	done   chan error
+	// askedIDs are the requests' ids, for a test that answers one itself:
+	// permit says it does by returning no outcome.
+	askedIDs []json.RawMessage
+	permit   func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
+	done     chan error
 }
 
 type rpcMsg struct {
@@ -83,10 +86,13 @@ func startACPFront(t *testing.T, sess *agent.Session, f *acpFront) *editor {
 				json.Unmarshal(m.Params, &req)
 				e.mu.Lock()
 				e.asked = append(e.asked, req)
+				e.askedIDs = append(e.askedIDs, m.ID)
 				permit := e.permit
 				e.mu.Unlock()
-				res, _ := json.Marshal(permit(req))
-				e.send(rpcMsg{JSONRPC: "2.0", ID: m.ID, Result: res})
+				if answer := permit(req); answer.Outcome.Outcome != "" {
+					res, _ := json.Marshal(answer)
+					e.send(rpcMsg{JSONRPC: "2.0", ID: m.ID, Result: res})
+				}
 			case m.Method == "":
 				e.mu.Lock()
 				ch := e.wait[string(m.ID)]
@@ -151,6 +157,15 @@ func (e *editor) askedCalls() []acp.RequestPermissionRequest {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]acp.RequestPermissionRequest(nil), e.asked...)
+}
+
+// answer answers the permission request numbered i with option.
+func (e *editor) answer(i int, option string) {
+	e.mu.Lock()
+	id := e.askedIDs[i]
+	e.mu.Unlock()
+	res, _ := json.Marshal(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}})
+	e.send(rpcMsg{JSONRPC: "2.0", ID: id, Result: res})
 }
 
 func (e *editor) stop() {
