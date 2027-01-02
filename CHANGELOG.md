@@ -8,6 +8,7 @@ versions may break flags and the config file.
 ## Unreleased
 
 - Fixed: where a reply of the model's was cut off part way, after it had asked for some calls (the stream failed, the provider ended it as failed, or dax was killed as it was written), the model took those calls for all it had asked for. It is now told once, after their results, that it may have asked for more and to call again what is still needed. The terminal client shows that note as a `developer` message, above your next one. An agent dax made is told so where dax stopped between its cut reply and the next message to it; a next message in the same dax still carries neither the note nor the cut calls.
+- Fixed: where you moved to another session and back in the same dax while an agent's run in the first had not ended, the resume could end the run in its record under it, with a command of the agent's still running. It is left alone until it ends.
 - Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.73 (from v0.0.72), which hold the note of a reply that was cut off.
 
 ## v0.0.124 - 2027-01-01

@@ -16,6 +16,7 @@ import (
 	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/liverun"
 )
 
 // The dax that stopped may have left work running for a made agent, or a
@@ -163,6 +164,14 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 		return
 	}
 	if !cut && len(tasks) == 0 {
+		return
+	}
+	// A session that closed before an agent's run ended, and is taken up again
+	// by this process, finds that run still being written: Resume would close
+	// it under the run, and the store's hold, being this process's, lets it.
+	// The run's own end is still to come, and it follows its own tasks.
+	if liverun.Going(child.ID()) {
+		s.opts.log("the session %s of an agent still has a run going here, and is left for the next resume", child.ID())
 		return
 	}
 	rec, _, err := session.Resume(ctx, s.store, child.ID(), s.recorderOptions()...)

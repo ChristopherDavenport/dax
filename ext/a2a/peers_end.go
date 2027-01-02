@@ -33,6 +33,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
+	"github.com/ChristopherDavenport/dax/internal/liverun"
 )
 
 // closeWait is how long the session's close waits for the peers' runs
@@ -551,6 +552,12 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		note.rec, note.sid = agentkit.RecorderFromContext(cctx), session.SessionIDFromContext(cctx)
 	}
 	p.c.note(owner, note)
+	// Known to be written until the recorder is detached: a session that
+	// closed with this run going, and is taken up again here, leaves it be.
+	ended := func() {}
+	if note.sid != "" {
+		ended = liverun.Begin(note.sid)
+	}
 	if heard := p.store.take(contextID); len(heard) > 0 {
 		// The agent runs nothing yet, so it is not refused.
 		_ = a.SetPersonMessages(heard)
@@ -583,6 +590,7 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		unhook()
 		cancel()
 		detach()
+		ended()
 		// A run that left calls pending is not the conversation's last: a
 		// cancel of its task settles them, on a run that needs the context
 		// of the call too (leftWaiting).
