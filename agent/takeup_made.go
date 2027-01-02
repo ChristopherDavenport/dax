@@ -170,10 +170,14 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 	// by this process, finds that run still being written: Resume would close
 	// it under the run, and the store's hold, being this process's, lets it.
 	// The run's own end is still to come, and it follows its own tasks.
-	if liverun.Going(child.ID()) {
-		s.opts.log("the session %s of an agent still has a run going here, and is left for the next resume", child.ID())
+	release, ok := liverun.Claim(child.ID())
+	if !ok {
+		s.opts.log("the session %s of an agent still has a run going here, and is left for the next resume; it is held until that run ends or dax restarts", child.ID())
 		return
 	}
+	// Deferred before the store's own release, so run after it: the claim
+	// ends once the session is let go.
+	defer release()
 	rec, _, err := session.Resume(ctx, s.store, child.ID(), s.recorderOptions()...)
 	if err != nil {
 		skip(err)

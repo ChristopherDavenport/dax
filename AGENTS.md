@@ -122,7 +122,7 @@ package's shape.
 - `internal/askedby`: who asks a question for the person: the tool, and the
   agent dax made that runs it.
 - `internal/foreign`: cuts and quotes what a remote chose for the model's text outside any markers; a task's ID, status and subject are written by `tools/tasks`.
-- `internal/liverun`: the agents' sessions this process is recording a run in, which a resume leaves alone.
+- `internal/liverun`: who in this process writes an agent's session, one at a time: a resume leaves a claimed one alone, and a message to its agent is refused.
 
 ## Siblings
 

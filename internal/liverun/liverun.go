@@ -1,33 +1,34 @@
-// Package liverun knows the sessions this process is recording a run in.
-// A store's hold does not tell one apart from a session a dax that stopped
-// left with a run open: the hold is this process's own.
+// Package liverun is who in this process writes the session of an agent, one
+// at a time. A store's hold does not tell a run still being written here from
+// one that a dax that stopped left open: the hold is this process's own.
 package liverun
 
 import "sync"
 
 var (
-	mu    sync.Mutex
-	going = map[string]int{}
+	mu   sync.Mutex
+	held = map[string]bool{}
 )
 
-// Begin says that a run is recorded in the session id, until the func it
-// returns is called, which is to be once.
-func Begin(id string) (end func()) {
+// Claim takes the session id for the caller alone, until release is called:
+// false while another has it. release may be called more than once.
+func Claim(id string) (release func(), ok bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	going[id]++
-	return func() {
+	if held[id] {
+		return nil, false
+	}
+	held[id] = true
+	return sync.OnceFunc(func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if going[id]--; going[id] == 0 {
-			delete(going, id)
-		}
-	}
+		delete(held, id)
+	}), true
 }
 
-// Going reports whether a run is recorded in the session id.
-func Going(id string) bool {
+// Held reports whether the session id is claimed.
+func Held(id string) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return going[id] > 0
+	return held[id]
 }

@@ -45,6 +45,7 @@ import (
 	"github.com/ChristopherDavenport/dax/ext/agents"
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/cutcall"
+	"github.com/ChristopherDavenport/dax/internal/liverun"
 )
 
 // CreateTool establishes a peer and runs nothing.
@@ -916,6 +917,11 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 		return nil, nil, nil
 	}
 	ctx = context.WithoutCancel(ctx)
+	// A session an earlier run still writes is not read: the store would keep
+	// what it held then, and the agent would go on without the rest.
+	if liverun.Held(agentsession.SpawnedSessionID(sid, contextID)) {
+		return nil, nil, stillWorking(s.p.name)
+	}
 	main, err := rec.Store().Open(ctx, sid)
 	if errors.Is(err, agentsession.ErrNoSession) {
 		return nil, nil, nil
