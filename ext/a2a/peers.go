@@ -816,10 +816,6 @@ type recordedConversations struct {
 	*fronta2a.MemoryStore
 	p *peer
 
-	// reading is held while a conversation is read from the record, which may
-	// write it (endCut): once, and before any run of it.
-	reading sync.Mutex
-
 	mu   sync.Mutex
 	read map[string]bool
 	// heard are, of the conversations read from the record, the messages the
@@ -849,12 +845,6 @@ func (s *recordedConversations) Load(ctx context.Context, contextID string) (age
 	}
 	t, err := s.MemoryStore.Load(ctx, contextID)
 	if err != nil || t != nil {
-		return t, err
-	}
-	s.reading.Lock()
-	defer s.reading.Unlock()
-	// Read while this one waited.
-	if t, err := s.MemoryStore.Load(ctx, contextID); err != nil || t != nil {
 		return t, err
 	}
 	s.mu.Lock()
@@ -949,39 +939,11 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if err != nil {
 		return nil, nil, err
 	}
-	if child, err = s.endCut(ctx, rec.Store(), child); err != nil {
-		return nil, nil, err
-	}
 	items, _, heard, err := session.TranscriptMarks(child, rec.ReadOptions()...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
 	}
 	return cutCalls(ctx, child, agentturn.Transcript(items), rec.ReadOptions()), heard, nil
-}
-
-// endCut is child with its last run ended, as a dax that died in the agent's
-// reply left it open: session.Resume writes what that cut, the note that the
-// reply may have asked for more among it, which cutCalls then says. A child it
-// cannot resume is read as it stands, which must not refuse the conversation.
-func (s *recordedConversations) endCut(ctx context.Context, store agentsession.Store, child *agentsession.Session) (*agentsession.Session, error) {
-	if child.Leaf() == "" {
-		return child, nil
-	}
-	runs, err := child.Runs(child.Leaf())
-	if err != nil || len(runs) == 0 || runs[len(runs)-1].End != nil {
-		return child, nil
-	}
-	if _, _, err := session.Resume(ctx, store, child.ID()); err != nil {
-		s.p.c.env.Log("agent %s: the session %s was not resumed, and the agent may not hear what was cut: %v", s.p.name, child.ID(), err)
-		return child, nil
-	}
-	// The run that goes on is the executor's recorder's, not this one's.
-	if r, ok := store.(agentsession.Releaser); ok {
-		if err := r.Release(child.ID()); err != nil {
-			s.p.c.env.Log("agent %s: letting go of the session %s: %v", s.p.name, child.ID(), err)
-		}
-	}
-	return store.Open(ctx, child.ID())
 }
 
 // cutCalls is items with an output for each call that has none. A call cut
@@ -1082,7 +1044,12 @@ func heldNotes(s *agentsession.Session, pending []agentturn.PendingCall) map[str
 }
 
 // saidAt reports whether one of the developer messages rest begins with says what
-// note says: the record holds it as an item already.
+// note says: the record holds it as an item already. Developer messages alone are
+// looked through, which is what the loop says of its own behind the outputs, the
+// note of a cut reply among them. A user message there is the person's next
+// words, and no note of the response comes after those. A note that is the
+// person's, said with an approval, is a user message too, and is no item of the
+// record while a call of the response still lacks its output.
 func saidAt(rest []openresponses.Item, note openresponses.Item) bool {
 	for _, item := range rest {
 		if m, ok := item.(*openresponses.Message); !ok || m.Role != openresponses.RoleDeveloper {

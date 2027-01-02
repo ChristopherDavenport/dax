@@ -5,11 +5,13 @@ package a2a_test
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentsession/cas"
 	"github.com/ChristopherDavenport/openresponses"
 
@@ -21,9 +23,13 @@ import (
 type cutting struct {
 	*roles
 	cut []int
-	// hang, when set, is closed once the calls of a cut reply are taken, and the
-	// reply goes on until its request is given up, in place of failing.
-	hang chan struct{}
+	// cutRole, when set, is the role whose reply is cut, in place of cut.
+	cutRole string
+	// hang, when set, is closed once the calls of a cut reply are taken, of the
+	// last of hangs such replies where that is more than one, and each goes on
+	// until its request is given up, in place of failing.
+	hang  chan struct{}
+	hangs int
 
 	mu    sync.Mutex
 	asked int
@@ -31,7 +37,8 @@ type cutting struct {
 }
 
 func (m *cutting) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
-	if !roleMark.MatchString(req.Instructions) {
+	mark := roleMark.FindStringSubmatch(req.Instructions)
+	if mark == nil {
 		return m.roles.CreateStream(ctx, req, sink)
 	}
 	var read []string
@@ -55,7 +62,7 @@ func (m *cutting) CreateStream(ctx context.Context, req openresponses.Request, s
 	n := m.asked
 	m.read = read
 	m.mu.Unlock()
-	if !slices.Contains(m.cut, n) {
+	if m.cutRole != mark[1] && !slices.Contains(m.cut, n) {
 		return m.roles.CreateStream(ctx, req, sink)
 	}
 	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
@@ -77,7 +84,13 @@ func (m *cutting) CreateStream(ctx context.Context, req openresponses.Request, s
 		if _, err := em.FunctionCall("", "ls"); err != nil {
 			return err
 		}
-		close(m.hang)
+		m.mu.Lock()
+		m.hangs--
+		last := m.hangs <= 0
+		m.mu.Unlock()
+		if last {
+			close(m.hang)
+		}
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -155,51 +168,165 @@ func TestAMadeAgentHearsAfterAResumeThatItsReplyWasCut(t *testing.T) {
 	}
 }
 
-// So it does when the dax that ran it died in the middle of the reply, which left
-// the agent's run without an end: its record is resumed before it is read, once,
-// and holds what it then says.
-func TestAMadeAgentHearsThatDaxDiedInItsReply(t *testing.T) {
-	t.Parallel()
-	model := &cutting{roles: script(map[string][][2]string{"main": {made("builder", "B", ""), sendAgent("builder", "one")}}), cut: []int{1}, hang: make(chan struct{})}
+// killed runs the main agent's calls, and then those of each message of later,
+// until model hangs in a reply, and is what a dax killed there leaves: the
+// session and the options to resume it from a copy of the record, in left.
+// Sending to an agent may end the main agent's turn, so a message holds one
+// send. The agents of the main agent's first calls are done before the next
+// message.
+func killed(t *testing.T, model *cutting, later [][][2]string, edit ...func(*agent.Options)) (s *agent.Session, o agent.Options, left string) {
+	t.Helper()
 	dir, left := t.TempDir(), t.TempDir()
-	open := func(dir string) *cas.Store {
-		store, err := cas.Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return store
-	}
-	s, o, _ := rolesSession(t, model, func(o *agent.Options) { o.Store = open(dir) })
+	s, o, _ = rolesSession(t, model, append(edit, func(o *agent.Options) { o.Store = casAt(t, dir) })...)
 	begun(t, s)
+	if len(later) > 0 {
+		rest(t, s)
+	}
+	for _, calls := range later {
+		model.then(map[string][][2]string{"main": calls})
+		begun(t, s)
+	}
 	next(t, model.hang, "reply of the agent's")
-	// What a process killed here leaves.
 	if err := os.CopyFS(left, os.DirFS(dir)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	o.Store = open(left)
+	o.Store = casAt(t, left)
+	return s, o, left
+}
+
+func casAt(t *testing.T, dir string) *cas.Store {
+	t.Helper()
+	store, err := cas.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// agentSessions are the sessions of the agents under the session id, theirs
+// among them, by name.
+func agentSessions(t *testing.T, store agentsession.Store, id string) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	var under func(string)
+	under = func(id string) {
+		for _, e := range readSession(t, store, id).Entries() {
+			l, ok := e.(*agentsession.LinkEntry)
+			if !ok || l.Rel != agentsession.RelSubsession || l.Session == "" {
+				continue
+			}
+			name, _, _ := strings.Cut(strings.TrimPrefix(l.SpawnID, "peer_"), "_")
+			if _, seen := found[name]; !seen {
+				found[name] = l.Session
+				under(l.Session)
+			}
+		}
+	}
+	under(id)
+	return found
+}
+
+func readSession(t *testing.T, store agentsession.Store, id string) *agentsession.Session {
+	t.Helper()
+	s, err := store.(agentsession.Reader).Read(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// unended says whether the last run of the session id has no end.
+func unended(t *testing.T, store agentsession.Store, id string) bool {
+	t.Helper()
+	s := readSession(t, store, id)
+	run, err := s.OpenRun(s.Leaf())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run != nil
+}
+
+// So it does when the dax that ran it died in the middle of the reply, which left
+// the agent's run without an end: the resume closes it, before any message to the
+// agent, and the record holds what the agent then reads.
+func TestAMadeAgentHearsThatDaxDiedInItsReply(t *testing.T) {
+	t.Parallel()
+	model := &cutting{roles: script(map[string][][2]string{"main": {made("builder", "B", ""), sendAgent("builder", "one")}}), cut: []int{1}, hang: make(chan struct{})}
+	s, o, _ := killed(t, model, nil)
+	child := agentSessions(t, o.Store, s.ID())["builder"]
+	if !unended(t, o.Store, child) {
+		t.Fatal("the agent's run had an end before the resume")
+	}
 	want := []string{"one", "call", "call", "output", "output", "note"}
-	at := ""
-	for _, say := range []string{"two", "three"} {
+	for i, say := range []string{"two", "three"} {
 		model.then(map[string][][2]string{"main": {goOn("builder", say)}})
 		s = reopened(t, s, o, model)
-		out := answered(t, s, agent.Rules{})
-		at = contextOf(t, out[len(out)-1])
+		if i == 0 && unended(t, o.Store, child) {
+			t.Error("the resume left the agent's run without an end")
+		}
+		answered(t, s, agent.Rules{})
 		want = append(want, say)
 		if got := asNote(model.last()); !slices.Equal(got, want) {
 			t.Errorf("at %q the agent read %q, want %q", say, got, want)
 		}
 	}
-	child := childOf(t, o.Store, s.ID(), at)
-	runs, err := child.Runs(child.Leaf())
-	if err != nil {
+}
+
+// A resume closes the run of an agent's agent too. One it cannot resume, held by
+// another process, and one whose record does not read are said and passed over:
+// the others are closed, and dax starts.
+func TestAResumeClosesTheRunsOfAgentsAndPassesOverThoseItCannot(t *testing.T) {
+	t.Parallel()
+	model := &cutting{roles: script(map[string][][2]string{
+		"main": {made("first", "F", ""), sendAgent("first", "hello")},
+		"L":    {made("builder", "B", ""), sendAgent("builder", "one")},
+	}), cutRole: "B", hang: make(chan struct{}), hangs: 2}
+	lead := made("lead", "L", `,"tools":["agent_create","agent_send","ls"]`)
+	s, o, left := killed(t, model, [][][2]string{
+		{made("held", "B", ""), sendAgent("held", "two")},
+		{lead, sendAgent("lead", "go")},
+	}, depth(2))
+	agents := agentSessions(t, o.Store, s.ID())
+	first, held, builder := agents["first"], agents["held"], agents["builder"]
+	if !unended(t, o.Store, held) || !unended(t, o.Store, builder) {
+		t.Fatalf("the runs of held and builder had ends before the resume: %v", agents)
+	}
+	// The agents of the main agent are read in the order it made them, theirs
+	// after them: first's, then held's, then builder's.
+	if err := os.WriteFile(filepath.Join(left, "sessions", first, "header"), []byte("not a header"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range runs {
-		if r.End == nil {
-			t.Errorf("the run %s of the agent's has no end", r.RunID())
+	other := casAt(t, left)
+	t.Cleanup(func() { other.Close() })
+	if _, err := other.Open(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	log := &logged{}
+	o.Log = log.log
+	model.then(map[string][][2]string{"main": {}})
+	s = reopened(t, s, o, model)
+	if unended(t, o.Store, builder) {
+		t.Errorf("the run of the agent's agent has no end:\n%s", log)
+	}
+	if !unended(t, o.Store, held) {
+		t.Error("the run of the session another holds was closed")
+	}
+	for _, want := range []string{
+		"the session " + first + " of an agent could not be read",
+		"the session " + held + " of an agent was not taken up",
+	} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the person is not told %q:\n%s", want, log)
 		}
+	}
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened(t, s, o, model)
+	if unended(t, o.Store, held) {
+		t.Errorf("once let go, its run still has no end:\n%s", log)
 	}
 }
