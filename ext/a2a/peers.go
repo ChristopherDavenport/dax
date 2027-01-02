@@ -816,6 +816,10 @@ type recordedConversations struct {
 	*fronta2a.MemoryStore
 	p *peer
 
+	// reading is held while a conversation is read from the record, which may
+	// write it (endCut): once, and before any run of it.
+	reading sync.Mutex
+
 	mu   sync.Mutex
 	read map[string]bool
 	// heard are, of the conversations read from the record, the messages the
@@ -845,6 +849,12 @@ func (s *recordedConversations) Load(ctx context.Context, contextID string) (age
 	}
 	t, err := s.MemoryStore.Load(ctx, contextID)
 	if err != nil || t != nil {
+		return t, err
+	}
+	s.reading.Lock()
+	defer s.reading.Unlock()
+	// Read while this one waited.
+	if t, err := s.MemoryStore.Load(ctx, contextID); err != nil || t != nil {
 		return t, err
 	}
 	s.mu.Lock()
@@ -939,6 +949,9 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	if err != nil {
 		return nil, nil, err
 	}
+	if child, err = s.endCut(ctx, rec.Store(), child); err != nil {
+		return nil, nil, err
+	}
 	items, _, heard, err := session.TranscriptMarks(child, rec.ReadOptions()...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the conversation %s on the record: %w", contextID, err)
@@ -946,13 +959,40 @@ func (s *recordedConversations) recorded(ctx context.Context, contextID string) 
 	return cutCalls(ctx, child, agentturn.Transcript(items), rec.ReadOptions()), heard, nil
 }
 
+// endCut is child with its last run ended, as a dax that died in the agent's
+// reply left it open: session.Resume writes what that cut, the note that the
+// reply may have asked for more among it, which cutCalls then says. A child it
+// cannot resume is read as it stands, which must not refuse the conversation.
+func (s *recordedConversations) endCut(ctx context.Context, store agentsession.Store, child *agentsession.Session) (*agentsession.Session, error) {
+	if child.Leaf() == "" {
+		return child, nil
+	}
+	runs, err := child.Runs(child.Leaf())
+	if err != nil || len(runs) == 0 || runs[len(runs)-1].End != nil {
+		return child, nil
+	}
+	if _, _, err := session.Resume(ctx, store, child.ID()); err != nil {
+		s.p.c.env.Log("agent %s: the session %s was not resumed, and the agent may not hear what was cut: %v", s.p.name, child.ID(), err)
+		return child, nil
+	}
+	// The run that goes on is the executor's recorder's, not this one's.
+	if r, ok := store.(agentsession.Releaser); ok {
+		if err := r.Release(child.ID()); err != nil {
+			s.p.c.env.Log("agent %s: letting go of the session %s: %v", s.p.name, child.ID(), err)
+		}
+	}
+	return store.Open(ctx, child.ID())
+}
+
 // cutCalls is items with an output for each call that has none. A call cut
 // with its run has no output on the record and none will come: a created peer
 // has no call its caller answers, and what it asked was held in memory alone.
 // The peer reads what the main agent reads of its own (cutcall), so it does
 // not run again what may have run; front/a2a would else take the call for the
-// caller's and refuse every later message. The output is not written on the
-// record, so each dax that reads the conversation gives it again.
+// caller's and refuse every later message. What the record holds to say behind
+// those calls follows their outputs, as the loop says it: of a reply that was
+// cut off, that it may have asked for more. Neither is written on the record,
+// so each dax that reads the conversation gives them again.
 func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.Transcript, opts []session.ReadOption) agentturn.Transcript {
 	answered := map[string]bool{}
 	for _, item := range items {
@@ -967,24 +1007,105 @@ func cutCalls(ctx context.Context, child *agentsession.Session, items agentturn.
 	for _, p := range pending {
 		known[p.Call.CallID] = p
 	}
+	notes := heldNotes(child, pending)
 	out := make(agentturn.Transcript, 0, len(items))
 	// owed are the outputs of the calls just read, which go after the whole
-	// response, before the next message that is not the model's.
+	// response, before the next message that is not the model's; made are the
+	// calls read since the last such message, which the notes are behind.
 	var owed []openresponses.Item
-	for _, item := range items {
+	var made []string
+	// pay appends what is owed before rest, the items still to come.
+	pay := func(rest []openresponses.Item) {
+		if len(owed) > 0 {
+			out = append(out, owed...)
+			for _, id := range made {
+				for _, n := range notes[id] {
+					if !saidAt(rest, n) {
+						out = append(out, n)
+					}
+				}
+			}
+		}
+		owed, made = nil, nil
+	}
+	for i, item := range items {
 		switch c := item.(type) {
 		case *openresponses.FunctionCall:
+			made = append(made, c.CallID)
 			if !answered[c.CallID] {
 				owed = append(owed, cutOutput(c, known[c.CallID]))
 			}
 		case *openresponses.Message:
 			if c.Role != openresponses.RoleAssistant {
-				out, owed = append(out, owed...), nil
+				pay(items[i:])
 			}
 		}
 		out = append(out, item)
 	}
-	return append(out, owed...)
+	pay(nil)
+	return out
+}
+
+// heldNotes is what the record holds to say behind each call, by the call. Of
+// every held-notes entry on the path and not the last alone, which is what
+// pending has: a conversation read from the record that goes on leaves an empty
+// one, and its calls have no output on the record still.
+func heldNotes(s *agentsession.Session, pending []agentturn.PendingCall) map[string][]openresponses.Item {
+	notes := map[string][]openresponses.Item{}
+	add := func(call string, item openresponses.Item) {
+		if !slices.ContainsFunc(notes[call], func(have openresponses.Item) bool { return sameSaid(have, item) }) {
+			notes[call] = append(notes[call], item)
+		}
+	}
+	for _, e := range s.Path(s.Leaf()) {
+		c, ok := e.(*agentsession.CustomEntry)
+		if !ok || c.NS != session.HeldNotesNS {
+			continue
+		}
+		var held session.HeldNotes
+		if json.Unmarshal(c.Data, &held) != nil {
+			continue
+		}
+		for _, n := range held.Notes {
+			if item, err := openresponses.UnmarshalItem(n.Item); err == nil && item != nil && n.CallID != "" {
+				add(n.CallID, item)
+			}
+		}
+	}
+	if n := len(pending); n > 0 {
+		// One about no call waits with the last of them.
+		for _, note := range pending[n-1].Notes {
+			add(cmp.Or(note.CallID, pending[n-1].Call.CallID), note.Item)
+		}
+	}
+	return notes
+}
+
+// saidAt reports whether one of the developer messages rest begins with says what
+// note says: the record holds it as an item already.
+func saidAt(rest []openresponses.Item, note openresponses.Item) bool {
+	for _, item := range rest {
+		if m, ok := item.(*openresponses.Message); !ok || m.Role != openresponses.RoleDeveloper {
+			return false
+		}
+		if sameSaid(item, note) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameSaid reports whether two items say the same: a message by its role and
+// text, as the loop compares notes, any other item by its JSON.
+func sameSaid(a, b openresponses.Item) bool {
+	am, aok := a.(*openresponses.Message)
+	bm, bok := b.(*openresponses.Message)
+	if aok && bok {
+		return am.Role == bm.Role && am.Text() == bm.Text()
+	}
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
 }
 
 // cutOutput is the output of the call c, which p says what the record knows

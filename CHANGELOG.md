@@ -5,6 +5,11 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: where a reply of the model's was cut off part way, after it had asked for some calls (the stream failed, the provider ended it as failed, or dax was killed as it was written), the model took those calls for all it had asked for. It is now told once, after their results, that it may have asked for more and to call again what is still needed. The terminal client shows that note as a `developer` message, above your next one. An agent dax made is told so where dax stopped between its cut reply and the next message to it; a next message in the same dax still carries neither the note nor the cut calls.
+- Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.73 (from v0.0.72), which hold the note of a reply that was cut off.
+
 ## v0.0.124 - 2027-01-01
 
 - Changed: the terminal client offers a grant on the question a sub-agent's or made agent's call puts, as the REPL and ACP did: `f` allows the call and grants what is shown, a rule or a folder, for the rest of the session. A folder holds for every agent of the session; an ordinary rule, for a sub-agent that keeps its own grants, holds for that sub-agent alone.
