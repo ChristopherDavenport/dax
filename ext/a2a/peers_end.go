@@ -487,7 +487,7 @@ func quotedID(id string) string {
 // stillWorking refuses a message to the agent name whose conversation an earlier
 // run in this process still writes. The model reads it.
 func stillWorking(name string) error {
-	return fmt.Errorf("the agent %s is still finishing earlier work, and took no message: try again later", name)
+	return fmt.Errorf("the agent %s is still finishing earlier work, and took no message: try again later, and tell the person if it goes on being refused: a restart of dax ends it", name)
 }
 
 // record is the executor's RecorderFor: each conversation of a created
