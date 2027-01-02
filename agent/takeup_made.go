@@ -16,6 +16,7 @@ import (
 	tasktools "github.com/ChristopherDavenport/agentturn/tools/tasks"
 
 	"github.com/ChristopherDavenport/dax/extension"
+	"github.com/ChristopherDavenport/dax/internal/liverun"
 )
 
 // The dax that stopped may have left work running for a made agent, or a
@@ -25,7 +26,9 @@ import (
 // what that does for the main one's tasks, on a resume: a task of a tool
 // served in this process goes to its tool, which ends a command whose dax
 // has ended. The main agent, which answers for its agents, is told once of
-// all that was lost, in a delivery that starts no run.
+// all that was lost, in a delivery that starts no run. A run that dax left
+// open in one, as dying in its agent's reply does, is closed too, which puts on
+// the record what that cut: the agent reads it with its next message.
 func (s *Session) takeUpChildren(ctx context.Context) {
 	root := s.Kit.Session()
 	if s.store == nil || root == nil {
@@ -133,14 +136,15 @@ func (s *Session) peek(ctx context.Context, id string) (*agentsession.Session, e
 	return s.store.Open(ctx, id)
 }
 
-// takeUpChild takes up the tasks open in child, the session of an agent, and
-// gives lost those that are. Only a task of a tool served here (served) is
-// given to its tool: it cannot have survived, where another's may, and a
-// handle on one still running would follow it for nobody. Any other ends on
-// the record as not followed, so it is told once. A tool's word that it could
-// not look is not that the task is lost: it is left open. A session with no open
-// task is left alone, and one that is written to is let go before the return,
-// for the agent's next message.
+// takeUpChild closes the run of child, the session of an agent, that has no end,
+// takes up the tasks open in it, and gives lost those that are. Only a task of a
+// tool served here (served) is given to its tool: it cannot have survived, where
+// another's may, and a handle on one still running would follow it for nobody.
+// Any other ends on the record as not followed, so it is told once. A tool's word
+// that it could not look is not that the task is lost: it is left open. A session
+// with neither is left alone, and one that is written to is let go before the
+// return, for the agent's next message. One that cannot be resumed, as one
+// another process holds, is logged and left as it is.
 func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, served func(string) bool, lost func(session.OpenTask, string)) {
 	skip := func(err error) {
 		s.opts.log("the session %s of an agent was not taken up: %v", child.ID(), err)
@@ -154,9 +158,26 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 		skip(err)
 		return
 	}
-	if len(tasks) == 0 {
+	cut, err := cutShort(child)
+	if err != nil {
+		skip(err)
 		return
 	}
+	if !cut && len(tasks) == 0 {
+		return
+	}
+	// A session that closed before an agent's run ended, and is taken up again
+	// by this process, finds that run still being written: Resume would close
+	// it under the run, and the store's hold, being this process's, lets it.
+	// The run's own end is still to come, and it follows its own tasks.
+	release, ok := liverun.Claim(child.ID())
+	if !ok {
+		s.opts.log("the session %s of an agent still has a run going here, and is left for the next resume; it is held until that run ends or dax restarts", child.ID())
+		return
+	}
+	// Deferred before the store's own release, so run after it: the claim
+	// ends once the session is let go.
+	defer release()
 	rec, _, err := session.Resume(ctx, s.store, child.ID(), s.recorderOptions()...)
 	if err != nil {
 		skip(err)
@@ -168,6 +189,10 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 				s.opts.log("letting go of the session %s: %v", child.ID(), err)
 			}
 		}()
+	}
+	// Resolving the tools may start a server.
+	if len(tasks) == 0 {
+		return
 	}
 	tools := agenttool.Set(s.ag.Config().ResolveTools(ctx))
 	for _, t := range tasks {
@@ -194,6 +219,15 @@ func (s *Session) takeUpChild(ctx context.Context, child *agentsession.Session, 
 		}
 		lost(t, why)
 	}
+}
+
+// cutShort reports whether the last run of sess has no end.
+func cutShort(sess *agentsession.Session) (bool, error) {
+	if sess.Leaf() == "" {
+		return false, nil
+	}
+	open, err := sess.OpenRun(sess.Leaf())
+	return open != nil, err
 }
 
 // agentsRunning are the tasks of the session's list that a made agent has

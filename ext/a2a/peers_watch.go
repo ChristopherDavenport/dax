@@ -108,11 +108,17 @@ func (p *peer) startWatching(ctx context.Context, contextID string, a *agentturn
 		p.unopened[contextID] = strings.ReplaceAll(err.Error(), "\n", "; ")
 		p.mu.Unlock()
 	}
-	// Every run of the task after its first counts.
-	runs := 0
+	// Every run of the task after its first counts, once it asks the model:
+	// the run front/a2a follows a failed or cancelled one with, to answer the
+	// calls that one left, asks nothing, and is no wake.
+	runs, counted := 0, false
 	unsubscribe := a.Subscribe(func(_ context.Context, ev agentturn.Event) error {
-		if _, ok := ev.(*agentturn.RunStart); ok {
-			if runs++; runs > 1 {
+		switch ev.(type) {
+		case *agentturn.RunStart:
+			runs, counted = runs+1, false
+		case *agentturn.TurnStart:
+			if runs > 1 && !counted {
+				counted = true
 				p.c.spend(1)
 			}
 		}

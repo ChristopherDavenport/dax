@@ -2,6 +2,7 @@ package a2a
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/extension"
 )
@@ -75,6 +77,67 @@ func TestNothingIsOpenedAtTheLimit(t *testing.T) {
 	if n := len(a.Watched()) + len(a.EndedWatches()); n != 0 {
 		t.Errorf("%d watches were opened", n)
 	}
+}
+
+// Of a task's runs after its first, those that ask the model are counted: not
+// one that only answers the calls left, as front/a2a follows a cut run with.
+func TestARunThatOnlyAnswersCallsIsNoWake(t *testing.T) {
+	t.Parallel()
+	h := &hub{env: watchingEnv{}, watches: watchCount{agents: map[*agentturn.Agent]bool{}}}
+	p := barePeer(&peerSet{hub: h}, "w")
+	p.events = []string{"ci/deploy"}
+	a := agentturn.New(agentturn.Config{Model: callsOnce{new(int)}, ModelName: "m",
+		Tools: []agenttool.Tool{agenttool.New("go", "go", func(context.Context, struct{}) (string, error) { return "gone", nil })},
+		BeforeToolCall: func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error) {
+			return &agentturn.ToolDecision{Action: agentturn.Defer, Reason: "ask"}, nil
+		}})
+	defer p.startWatching(t.Context(), "c", a)()
+	if _, err := a.Prompt(t.Context(), openresponses.UserText("one")); err != nil {
+		t.Fatal(err)
+	}
+	left := a.State().Pending
+	if len(left) != 1 {
+		t.Fatalf("pending %+v, want the one call", left)
+	}
+	answer := agentturn.OutcomeUnknown(left[0].Call.CallID)
+	answer.Terminate = true
+	if _, err := a.Resume(t.Context(), answer); err != nil {
+		t.Fatal(err)
+	}
+	if h.watches.runs != 0 {
+		t.Errorf("the run that answered the call counts %d, want none", h.watches.runs)
+	}
+	if _, err := a.Prompt(t.Context(), openresponses.UserText("two")); err != nil {
+		t.Fatal(err)
+	}
+	if h.watches.runs != 1 {
+		t.Errorf("after a later run that asked the model, %d runs are counted, want 1", h.watches.runs)
+	}
+}
+
+// callsOnce calls go when first asked, and says it is done after.
+type callsOnce struct{ asked *int }
+
+func (m callsOnce) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	if *m.asked++; *m.asked > 1 {
+		msg, err := em.Message(openresponses.PhaseFinalAnswer)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(msg.Text("done"), msg.Close()); err != nil {
+			return err
+		}
+		return em.Complete()
+	}
+	call, err := em.FunctionCall("", "go")
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(call.Arguments("{}"), call.Close()); err != nil {
+		return err
+	}
+	return em.Complete()
 }
 
 // A command left running is said only where the loop's tasks would list it.

@@ -33,6 +33,7 @@ import (
 
 	"github.com/ChristopherDavenport/dax/extension"
 	"github.com/ChristopherDavenport/dax/internal/foreign"
+	"github.com/ChristopherDavenport/dax/internal/liverun"
 )
 
 // closeWait is how long the session's close waits for the peers' runs
@@ -483,6 +484,12 @@ func quotedID(id string) string {
 	return q
 }
 
+// stillWorking refuses a message to the agent name whose conversation an earlier
+// run in this process still writes. The model reads it.
+func stillWorking(name string) error {
+	return fmt.Errorf("the agent %s is still finishing earlier work, and took no message: try again later, and tell the person if it goes on being refused: a restart of dax ends it", name)
+}
+
 // record is the executor's RecorderFor: each conversation of a created
 // peer is a subsession of the main session, linked by the spawn ID that
 // is its context ID. The first task starts the child; a later one, each
@@ -531,7 +538,7 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 	if errors.Is(err, session.ErrNoSpawn) {
 		cctx, err = p.kit.StartChild(ctx, contextID)
 	}
-	detach := func() {}
+	detach, ended := func() {}, func() {}
 	switch {
 	case errors.Is(err, agentkit.ErrNoChildRecorder):
 		// Recorded nowhere, the kit would take all the peer's conversations for
@@ -541,6 +548,18 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		release()
 		return nil, nil, err
 	default:
+		// Taken before anything is written, and held until the recorder is
+		// detached: a run of a session that closed, and is taken up again
+		// here, may still be writing this one, and two at once would tear the
+		// record. ContinueChild has written nothing.
+		sid := session.SessionIDFromContext(cctx)
+		claimed, ok := liverun.Claim(sid)
+		if !ok {
+			release()
+			p.c.env.Log("agent %s: a message is refused, since an earlier run still writes the session %s; it is held until that run ends or dax restarts", p.name, sid)
+			return nil, nil, stillWorking(p.name)
+		}
+		ended = claimed
 		detach = p.kit.AttachChild(a)
 	}
 	// The run is cut when the loop that created the peer ends (loopCtx),
@@ -583,6 +602,7 @@ func (p *peer) record(ctx context.Context, contextID string, a *agentturn.Agent)
 		unhook()
 		cancel()
 		detach()
+		ended()
 		// A run that left calls pending is not the conversation's last: a
 		// cancel of its task settles them, on a run that needs the context
 		// of the call too (leftWaiting).

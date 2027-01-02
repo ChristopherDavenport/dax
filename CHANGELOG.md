@@ -5,6 +5,20 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
+## Unreleased
+
+- Fixed: where a reply of the model's was cut off part way, after it had asked for some calls (the stream failed, the provider ended it as failed, or dax was killed as it was written), the model took those calls for all it had asked for. It is now told once, after their results, that it may have asked for more and to call again what is still needed, and so is an agent dax made, in the same dax or after a restart. The terminal client shows that note as a `developer` message, above your next one.
+- Fixed: an agent dax made whose run failed or was cancelled (`agent_cancel`) was told nothing of the calls it had not finished, and could run a command again that had already run. It now reads of each that it did not run, or that it may or may not have taken effect.
+- Fixed: where you moved to another session and back in the same dax while an agent's run in the first had not ended, the resume could end that run in its record under it, with a command of the agent's still running. The run is left alone until it ends.
+- Changed: a message to an agent whose earlier run is still writing its conversation, as after that move, is refused ("the agent NAME is still finishing earlier work, and took no message: try again later, and tell the person if it goes on being refused: a restart of dax ends it") where it ran beside it.
+- Fixed: where a call's arguments had been rewritten before you were asked about it, and dax stopped between your yes and the tool getting the call, a resume could run it with the model's own. It keeps the ones you were asked about.
+- Fixed: a call that has been refused is never handed to its tool, whatever is answered for it afterwards.
+- Fixed: where an agent's call changed while you were asked about it, your yes could be applied to the new arguments. You are asked again, with the new ones, and your answer to the question before is not sent. The REPL says that a question on its screen is no longer asked.
+- Fixed: where an agent sent the arguments of a call it asked about as anything but a string, you were asked without them. They are shown as JSON.
+- Fixed: your yes to an agent's call could be sent to the agent a second time, where its question was put to you again from a late message. An answer is sent only when the agent's task, read just before, still asks about the calls you were shown.
+- Fixed: an answer to an agent's question that failed on its way was said not to have been sent when it may have arrived. That is now said only where the agent was not reached.
+- Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.74 (from v0.0.72), with the note of a cut reply and the calls a cut run leaves; a2a-mcp v0.0.10 (from v0.0.8), for the four about an agent's question; agenttool, agenttool/mcpclient and agenttool/mcpserver v0.0.56 (from v0.0.55).
+
 ## v0.0.124 - 2027-01-01
 
 - Changed: the terminal client offers a grant on the question a sub-agent's or made agent's call puts, as the REPL and ACP did: `f` allows the call and grants what is shown, a rule or a folder, for the rest of the session. A folder holds for every agent of the session; an ordinary rule, for a sub-agent that keeps its own grants, holds for that sub-agent alone.
