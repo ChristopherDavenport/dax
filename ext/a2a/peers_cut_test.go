@@ -16,6 +16,7 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 
 	"github.com/ChristopherDavenport/dax/agent"
+	daxa2a "github.com/ChristopherDavenport/dax/ext/a2a"
 )
 
 // cutting is roles whose agents' replies number cut, counted from one, complete
@@ -34,6 +35,7 @@ type cutting struct {
 	mu    sync.Mutex
 	asked int
 	read  []string
+	outs  []string
 }
 
 func (m *cutting) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
@@ -41,7 +43,7 @@ func (m *cutting) CreateStream(ctx context.Context, req openresponses.Request, s
 	if mark == nil {
 		return m.roles.CreateStream(ctx, req, sink)
 	}
-	var read []string
+	var read, outs []string
 	for _, it := range sentInput(req) {
 		switch it := it.(type) {
 		case *openresponses.Message:
@@ -54,13 +56,13 @@ func (m *cutting) CreateStream(ctx context.Context, req openresponses.Request, s
 		case *openresponses.FunctionCall:
 			read = append(read, "call")
 		case *openresponses.FunctionCallOutput:
-			read = append(read, "output")
+			read, outs = append(read, "output"), append(outs, it.Output.Text)
 		}
 	}
 	m.mu.Lock()
 	m.asked++
 	n := m.asked
-	m.read = read
+	m.read, m.outs = read, outs
 	m.mu.Unlock()
 	if m.cutRole != mark[1] && !slices.Contains(m.cut, n) {
 		return m.roles.CreateStream(ctx, req, sink)
@@ -101,6 +103,13 @@ func (m *cutting) last() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.read)
+}
+
+// outputs are those the last request of an agent's held.
+func (m *cutting) outputs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.outs)
 }
 
 // cutNote begins the note of a reply cut off, as cutting.read shows it.
@@ -165,6 +174,59 @@ func TestAMadeAgentHearsAfterAResumeThatItsReplyWasCut(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The next message in the same dax, after a reply that failed: the agent reads
+// that its calls did not run, and then that it may have asked for more, once.
+func TestAMadeAgentHearsOfItsCutReplyInTheSameDax(t *testing.T) {
+	t.Parallel()
+	model := &cutting{roles: script(map[string][][2]string{"main": {made("builder", "B", ""), sendAgent("builder", "one")}}), cut: []int{1}}
+	s, o, _ := rolesSession(t, model)
+	answered(t, s, agent.Rules{})
+	want := []string{"one", "call", "call", "output", "output", "note"}
+	for i, say := range []string{"two", "three"} {
+		model.then(map[string][][2]string{"main": {goOn("builder", say)}})
+		if i == 1 {
+			// As after a restart too: the record holds each once.
+			s = reopened(t, s, o, model)
+		}
+		answered(t, s, agent.Rules{})
+		want = append(want, say)
+		if got := asNote(model.last()); !slices.Equal(got, want) {
+			t.Errorf("at %q the agent read %q, want %q", say, got, want)
+		}
+		for _, out := range model.outputs() {
+			if !strings.Contains(out, "did not run") {
+				t.Errorf("at %q the agent read of a call %q, want that it did not run", say, out)
+			}
+		}
+	}
+}
+
+// The next message in the same dax, after agent_cancel cut a command that had
+// written a file: the agent reads of the command that it may have run.
+func TestAMadeAgentReadsOfTheCommandACancelCut(t *testing.T) {
+	t.Parallel()
+	model := &cutting{roles: script(map[string][][2]string{
+		"main": {made("worker", "A", ""), sendAgent("worker", "one")},
+		"A":    {{"bash", `{"command":"echo done > marker; exec sleep 300"}`}},
+	})}
+	s, o, _ := rolesSession(t, model, func(o *agent.Options) { o.Policy.User.Allow = append(o.Policy.User.Allow, "bash") })
+	begun(t, s)
+	waitUntil(t, "the marker file", func() bool {
+		b, err := os.ReadFile(filepath.Join(o.Dir, "marker"))
+		return err == nil && len(b) > 0
+	})
+	model.then(map[string][][2]string{"main": {{daxa2a.AgentCancelTool, `{"agent":"worker","task":"$TASK"}`}}, "A": {}})
+	answered(t, s, agent.Rules{})
+	model.then(map[string][][2]string{"main": {goOn("worker", "two")}})
+	answered(t, s, agent.Rules{})
+	if got, want := model.last(), []string{"one", "call", "output", "two"}; !slices.Equal(got, want) {
+		t.Fatalf("the agent read %q, want %q", got, want)
+	}
+	if out := model.outputs()[0]; !strings.Contains(out, "may or may not have taken effect") {
+		t.Errorf("the agent read of the command %q, want that it may have run", out)
 	}
 }
 
