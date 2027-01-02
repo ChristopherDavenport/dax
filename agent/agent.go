@@ -1937,8 +1937,10 @@ func (s *Session) resumed(id string) error {
 	s.missingTools(context.Background())
 	// What its calls left going is taken up or ended: after the grants, since
 	// a task's end may start a run, and before the servers are watched again.
-	// The agents' sessions first, while nothing can run: the run a dax that
-	// died left open in one is closed before a message to its agent reads it.
+	// The agents' sessions first, while nothing can run: a task of the main
+	// one's that ended may start a run that messages an agent, whose session
+	// is then passed over as one written to, its lost tasks neither ended nor
+	// told.
 	s.takeUpChildren(context.Background())
 	s.takeUp(context.Background())
 	return nil
