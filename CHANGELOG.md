@@ -15,7 +15,9 @@ versions may break flags and the config file.
 - Fixed: a call that has been refused is never handed to its tool, whatever is answered for it afterwards.
 - Fixed: where an agent's call changed while you were asked about it, your yes could be applied to the new arguments. You are asked again, with the new ones, and your answer to the question before is not sent. The REPL says that a question on its screen is no longer asked.
 - Fixed: where an agent sent the arguments of a call it asked about as anything but a string, you were asked without them. They are shown as JSON.
-- Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.74 (from v0.0.72), with the note of a cut reply and the calls a cut run leaves; a2a-mcp v0.0.9 (from v0.0.8), for the two about an agent's question; agenttool, agenttool/mcpclient and agenttool/mcpserver v0.0.56 (from v0.0.55).
+- Fixed: your yes to an agent's call could be sent to the agent a second time, where its question was put to you again from a late message. An answer is sent only when the agent's task, read just before, still asks about the calls you were shown.
+- Fixed: an answer to an agent's question that failed on its way was said not to have been sent when it may have arrived. That is now said only where the agent was not reached.
+- Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.74 (from v0.0.72), with the note of a cut reply and the calls a cut run leaves; a2a-mcp v0.0.10 (from v0.0.8), for the four about an agent's question; agenttool, agenttool/mcpclient and agenttool/mcpserver v0.0.56 (from v0.0.55).
 
 ## v0.0.124 - 2027-01-01
 
