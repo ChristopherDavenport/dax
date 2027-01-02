@@ -5,7 +5,7 @@ All user-visible changes to dax. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break flags and the config file.
 
-## Unreleased
+## v0.0.125 - 2027-01-02
 
 - Fixed: where a reply of the model's was cut off part way, after it had asked for some calls (the stream failed, the provider ended it as failed, or dax was killed as it was written), the model took those calls for all it had asked for. It is now told once, after their results, that it may have asked for more and to call again what is still needed, and so is an agent dax made, in the same dax or after a restart. The terminal client shows that note as a `developer` message, above your next one.
 - Fixed: an agent dax made whose run failed or was cancelled (`agent_cancel`) was told nothing of the calls it had not finished, and could run a command again that had already run. It now reads of each that it did not run, or that it may or may not have taken effect.
