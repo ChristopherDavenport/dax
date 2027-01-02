@@ -252,6 +252,16 @@ func killed(t *testing.T, model *cutting, later [][][2]string, edit ...func(*age
 	if err := os.CopyFS(left, os.DirFS(dir)); err != nil {
 		t.Fatal(err)
 	}
+	// The sessions may still be written. An entry's objects are written before
+	// the log names them, so those are copied once more, after the logs: a log
+	// without its objects is nothing a killed dax leaves.
+	objects := filepath.Join(left, "objects")
+	if err := os.RemoveAll(objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(objects, os.DirFS(filepath.Join(dir, "objects"))); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
