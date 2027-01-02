@@ -7,9 +7,15 @@ versions may break flags and the config file.
 
 ## Unreleased
 
-- Fixed: where a reply of the model's was cut off part way, after it had asked for some calls (the stream failed, the provider ended it as failed, or dax was killed as it was written), the model took those calls for all it had asked for. It is now told once, after their results, that it may have asked for more and to call again what is still needed. The terminal client shows that note as a `developer` message, above your next one. An agent dax made is told so where dax stopped between its cut reply and the next message to it; a next message in the same dax still carries neither the note nor the cut calls.
-- Fixed: where you moved to another session and back in the same dax while an agent's run in the first had not ended, the resume could end the run in its record under it, with a command of the agent's still running. It is left alone until it ends.
-- Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.73 (from v0.0.72), which hold the note of a reply that was cut off.
+- Fixed: where a reply of the model's was cut off part way, after it had asked for some calls (the stream failed, the provider ended it as failed, or dax was killed as it was written), the model took those calls for all it had asked for. It is now told once, after their results, that it may have asked for more and to call again what is still needed, and so is an agent dax made, in the same dax or after a restart. The terminal client shows that note as a `developer` message, above your next one.
+- Fixed: an agent dax made whose run failed or was cancelled (`agent_cancel`) was told nothing of the calls it had not finished, and could run a command again that had already run. It now reads of each that it did not run, or that it may or may not have taken effect.
+- Fixed: where you moved to another session and back in the same dax while an agent's run in the first had not ended, the resume could end that run in its record under it, with a command of the agent's still running. The run is left alone until it ends.
+- Changed: a message to an agent whose earlier run is still writing its conversation, as after that move, is refused ("the agent NAME is still finishing earlier work, and took no message: try again later") where it ran beside it.
+- Fixed: where a call's arguments had been rewritten before you were asked about it, and dax stopped between your yes and the tool getting the call, a resume could run it with the model's own. It keeps the ones you were asked about.
+- Fixed: a call that has been refused is never handed to its tool, whatever is answered for it afterwards.
+- Fixed: where an agent's call changed while you were asked about it, your yes could be applied to the new arguments. You are asked again, with the new ones, and your answer to the question before is not sent. The REPL says that a question on its screen is no longer asked.
+- Fixed: where an agent sent the arguments of a call it asked about as anything but a string, you were asked without them. They are shown as JSON.
+- Dependencies: agentturn, agentturn/front/a2a and agentturn/session v0.0.74 (from v0.0.72), with the note of a cut reply and the calls a cut run leaves; a2a-mcp v0.0.9 (from v0.0.8), for the two about an agent's question; agenttool, agenttool/mcpclient and agenttool/mcpserver v0.0.56 (from v0.0.55).
 
 ## v0.0.124 - 2027-01-01
 
