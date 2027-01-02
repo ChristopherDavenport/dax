@@ -392,3 +392,38 @@ func TestAResumeClosesTheRunsOfAgentsAndPassesOverThoseItCannot(t *testing.T) {
 		t.Errorf("once let go, its run still has no end:\n%s", log)
 	}
 }
+
+// The same read by the agent of a dax started after the cancel, and of the one
+// after that: the command's outcome once each time, and no note, which a run
+// that was cancelled has none of.
+func TestAMadeAgentReadsAfterARestartOfTheCommandACancelCut(t *testing.T) {
+	t.Parallel()
+	model := &cutting{roles: script(map[string][][2]string{
+		"main": {made("worker", "A", ""), sendAgent("worker", "one")},
+		"A":    {{"bash", `{"command":"echo done > marker; exec sleep 300"}`}},
+	})}
+	s, o, _ := rolesSession(t, model, func(o *agent.Options) {
+		o.Store = casAt(t, t.TempDir())
+		o.Policy.User.Allow = append(o.Policy.User.Allow, "bash")
+	})
+	begun(t, s)
+	waitUntil(t, "the marker file", func() bool {
+		b, err := os.ReadFile(filepath.Join(o.Dir, "marker"))
+		return err == nil && len(b) > 0
+	})
+	model.then(map[string][][2]string{"main": {{daxa2a.AgentCancelTool, `{"agent":"worker","task":"$TASK"}`}}, "A": {}})
+	answered(t, s, agent.Rules{})
+	want := []string{"one", "call", "output"}
+	for _, say := range []string{"two", "three"} {
+		s = reopened(t, s, o, model)
+		model.then(map[string][][2]string{"main": {goOn("worker", say)}})
+		answered(t, s, agent.Rules{})
+		want = append(want, say)
+		if got := asNote(model.last()); !slices.Equal(got, want) {
+			t.Fatalf("the agent read %q, want %q", got, want)
+		}
+		if outs := model.outputs(); len(outs) != 1 || !strings.Contains(outs[0], "may or may not have taken effect") {
+			t.Errorf("the agent read of the command %q, want once that it may have run", outs)
+		}
+	}
+}
